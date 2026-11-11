@@ -65,6 +65,8 @@ export interface AssemblyDeps {
   rocketView: RocketView;
   player: PlayerController;
   life: PartLifecycle;
+  /** Height change of the lift deck this frame. */
+  liftDy: () => number;
 }
 
 /** Exact critically damped spring step for one axis (no overshoot at any dt). */
@@ -301,6 +303,9 @@ export class Assembly {
     const clear = this.clearDistance(cam.position, dir, minDist, len, r, half.y);
     const target = dir.multiplyScalar(clear.dist).add(cam.position);
     target.y = clear.y;
+
+    // riding the lift: the part moves with the deck exactly, like the player
+    if (this.d.player.onLift) this.holdPos.y += this.d.liftDy();
 
     // critically damped follow
     const w = Assembly.holdOmega(def);

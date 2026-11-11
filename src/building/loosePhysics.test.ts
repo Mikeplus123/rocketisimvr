@@ -129,4 +129,19 @@ describe('loose part physics', () => {
     expect(d.support).toBe('floor');
     expect(d.y).toBeCloseTo(0.4, 3);
   });
+
+  it('a part released slightly sunk into the moving deck is pushed up onto it, not through it', () => {
+    const p = new LoosePhysics();
+    const plat = platform(20.28);
+    const e = env({ platform: plat });
+    // base 0.3 m below the deck surface, lift going up at 5.5 m/s
+    const b = p.add({ uid: 'a', x: -7, y: 20.28 - 0.3 + 1.5, z: -14, r: 0.6, h: 1.5 });
+    for (let i = 0; i < 120; i++) {
+      plat.dy = 5.5 / 60;
+      plat.top += plat.dy;
+      p.step(1 / 60, e);
+    }
+    expect(b.support).toBe('platform');
+    expect(b.y - b.h).toBeCloseTo(plat.top, 6);
+  });
 });

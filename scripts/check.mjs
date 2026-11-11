@@ -21,7 +21,7 @@ const errors = [];
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('pageerror', (e) => errors.push(String(e)));
 const g = (fn, ...args) => page.evaluate(([f, a]) => window.__game[f](...a), [fn, args]);
-const ev = (fn) => page.evaluate(fn);
+const ev = (fn, arg) => page.evaluate(fn, arg);
 let failed = 0;
 const check = (name, ok, info = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info ? '  ' + info : ''}`);
@@ -149,6 +149,64 @@ try {
   await g('step', 15);
   const l4 = await lift();
   check('platform stops by itself at the bottom', l4.h === 0 && l4.v === 0, JSON.stringify(l4));
+
+  // ---- riding: the player and a dropped part move exactly with the deck
+  await g('sell', await ev(() => window.__game.game.life.heldUid));
+  await g('pose', -7.6, -13.4, -1.2, -0.35, await deck());
+  await g('step', 0.2);
+  const ride = (dir, frames) => ev(([d, n]) => {
+    const G = window.__game.game;
+    const e = G.world.elevator;
+    if (d) e.press(d);
+    let worstPlayer = 0;
+    let worstPart = 0;
+    let minV = 0;
+    let maxV = 0;
+    for (let i = 0; i < n; i++) {
+      window.__game.step(1 / 60);
+      worstPlayer = Math.max(worstPlayer, Math.abs(G.player.position.y - e.deckY()));
+      for (const b of G.life.physics.bodies.values()) {
+        if (b.support === 'platform') worstPart = Math.max(worstPart, Math.abs(b.y - b.h - e.deckY()));
+      }
+      minV = Math.min(minV, e.motion.velocity);
+      maxV = Math.max(maxV, e.motion.velocity);
+    }
+    return { worstPlayer, worstPart, h: e.height, minV, maxV };
+  }, [dir, frames]);
+  const up = await ride(1, 60 * 6);
+  check('player rides up with zero lag', up.worstPlayer < 1e-6 && up.h > 20 && up.maxV > 5, JSON.stringify(up));
+  // drop a part on the moving deck (facing the back rail, so it is over the deck)
+  await g('pose', -7.6, -12.6, 0.35, -0.6, await deck());
+  await g('hold', 'tank-kero-s');
+  await g('step', 0.6);
+  await g('press', 'interact');
+  const carry = await ride(0, 60 * 3);
+  const onDeck = await ev(() => [...window.__game.game.life.physics.bodies.values()].map((b) => b.support));
+  check('dropped part lands on the moving platform and rides it', onDeck[0] === 'platform' && carry.worstPart < 1e-6, JSON.stringify({ onDeck, ...carry }));
+  const down = await ride(-1, 60 * 14);
+  const endState = await ev(() => {
+    const G = window.__game.game;
+    const b = [...G.life.physics.bodies.values()][0];
+    return { support: b.support, bottom: b.y - b.h, deck: G.world.elevator.deckY(), feet: G.player.position.y };
+  });
+  check('player and part ride all the way down without falling through', down.worstPlayer < 1e-6 && down.worstPart < 1e-6 && down.h === 0 && endState.support === 'platform' && Math.abs(endState.bottom - endState.deck) < 1e-6, JSON.stringify({ ...down, ...endState }));
+  await auditOk('after riding the lift');
+
+  // ---- guardrails: a part shoved towards the back rail stays on the raised deck
+  await g('lift', 20);
+  await g('pose', -7.6, -13.4, -1.2, -0.35, await deck());
+  await g('step', 0.1);
+  const pushed = await ev(() => {
+    const G = window.__game.game;
+    const b = [...G.life.physics.bodies.values()][0];
+    b.x = -7; b.z = -14; b.y = G.world.elevator.deckY() + b.h + 0.5; b.vz = -8; b.vx = -8; b.vy = 0; b.support = null;
+    window.__game.step(3);
+    return { support: b.support, x: b.x, z: b.z, bottom: b.y - b.h, deck: G.world.elevator.deckY() };
+  });
+  check('railings keep a shoved part on the raised deck', pushed.support === 'platform' && Math.abs(pushed.bottom - pushed.deck) < 1e-6, JSON.stringify(pushed));
+} catch (e) {
+  console.log('FAIL  script error: ' + (e?.message ?? e));
+  failed++;
 } finally {
   if (errors.length) {
     console.log('PAGE ERRORS:\n' + [...new Set(errors)].join('\n'));

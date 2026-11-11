@@ -76,6 +76,9 @@ export class LiftMotion {
     }
 
     this.height += this.velocity * dt;
+    // the braking curve approaches the end stop asymptotically: snap the last 2 mm
+    if (this.command > 0 && this.height > this.maxHeight - 0.002) this.height = this.maxHeight;
+    if (this.command < 0 && this.height < 0.002) this.height = 0;
     if (this.height >= this.maxHeight) {
       this.height = this.maxHeight;
       if (this.velocity > 0) this.velocity = this.accel = 0;
@@ -88,6 +91,9 @@ export class LiftMotion {
     // coming to rest
     if (this.command === 0 && Math.abs(this.velocity) < 0.01 && Math.abs(this.accel) < 0.05) {
       this.velocity = this.accel = 0;
+      // settle exactly on an end stop
+      if (this.height < 0.002) this.height = 0;
+      else if (this.height > this.maxHeight - 0.002) this.height = this.maxHeight;
     }
     const nowMoving = this.velocity !== 0;
     if (nowMoving && !this.moving) event = 'start';

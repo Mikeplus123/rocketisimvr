@@ -85,6 +85,8 @@ export interface Landing {
 /** How far up a part may be lifted onto a surface it slides against (m). */
 const STEP_UP = 0.12;
 const SUBSTEP = 1 / 120;
+/** Max depth a part may be sunk into a surface and still be pushed up onto it. */
+const POP_UP = 0.45;
 
 export class LoosePhysics {
   readonly bodies = new Map<string, Body>();
@@ -174,7 +176,9 @@ export class LoosePhysics {
 
       // ---- vertical support
       const bottom = b.y - b.h;
-      const ref = Math.max(supportedBottom, bottom) + STEP_UP;
+      // a part that starts slightly sunk into a surface (dropped from a lagging hand,
+      // lift moving) is popped up onto it instead of falling through
+      const ref = Math.max(supportedBottom, bottom) + Math.max(STEP_UP, Math.min(POP_UP, b.h));
       const s = this.findSupport(b, env, ref);
       if (bottom <= s.top + 1e-4) {
         const impact = -b.vy;

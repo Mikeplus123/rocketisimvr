@@ -71,7 +71,7 @@ export class Game {
 
     this.interaction = new InteractionSystem(camera);
     this.world = new World(scene, renderer, this.interaction, () => this.openShop());
-    this.world.circles = () => this.life.playerObstacles();
+    this.world.circles = (feetY) => this.life.playerObstacles(feetY);
     this.views = new PartViews(scene);
     this.interaction.partTargets = () => this.views.pickTargets();
     this.rocketView = new RocketView(scene, this.views);
@@ -81,6 +81,7 @@ export class Game {
     this.assembly = new Assembly({
       scene, camera, input: this.input, interaction: this.interaction,
       views: this.views, rocketView: this.rocketView, player: this.player, life: this.life,
+      liftDy: () => this.world.elevator.lastDy,
     });
     this.wall = new WallDisplay(scene);
 

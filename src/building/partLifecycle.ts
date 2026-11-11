@@ -319,10 +319,13 @@ export class PartLifecycle {
     }
   }
 
-  /** Floor-level loose parts the player walks around. */
-  playerObstacles(): Array<{ x: number; z: number; r: number }> {
+  /** Loose parts the player bumps into when standing at feetY. */
+  playerObstacles(feetY: number): Array<{ x: number; z: number; r: number }> {
     const out: Array<{ x: number; z: number; r: number }> = [];
-    for (const b of this.physics.bodies.values()) if (b.y - b.h < 1.2) out.push({ x: b.x, z: b.z, r: Math.min(2, b.r) });
+    for (const b of this.physics.bodies.values()) {
+      const bottom = b.y - b.h;
+      if (bottom < feetY + 1.2 && b.y + b.h > feetY + 0.3) out.push({ x: b.x, z: b.z, r: Math.min(2, b.r) });
+    }
     return out;
   }
 

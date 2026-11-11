@@ -24,6 +24,8 @@ export class PlayerController {
   private fov = CONFIG.player.baseFov;
   /** Horizontal speed in m/s (for audio / HUD). */
   speed = 0;
+  /** Standing on the lift deck: carried by its exact height change each frame. */
+  onLift = false;
 
   constructor(private camera: THREE.PerspectiveCamera) {}
 
@@ -33,6 +35,7 @@ export class PlayerController {
     this.pitch = this.targetPitch = pitch;
     this.velocity.set(0, 0);
     this.vy = 0;
+    this.onLift = false;
     this.applyCamera(0);
   }
 
@@ -48,6 +51,11 @@ export class PlayerController {
 
   update(dt: number, input: Input, world: World, active: boolean): void {
     const P = CONFIG.player;
+    // ---- ride the lift: move with the deck before anything else (no lag, no jitter)
+    const el = world.elevator;
+    if (this.onLift || (el.lastDy !== 0 && el.inside(this.position.x, this.position.z) && Math.abs(this.position.y - (el.deckY() - el.lastDy)) < 0.05)) {
+      this.position.y += el.lastDy;
+    }
     // ---- look
     if (active) {
       const look = input.consumeLook();
@@ -101,6 +109,7 @@ export class PlayerController {
       const diff = ground - this.position.y;
       this.position.y = diff < 0.03 ? ground : this.position.y + diff * damp(20, dt);
     }
+    this.onLift = world.elevator.standsOn(this.position.x, this.position.z, this.position.y);
 
     // ---- camera feel
     const moving = Math.min(1.3, this.speed / P.walkSpeed);

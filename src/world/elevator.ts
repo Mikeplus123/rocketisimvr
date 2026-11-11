@@ -18,6 +18,8 @@ import { LiftMotion } from './liftMotion';
 import { tileUV, worldMaterial } from './worldMaterials';
 
 const DECK = 0.28; // deck surface height above the floor when parked
+const RAIL_H = 1.1; // guardrail height above the deck
+const TOE = 0.15; // toe board on the open (rocket) side
 
 type ButtonState = 'idle' | 'hover' | 'active' | 'activeHover';
 
@@ -110,6 +112,8 @@ export class Elevator {
   /** Height change during the last update (carries riders and parts). */
   lastDy = 0;
   private buttons: LiftButton[] = [];
+  /** Railings etc. in deck-local x/z, height above the deck. */
+  private rails: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; h: number; gate: boolean }> = [];
   private levelLine: THREE.Mesh;
   private levelLabel: THREE.Mesh;
   private levelCanvas: [HTMLCanvasElement, CanvasRenderingContext2D];
@@ -179,13 +183,14 @@ export class Elevator {
     };
     const hx = w / 2 - 0.08;
     const hz = d / 2 - 0.08;
-    // back (-z), rocket side (+x), tower side (-x); front (+z) has a gate gap
+    // guardrails: back (-z), tower side (-x) and front (+z, with a gate). The side
+    // facing the rocket (+x) stays open for work - only a low toe board there.
     rail(-hx, -hz, hx, -hz);
-    rail(hx, -hz, hx, hz);
     rail(-hx, -hz, -hx, hz);
     rail(-hx, hz, -0.9, hz);
     rail(0.9, hz, hx, hz);
-    for (const [x, z] of [[-hx, -hz], [0, -hz], [hx, -hz], [hx, 0], [hx, hz], [-hx, hz], [-hx, 0], [-0.9, hz], [0.9, hz]]) post(x, z);
+    for (const [x, z] of [[-hx, -hz], [0, -hz], [hx, -hz], [hx, hz], [-hx, hz], [-hx, 0], [-0.9, hz], [0.9, hz]]) post(x, z);
+    p.add('hazard', tileUV(xform(box(0.06, TOE, d - 0.1), { x: w / 2 - 0.05, y: DECK + TOE / 2 }), d / 0.6, 0.4));
     // control console on the back rail
     p.add('beamDark', xform(box(0.12, 1.0, 0.12), { y: DECK + 0.5, z: -hz + 0.25 }));
     p.add('black', xform(box(0.9, 0.5, 0.16), { y: DECK + 1.2, z: -hz + 0.27, rx: -0.35 }));
@@ -243,7 +248,7 @@ export class Elevator {
     gauge.rotation.y = Math.PI / 2;
     this.group.add(gauge);
     const m = CONFIG.world.mount;
-    const lineStart = t.x + hw + 0.05;
+    const lineStart = e.x + e.width / 2 + 0.05; // from the open edge of the deck
     const lineLen = m.x - lineStart;
     this.levelLine = new THREE.Mesh(
       new THREE.BoxGeometry(lineLen, 0.025, 0.025).translate(lineLen / 2, 0, 0),
@@ -261,16 +266,18 @@ export class Elevator {
     this.levelLabel.renderOrder = 7;
     this.group.add(this.levelLabel);
 
-    // static colliders: tower body, plus rails while parked
+    // static collider: the tower body
     this.colliders.push(boxAt(t.x, t.z, t.width + 0.4, t.depth + 0.4));
-    const cx = e.x;
-    const cz = e.z;
-    this.colliders.push(
-      { minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2 - 0.05, maxZ: cz - d / 2 + 0.1, maxY: 1.4 },
-      { minX: cx + w / 2 - 0.1, maxX: cx + w / 2 + 0.05, minZ: cz - d / 2, maxZ: cz + d / 2, maxY: 1.4 },
-      { minX: cx - w / 2, maxX: cx - 0.9, minZ: cz + d / 2 - 0.1, maxZ: cz + d / 2 + 0.05, maxY: 1.4 },
-      { minX: cx + 0.9, maxX: cx + w / 2, minZ: cz + d / 2 - 0.1, maxZ: cz + d / 2 + 0.05, maxY: 1.4 },
-    );
+    // guardrails in platform-local coordinates (x, z relative to the deck centre)
+    const r = (minX: number, maxX: number, minZ: number, maxZ: number, h: number, gate = false) =>
+      this.rails.push({ minX, maxX, minZ, maxZ, h, gate });
+    r(-w / 2, w / 2, -d / 2 - 0.05, -d / 2 + 0.1, RAIL_H); // back
+    r(-w / 2 - 0.05, -w / 2 + 0.1, -d / 2, d / 2, RAIL_H); // tower side
+    r(-w / 2, -0.9, d / 2 - 0.1, d / 2 + 0.05, RAIL_H); // front left
+    r(0.9, w / 2, d / 2 - 0.1, d / 2 + 0.05, RAIL_H); // front right
+    r(-0.9, 0.9, d / 2 - 0.1, d / 2 + 0.05, RAIL_H, true); // gate (closed while raised)
+    r(w / 2 - 0.1, w / 2 + 0.02, -d / 2, d / 2, TOE); // toe board, open side
+    r(-0.5, 0.5, -d / 2 + 0.1, -d / 2 + 0.5, 1.5); // control console
   }
 
   /** Height the platform has been raised (0 .. max). */
@@ -324,11 +331,31 @@ export class Elevator {
     return 0;
   }
 
-  /** While raised, keeps a rider inside the railings. */
-  constrain(p: { x: number; z: number }, feetY: number): void {
-    if (this.height < 0.05 || Math.abs(feetY - this.deckY()) > 0.5) return;
+  /** True when someone with feet at feetY stands on the deck (within 5 cm). */
+  standsOn(x: number, z: number, feetY: number): boolean {
+    return this.inside(x, z) && Math.abs(feetY - this.deckY()) < 0.05;
+  }
+
+  /** Is the gate closed (platform off the ground)? */
+  get raised(): boolean {
+    return this.motion.height > 0.05;
+  }
+
+  /** Railings in world space (gate only while raised). */
+  railBoxes(): BoxCollider[] {
     const e = this.e;
-    const m = CONFIG.player.radius + 0.1;
+    return this.rails
+      .filter((r) => !r.gate || this.raised)
+      .map((r) => ({ minX: e.x + r.minX, maxX: e.x + r.maxX, minZ: e.z + r.minZ, maxZ: e.z + r.maxZ, maxY: this.deckY() + r.h }));
+  }
+
+  /**
+   * Keeps a rider on the raised deck: blocked by the railings, and kept back from
+   * the open rocket-side edge (a safety line - you cannot walk off a raised lift).
+   */
+  constrain(p: { x: number; z: number }, radius: number): void {
+    const e = this.e;
+    const m = radius + 0.05;
     p.x = Math.min(e.x + e.width / 2 - m, Math.max(e.x - e.width / 2 + m, p.x));
     p.z = Math.min(e.z + e.depth / 2 - m, Math.max(e.z - e.depth / 2 + m, p.z));
   }
@@ -337,10 +364,12 @@ export class Elevator {
   physicsPlatform(): Platform {
     const e = this.e;
     const top = this.deckY();
+    const rails = this.railBoxes().map((c) => ({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, minY: top, maxY: c.maxY! }));
+    // the deck slab itself: pushes aside parts it comes down onto
+    rails.push({ minX: e.x - e.width / 2, maxX: e.x + e.width / 2, minZ: e.z - e.depth / 2, maxZ: e.z + e.depth / 2, minY: top - 0.35, maxY: top });
     return {
       minX: e.x - e.width / 2, maxX: e.x + e.width / 2, minZ: e.z - e.depth / 2, maxZ: e.z + e.depth / 2,
-      top, dy: this.lastDy,
-      rails: this.colliders.slice(1).map((c) => ({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, minY: top, maxY: top + 1.1 })),
+      top, dy: this.lastDy, rails,
     };
   }
 

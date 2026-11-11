@@ -19,8 +19,8 @@ export class World {
   readonly lighting: Lighting;
   private colliders: BoxCollider[] = [];
   private solidCache: Solid[] | null = null;
-  /** Extra round obstacles (loose parts standing on the floor). */
-  circles: () => CircleCollider[] = () => [];
+  /** Extra round obstacles (loose parts) near the given feet height. */
+  circles: (feetY: number) => CircleCollider[] = () => [];
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, interaction: InteractionSystem, onOpenShop: () => void) {
     this.lighting = setupLighting(scene, renderer);
@@ -61,15 +61,30 @@ export class World {
   constrain(p: { x: number; z: number }, feetY: number): void {
     const r = CONFIG.player.radius;
     const H = CONFIG.world.hangar;
-    const riding = this.elevator.height > 0.05 && Math.abs(feetY - this.elevator.deckY()) < 0.5;
-    if (riding) {
-      this.elevator.constrain(p, feetY);
+    const el = this.elevator;
+    if (el.raised && el.standsOn(p.x, p.z, feetY)) {
+      // riding: railings, loose parts on the deck, and the deck edge
+      for (let pass = 0; pass < 2; pass++) {
+        for (const c of el.railBoxes()) resolveBox(p, r, c);
+        for (const c of this.circles(feetY)) resolveCircle(p, r, c);
+        el.constrain(p, r);
+      }
       return;
     }
+    const rails = el.railBoxes();
+    const deckBottom = el.deckY() - 0.35;
     for (let pass = 0; pass < 2; pass++) {
       for (const c of this.colliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
-      for (const c of this.elevator.colliders) if (c.maxY === undefined || (this.elevator.height < 0.3 && feetY < c.maxY)) resolveBox(p, r, c);
-      for (const c of this.circles()) resolveCircle(p, r, c);
+      for (const c of el.colliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
+      // railings when walking around / onto the parked deck
+      // (the low toe board on the open side can be stepped over)
+      for (const c of rails) if (c.maxY! - feetY > CONFIG.player.stepHeight && feetY > c.maxY! - 3) resolveBox(p, r, c);
+      // never walk into the slab of a raised deck from below
+      if (el.raised && feetY < deckBottom && feetY + CONFIG.player.eyeHeight + 0.1 > deckBottom) {
+        const e = CONFIG.world.elevator;
+        resolveBox(p, r, { minX: e.x - e.width / 2, maxX: e.x + e.width / 2, minZ: e.z - e.depth / 2, maxZ: e.z + e.depth / 2 });
+      }
+      for (const c of this.circles(feetY)) resolveCircle(p, r, c);
     }
     p.x = Math.min(H.halfWidth - 0.7, Math.max(-H.halfWidth + 0.7, p.x));
     const inDoor = Math.abs(p.x) < H.doorWidth / 2 - 0.9;

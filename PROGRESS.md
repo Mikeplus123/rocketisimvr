@@ -61,8 +61,22 @@ what is broken and what is next. Updated after every fix.
   line from the tower to the rocket axis at deck height and a live "12.4 m" readout.
   Motor hum (pitch follows speed) and a soft brake clunk on stopping.
 
+- [x] **Fix 4 – lift platform collision.**
+  - Player is carried by the deck's exact height change each frame (world updates
+    before the player), so riding has zero lag / jitter at any speed (checked: 0.0 m
+    error over full-speed runs up and down).
+  - Loose parts resting on the deck (or on a part on the deck) are carried the same
+    way; the held part moves with the deck too. Root cause of parts falling through:
+    the held part lagged ~0.7 m behind a moving lift, so a dropped part started below
+    the deck surface; parts sunk up to 0.45 m into a surface are now pushed up onto it.
+  - Guardrails (back, tower side, front + gate that closes while raised, console)
+    are colliders for parts and the player; the rocket side is open with a 15 cm toe
+    board that stops parts sliding off (the player steps over it when parked). While
+    raised, the player is kept on the deck (cannot walk off the open edge).
+  - The deck slab pushes aside parts it comes down onto; the player cannot walk into
+    the underside of a raised deck.
+
 ## In progress / next
-- Fix 4 – elevator platform collision for player and parts
 - Fix 5 – audit the rest, screenshots
 
 ## Known issues / backlog
