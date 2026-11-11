@@ -50,8 +50,18 @@ what is broken and what is next. Updated after every fix.
     peak; detach: latch "release" sound, small shake and a scale pop. Everything that
     hung on a detached part now falls off physically instead of teleporting.
 
+- [x] **Fix 3 – elevator controls.** UP / DOWN hologram buttons on a dark console.
+  Crosshair on a button: outline strokes glow white and the label under the crosshair
+  says what a click does ("Click — Move up", "Click — Stop", "Click — Reverse, move
+  down"). Left click toggles continuous travel; the other button reverses. Motion is
+  `liftMotion.ts` (unit tested): velocity on a critically damped spring with capped
+  acceleration = ease in/out, smooth braking into the end stops. Active button is
+  green and pulses. Clicking a control takes priority over attaching a held part
+  (works while holding). Hologram height marker: tick gauge on the tower, a level
+  line from the tower to the rocket axis at deck height and a live "12.4 m" readout.
+  Motor hum (pitch follows speed) and a soft brake clunk on stopping.
+
 ## In progress / next
-- Fix 3 – elevator click controls
 - Fix 4 – elevator platform collision for player and parts
 - Fix 5 – audit the rest, screenshots
 

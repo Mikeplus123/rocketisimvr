@@ -15,6 +15,8 @@ export interface Interactable {
   onInteract?(): void;
   /** Left click. Takes priority over attaching a held part. */
   onClick?(): void;
+  /** True while under the crosshair and within range (set by InteractionSystem). */
+  hovered?: boolean;
   /** E held down. */
   onHold?(dt: number): void;
 }
@@ -54,11 +56,15 @@ export class InteractionSystem {
     this.raycaster.far = CONFIG.player.interactRange + CONFIG.building.reach;
     this.ray.copy(this.raycaster.ray);
     const hits = this.raycaster.intersectObjects([...this.objectTargets, ...this.partTargets()], false);
+    if (this.focus?.interactable) this.focus.interactable.hovered = false;
     this.focus = null;
     for (const h of hits) {
       const i = h.object.userData.interactable as Interactable | undefined;
       if (i) {
-        if (h.distance <= i.range) this.focus = { kind: 'object', interactable: i, point: h.point, distance: h.distance };
+        if (h.distance <= i.range) {
+          this.focus = { kind: 'object', interactable: i, point: h.point, distance: h.distance };
+          i.hovered = true;
+        }
         break;
       }
       const uid = h.object.userData.uid as string | undefined;

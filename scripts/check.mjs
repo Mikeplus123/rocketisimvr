@@ -109,6 +109,46 @@ try {
   await g('sell', tankUid);
   await g('step', 1.5);
   await auditOk('after selling the detached tank');
+
+  // ---- elevator: click toggles, works while holding a part
+  await g('start', 'sandbox');
+  await g('timeScale', 0);
+  const lift = () => ev(() => {
+    const e = window.__game.game.world.elevator;
+    return { h: e.height, v: e.motion.velocity, cmd: e.motion.command };
+  });
+  // stand on the platform, look at the UP button
+  await g('pose', -7.09, -14.6, 0, -0.33, 0.28);
+  await g('step', 0.2);
+  const hover = await ev(() => window.__game.game.assembly.prompt.text);
+  check('crosshair on UP shows the click label', hover === 'Click — Move up', hover);
+  await g('press', 'primary');
+  await g('step', 2.5);
+  const l1 = await lift();
+  check('one click moves the platform up continuously', l1.h > 4 && l1.v > 4 && l1.cmd === 1, JSON.stringify(l1));
+  const deck = () => ev(() => window.__game.game.world.elevator.deckY());
+  await g('pose', -7.09, -14.6, 0, -0.33, await deck());
+  await g('step', 0.05);
+  const stopLabel = await ev(() => window.__game.game.assembly.prompt.text);
+  check('active button offers Stop', stopLabel === 'Click — Stop', stopLabel);
+  await g('pose', -7.09, -14.6, 0, -0.33, await deck());
+  await g('press', 'primary');
+  await g('step', 3);
+  const l2 = await lift();
+  check('second click stops it', l2.v === 0 && l2.cmd === 0, JSON.stringify(l2));
+  // holding a part: clicking DOWN must not attach/drop it
+  await g('hold', 'fin');
+  await g('step', 0.5);
+  await g('pose', -6.71, -14.6, 0, -0.33, await deck());
+  await g('step', 0.2);
+  await g('press', 'primary');
+  await g('step', 1.5);
+  const l3 = await lift();
+  const stillHeld = await ev(() => window.__game.game.life.heldUid !== null);
+  check('clicking DOWN while holding a part moves the lift and keeps the part', l3.v < -1 && stillHeld, JSON.stringify({ ...l3, stillHeld }));
+  await g('step', 15);
+  const l4 = await lift();
+  check('platform stops by itself at the bottom', l4.h === 0 && l4.v === 0, JSON.stringify(l4));
 } finally {
   if (errors.length) {
     console.log('PAGE ERRORS:\n' + [...new Set(errors)].join('\n'));

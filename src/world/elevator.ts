@@ -1,55 +1,121 @@
 /**
- * Assembly tower with an elevator work platform. Step on, look at the
- * hologram arrows on the console and hold E to ride up or down.
+ * Assembly tower with an elevator work platform. The console has an UP and a
+ * DOWN hologram button: look at one (its outline glows white) and left-click
+ * to start moving; click it again to stop, click the other one to reverse.
+ * The platform eases in and out and stops by itself at the top / bottom.
+ * A hologram level line shows the deck height against the rocket.
  */
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { audio } from '../core/audio';
 import { GeoBatch, box, cyl, xform } from '../parts/geo';
-import { makeHoloScreenMaterial } from '../parts/hologram';
+import { makeHoloMaterial, makeHoloScreenMaterial } from '../parts/hologram';
 import { makeCanvas } from '../parts/textures';
 import type { Interactable } from '../player/interaction';
 import type { Platform } from '../building/loosePhysics';
 import { boxAt, type BoxCollider } from './colliders';
+import { LiftMotion } from './liftMotion';
 import { tileUV, worldMaterial } from './worldMaterials';
 
 const DECK = 0.28; // deck surface height above the floor when parked
 
-function arrowTexture(up: boolean): THREE.Texture {
-  const [c, ctx] = makeCanvas(128, 128);
+type ButtonState = 'idle' | 'hover' | 'active' | 'activeHover';
+
+/** Hologram button face: outline, arrow and label. Black = transparent (additive). */
+function buttonTexture(up: boolean, state: ButtonState): THREE.Texture {
+  const W = 160;
+  const H = 200;
+  const [c, ctx] = makeCanvas(W, H);
   ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.strokeStyle = CONFIG.colors.holoCss;
-  ctx.fillStyle = CONFIG.colors.holoCss;
-  ctx.lineWidth = 6;
-  ctx.strokeRect(8, 8, 112, 112);
+  ctx.fillRect(0, 0, W, H);
+  const active = state === 'active' || state === 'activeHover';
+  const hover = state === 'hover' || state === 'activeHover';
+  const main = active ? CONFIG.colors.goodCss : CONFIG.colors.holoCss;
+  const outline = hover ? '#ffffff' : main;
+  // outline strokes (glow white on hover)
+  ctx.lineJoin = 'round';
+  if (hover) {
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur = 14;
+  }
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = hover ? 9 : 6;
   ctx.beginPath();
+  ctx.roundRect(10, 10, W - 20, H - 20, 18);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  // inner fill when moving
+  if (active) {
+    ctx.fillStyle = 'rgba(110, 231, 160, 0.22)';
+    ctx.beginPath();
+    ctx.roundRect(18, 18, W - 36, H - 36, 12);
+    ctx.fill();
+  }
+  // arrow
+  ctx.fillStyle = main;
+  ctx.strokeStyle = hover ? '#ffffff' : main;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  const cx = W / 2;
   if (up) {
-    ctx.moveTo(64, 28);
-    ctx.lineTo(100, 84);
-    ctx.lineTo(28, 84);
+    ctx.moveTo(cx, 34);
+    ctx.lineTo(cx + 44, 100);
+    ctx.lineTo(cx - 44, 100);
   } else {
-    ctx.moveTo(64, 100);
-    ctx.lineTo(100, 44);
-    ctx.lineTo(28, 44);
+    ctx.moveTo(cx, 120);
+    ctx.lineTo(cx + 44, 54);
+    ctx.lineTo(cx - 44, 54);
   }
   ctx.closePath();
   ctx.fill();
+  if (hover) ctx.stroke();
+  // label
+  ctx.fillStyle = hover ? '#ffffff' : main;
+  ctx.font = 'bold 34px Segoe UI, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(up ? 'UP' : 'DOWN', cx, up ? 146 : 156);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
+}
+
+/** Tick marks for the height gauge on the tower (one texture repeat = 5 m). */
+function gaugeTexture(): THREE.Texture {
+  const [c, ctx] = makeCanvas(64, 256);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, 64, 256);
+  ctx.fillStyle = CONFIG.colors.holoCss;
+  ctx.fillRect(56, 0, 4, 256);
+  for (let i = 0; i < 5; i++) ctx.fillRect(i === 0 ? 8 : 34, 256 - i * 51.2 - 4, i === 0 ? 52 : 26, 4);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+interface LiftButton {
+  dir: 1 | -1;
+  interactable: Interactable;
+  material: THREE.ShaderMaterial;
+  textures: Record<ButtonState, THREE.Texture>;
+  state: ButtonState | null;
 }
 
 export class Elevator {
   readonly group = new THREE.Group();
   private platform = new THREE.Group();
   private gate: THREE.Object3D;
-  /** Height the platform has been raised (0 .. max). */
-  height = 0;
-  private velocity = 0;
-  private command = 0;
+  readonly motion = new LiftMotion(CONFIG.elevator.maxHeight, CONFIG.elevator.speed);
   /** Height change during the last update (carries riders and parts). */
   lastDy = 0;
+  private buttons: LiftButton[] = [];
+  private levelLine: THREE.Mesh;
+  private levelLabel: THREE.Mesh;
+  private levelCanvas: [HTMLCanvasElement, CanvasRenderingContext2D];
+  private levelTexture: THREE.CanvasTexture;
+  private shownLevel = -1;
+  private time = 0;
   readonly interactables: Interactable[] = [];
   readonly colliders: BoxCollider[] = [];
   private readonly e = CONFIG.world.elevator;
@@ -122,29 +188,41 @@ export class Elevator {
     for (const [x, z] of [[-hx, -hz], [0, -hz], [hx, -hz], [hx, 0], [hx, hz], [-hx, hz], [-hx, 0], [-0.9, hz], [0.9, hz]]) post(x, z);
     // control console on the back rail
     p.add('beamDark', xform(box(0.12, 1.0, 0.12), { y: DECK + 0.5, z: -hz + 0.25 }));
-    p.add('crateGrey', xform(box(0.9, 0.5, 0.16), { y: DECK + 1.2, z: -hz + 0.27, rx: -0.35 }));
+    p.add('black', xform(box(0.9, 0.5, 0.16), { y: DECK + 1.2, z: -hz + 0.27, rx: -0.35 }));
+    p.add('beamDark', xform(box(0.98, 0.58, 0.12), { y: DECK + 1.2, z: -hz + 0.24, rx: -0.35 }));
     p.add('led', xform(box(0.8, 0.02, 0.02), { y: DECK + 0.97, z: -hz + 0.4 }));
     this.platform.add(p.build(worldMaterial, true));
 
-    // hologram arrow buttons
-    const mkButton = (up: boolean, x: number): Interactable => {
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), makeHoloScreenMaterial(arrowTexture(up), 1.6, 60));
+    // hologram UP / DOWN buttons on the console
+    const mkButton = (dir: 1 | -1, x: number): void => {
+      const up = dir > 0;
+      const textures = {
+        idle: buttonTexture(up, 'idle'),
+        hover: buttonTexture(up, 'hover'),
+        active: buttonTexture(up, 'active'),
+        activeHover: buttonTexture(up, 'activeHover'),
+      };
+      const material = makeHoloScreenMaterial(textures.idle, 1.7, 60);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.4), material);
       mesh.position.set(x, DECK + 1.2, -hz + 0.37);
       mesh.rotation.x = -0.35;
+      mesh.renderOrder = 6;
       this.platform.add(mesh);
-      const pick = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.44, 0.2), new THREE.MeshBasicMaterial({ visible: false }));
+      const pick = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.46, 0.2), new THREE.MeshBasicMaterial({ visible: false }));
       pick.position.copy(mesh.position);
+      pick.rotation.copy(mesh.rotation);
       this.platform.add(pick);
-      return {
+      const interactable: Interactable = {
         targets: [pick],
         range: CONFIG.player.panelRange,
-        label: () => `Lift - hold [E] to go ${up ? 'up' : 'down'}`,
-        onHold: () => {
-          this.command = up ? 1 : -1;
-        },
+        label: () => this.buttonLabel(dir),
+        onClick: () => this.press(dir),
       };
+      this.interactables.push(interactable);
+      this.buttons.push({ dir, interactable, material, textures, state: null });
     };
-    this.interactables.push(mkButton(true, -0.2), mkButton(false, 0.2));
+    mkButton(1, -0.19);
+    mkButton(-1, 0.19);
 
     // gate bar that closes while the platform is raised
     const gate = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.8, 8).rotateZ(Math.PI / 2), worldMaterial('hazard'));
@@ -156,6 +234,33 @@ export class Elevator {
     this.platform.position.set(e.x, 0, e.z);
     this.group.add(this.platform);
 
+    // ---- hologram height marker: gauge on the tower, a level line across to
+    // the rocket axis at deck height, and a readout
+    const gauge = new THREE.Mesh(new THREE.PlaneGeometry(0.32, top), makeHoloScreenMaterial(gaugeTexture(), 1.1, 400));
+    const gt = gauge.material as THREE.ShaderMaterial;
+    (gt.uniforms.uMap.value as THREE.Texture).repeat.set(1, top / 5);
+    gauge.position.set(t.x + hw + 0.06, top / 2 + DECK, t.z + 2.55);
+    gauge.rotation.y = Math.PI / 2;
+    this.group.add(gauge);
+    const m = CONFIG.world.mount;
+    const lineStart = t.x + hw + 0.05;
+    const lineLen = m.x - lineStart;
+    this.levelLine = new THREE.Mesh(
+      new THREE.BoxGeometry(lineLen, 0.025, 0.025).translate(lineLen / 2, 0, 0),
+      makeHoloMaterial({ intensity: 2.4, opacity: 0.9 }),
+    );
+    this.levelLine.position.set(lineStart, DECK, m.z);
+    this.levelLine.renderOrder = 7;
+    this.group.add(this.levelLine);
+    this.levelCanvas = makeCanvas(256, 96);
+    this.levelTexture = new THREE.CanvasTexture(this.levelCanvas[0]);
+    this.levelTexture.colorSpace = THREE.SRGBColorSpace;
+    this.levelLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.45), makeHoloScreenMaterial(this.levelTexture, 1.6, 120));
+    this.levelLabel.position.set(t.x + hw + 0.08, DECK + 0.45, t.z + 2.55);
+    this.levelLabel.rotation.y = Math.PI / 2;
+    this.levelLabel.renderOrder = 7;
+    this.group.add(this.levelLabel);
+
     // static colliders: tower body, plus rails while parked
     this.colliders.push(boxAt(t.x, t.z, t.width + 0.4, t.depth + 0.4));
     const cx = e.x;
@@ -166,6 +271,38 @@ export class Elevator {
       { minX: cx - w / 2, maxX: cx - 0.9, minZ: cz + d / 2 - 0.1, maxZ: cz + d / 2 + 0.05, maxY: 1.4 },
       { minX: cx + 0.9, maxX: cx + w / 2, minZ: cz + d / 2 - 0.1, maxZ: cz + d / 2 + 0.05, maxY: 1.4 },
     );
+  }
+
+  /** Height the platform has been raised (0 .. max). */
+  get height(): number {
+    return this.motion.height;
+  }
+
+  /** Debug / load: put the platform at a height, stopped. */
+  set height(h: number) {
+    this.motion.reset(Math.min(CONFIG.elevator.maxHeight, Math.max(0, h)));
+    this.platform.position.y = this.motion.height;
+  }
+
+  /** Left click on UP (+1) / DOWN (-1). */
+  press(dir: 1 | -1): void {
+    const before = this.motion.command;
+    this.motion.toggle(dir);
+    if (this.motion.command === before) {
+      audio.error();
+      return;
+    }
+    audio.click();
+  }
+
+  private buttonLabel(dir: 1 | -1): string {
+    const m = this.motion;
+    const word = dir > 0 ? 'up' : 'down';
+    if (m.command === dir) return 'Click \u2014 Stop';
+    if (dir > 0 && m.height >= CONFIG.elevator.maxHeight - 1e-3) return 'Top reached';
+    if (dir < 0 && m.height <= 1e-3) return 'Already at the bottom';
+    if (m.command === -dir) return `Click \u2014 Reverse, move ${word}`;
+    return `Click \u2014 Move ${word}`;
   }
 
   /** World height of the deck surface. */
@@ -209,28 +346,56 @@ export class Elevator {
 
   reset(): void {
     this.lastDy = 0;
-    this.height = 0;
-    this.velocity = 0;
+    this.motion.reset(0);
     this.platform.position.y = 0;
   }
 
   update(dt: number): void {
-    const C = CONFIG.elevator;
-    let target = this.command * C.speed;
-    // ease out near the ends of travel
-    if (target > 0) target = Math.min(target, (C.maxHeight - this.height) * 3 + 0.05);
-    if (target < 0) target = Math.max(target, -this.height * 3 - 0.05);
-    const dv = target - this.velocity;
-    this.velocity += Math.sign(dv) * Math.min(Math.abs(dv), C.accel * dt);
-    const before = this.height;
-    this.height = Math.min(C.maxHeight, Math.max(0, this.height + this.velocity * dt));
-    this.lastDy = this.height - before;
-    if (this.height === 0 || this.height === C.maxHeight) {
-      if (Math.sign(this.velocity) === (this.height === 0 ? -1 : 1)) this.velocity = 0;
+    this.time += dt;
+    const before = this.motion.height;
+    const ev = this.motion.step(dt);
+    this.lastDy = this.motion.height - before;
+    if (ev === 'stop') audio.liftStop();
+    this.platform.position.y = this.motion.height;
+    // the buttons are raycast this frame: keep their world matrices current
+    if (this.lastDy !== 0) this.platform.updateMatrixWorld(true);
+    this.gate.visible = this.motion.height > 0.05;
+    audio.setElevator(this.motion.velocity / CONFIG.elevator.speed);
+
+    // buttons: idle blue, white outline on hover, green + gentle pulse while moving
+    for (const b of this.buttons) {
+      const active = this.motion.command === b.dir;
+      const hover = !!b.interactable.hovered;
+      const state: ButtonState = active ? (hover ? 'activeHover' : 'active') : hover ? 'hover' : 'idle';
+      if (state !== b.state) {
+        b.state = state;
+        b.material.uniforms.uMap.value = b.textures[state];
+      }
+      b.material.uniforms.uIntensity.value = active ? 1.6 + 0.45 * Math.sin(this.time * 5.5) : hover ? 2.1 : 1.7;
     }
-    this.platform.position.y = this.height;
-    this.gate.visible = this.height > 0.05;
-    audio.setElevator(this.velocity / C.speed);
-    this.command = 0;
+
+    // level marker follows the deck
+    const deck = this.deckY();
+    this.levelLine.position.y = deck + 0.01;
+    this.levelLabel.position.y = deck + 0.5;
+    const shown = Math.round(this.motion.height * 10) / 10;
+    if (shown !== this.shownLevel) {
+      this.shownLevel = shown;
+      const [, ctx] = this.levelCanvas;
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, 256, 96);
+      ctx.strokeStyle = CONFIG.colors.holoCss;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(6, 70);
+      ctx.lineTo(28, 48);
+      ctx.lineTo(6, 26);
+      ctx.stroke();
+      ctx.fillStyle = CONFIG.colors.holoCss;
+      ctx.font = 'bold 46px Segoe UI, Arial, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${shown.toFixed(1)} m`, 42, 50);
+      this.levelTexture.needsUpdate = true;
+    }
   }
 }

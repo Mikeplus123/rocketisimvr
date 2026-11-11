@@ -12,6 +12,7 @@ export class AudioSystem {
   private noise: AudioBuffer | null = null;
   private ambientStarted = false;
   private elevatorGain: GainNode | null = null;
+  private elevatorOsc: OscillatorNode | null = null;
 
   constructor() {
     bus.on('settings-changed', () => this.applyVolume());
@@ -213,12 +214,23 @@ export class AudioSystem {
     this.elevatorGain.gain.value = 0;
     motor.connect(mlp).connect(this.elevatorGain).connect(this.master);
     motor.start();
+    this.elevatorOsc = motor;
   }
 
-  /** 0 = stopped, 1 = full speed. */
+  /** Lift motor hum. 0 = stopped, 1 = full speed (pitch rises a little with speed). */
   setElevator(level: number): void {
-    if (!this.elevatorGain || !this.ctx) return;
-    this.elevatorGain.gain.setTargetAtTime(Math.min(1, Math.abs(level)) * 0.09, this.ctx.currentTime, 0.08);
+    if (!this.elevatorGain || !this.ctx || !this.elevatorOsc) return;
+    const l = Math.min(1, Math.abs(level));
+    const t = this.ctx.currentTime;
+    this.elevatorGain.gain.setTargetAtTime(Math.pow(l, 0.7) * 0.075, t, 0.12);
+    this.elevatorOsc.frequency.setTargetAtTime(48 + l * 22, t, 0.15);
+  }
+
+  /** Soft clunk of the lift brakes engaging. */
+  liftStop(): void {
+    this.tone('sine', 95, 50, 0.3, 0.22);
+    this.burst(700, 1.1, 0.09, 0.09);
+    this.tone('triangle', 330, 300, 0.12, 0.025, 0.02);
   }
 }
 
