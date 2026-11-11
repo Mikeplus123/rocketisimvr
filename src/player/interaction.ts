@@ -55,7 +55,10 @@ export class InteractionSystem {
     this.raycaster.setFromCamera(this.center, this.camera);
     this.raycaster.far = CONFIG.player.interactRange + CONFIG.building.reach;
     this.ray.copy(this.raycaster.ray);
-    const hits = this.raycaster.intersectObjects([...this.objectTargets, ...this.partTargets()], false);
+    const targets = [...this.objectTargets, ...this.partTargets()];
+    // parts and the lift may have moved since the last render: use current matrices
+    for (const t of targets) t.updateWorldMatrix(true, false);
+    const hits = this.raycaster.intersectObjects(targets, false);
     if (this.focus?.interactable) this.focus.interactable.hovered = false;
     this.focus = null;
     for (const h of hits) {

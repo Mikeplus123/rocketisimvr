@@ -88,8 +88,8 @@ export class Assembly {
   private ghostOk = true;
   private ring: THREE.Mesh;
   private dot: THREE.Mesh;
-  private matGood = makeHoloMaterial({ depthTest: false, intensity: 2.8 });
-  private matBad = makeHoloMaterial({ depthTest: false, intensity: 2.8, color: CONFIG.colors.bad });
+  private matGood = makeHoloMaterial({ depthTest: false, intensity: 2.8, solid: true });
+  private matBad = makeHoloMaterial({ depthTest: false, intensity: 2.8, color: CONFIG.colors.bad, solid: true });
   private matFaint = makeHoloMaterial({ depthTest: false, intensity: 1.6, opacity: 0.55 });
   private nodeRings: THREE.Mesh[] = [];
   // held-part spring state

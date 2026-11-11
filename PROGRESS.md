@@ -86,6 +86,10 @@ what is broken and what is next. Updated after every fix.
     2 m in front of the player at floor level, even when standing on the lift).
   - A detach "pop" cancelled by a quick re-attach could leave the part scaled 5 %.
   - Removed dead `elevator.accel` config and a redundant ternary in the wall display.
+  - Crosshair raycast used last frame's matrices (parts / lift moved since the last
+    render could be missed - visible in stepped runs, a 1-frame aim lag in play).
+  - Blue ghosts / node markers were additive and vanished against white tanks; they
+    now use a tinted-glass mode (normal blending, minimum opacity).
   - `scripts/check.mjs` (browser behaviour checks) and `scripts/shot.mjs` (ad-hoc
     scenario screenshots); `__game.step()` / `timeScale()` make runs deterministic.
   - `scripts/screenshots.mjs` now also captures 13 (sell mid-dissolve), 14a/14b (lift

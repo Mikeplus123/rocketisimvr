@@ -29,6 +29,7 @@ const FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uOpacity;
   uniform float uIntensity;
+  uniform float uSolid;
   varying vec3 vWorld;
   varying vec3 vNormal;
   varying vec3 vView;
@@ -38,7 +39,13 @@ const FRAG = /* glsl */ `
     float sweep = smoothstep(0.96, 1.0, sin(vWorld.y * 0.9 - uTime * 1.4));
     float flicker = 0.93 + 0.07 * sin(uTime * 31.0) * sin(uTime * 12.7 + 1.3);
     float a = (0.16 + fres * 0.85 + sweep * 0.35) * scan * flicker * uOpacity;
-    gl_FragColor = vec4(uColor * uIntensity * a, a);
+    if (uSolid > 0.5) {
+      // normal blending: a tinted glass that still reads on white surfaces
+      float s = clamp(0.32 + a * 0.6, 0.0, 0.85) * uOpacity;
+      gl_FragColor = vec4(uColor * (0.75 + fres * 0.9 + sweep * 0.4) * scan, s);
+    } else {
+      gl_FragColor = vec4(uColor * uIntensity * a, a);
+    }
   }
 `;
 
@@ -47,6 +54,8 @@ export interface HoloOptions {
   opacity?: number;
   intensity?: number;
   depthTest?: boolean;
+  /** Normal blending with a minimum opacity: visible on bright surfaces (ghosts, markers). */
+  solid?: boolean;
 }
 
 /** Hologram surface material for 3D shapes (ghost parts, markers). */
@@ -57,11 +66,12 @@ export function makeHoloMaterial(opts: HoloOptions = {}): THREE.ShaderMaterial {
       uTime: holoTime,
       uOpacity: { value: opts.opacity ?? 1 },
       uIntensity: { value: opts.intensity ?? 1.9 },
+      uSolid: { value: opts.solid ? 1 : 0 },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,
     transparent: true,
-    blending: THREE.AdditiveBlending,
+    blending: opts.solid ? THREE.NormalBlending : THREE.AdditiveBlending,
     depthWrite: false,
     depthTest: opts.depthTest ?? true,
     side: THREE.DoubleSide,
@@ -109,7 +119,7 @@ let ghostGood: THREE.ShaderMaterial | null = null;
 let ghostBad: THREE.ShaderMaterial | null = null;
 
 export function ghostMaterial(ok: boolean): THREE.ShaderMaterial {
-  if (!ghostGood) ghostGood = makeHoloMaterial({ opacity: 0.9, depthTest: false });
-  if (!ghostBad) ghostBad = makeHoloMaterial({ color: CONFIG.colors.bad, opacity: 0.9, depthTest: false });
+  if (!ghostGood) ghostGood = makeHoloMaterial({ opacity: 0.8, depthTest: false, solid: true });
+  if (!ghostBad) ghostBad = makeHoloMaterial({ color: CONFIG.colors.bad, opacity: 0.8, depthTest: false, solid: true });
   return ok ? ghostGood : ghostBad;
 }
