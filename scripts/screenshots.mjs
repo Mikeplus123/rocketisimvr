@@ -24,7 +24,7 @@ await new Promise((resolve) => {
 const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'],
 });
-const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('pageerror', (e) => errors.push(String(e)));
@@ -32,7 +32,7 @@ page.on('pageerror', (e) => errors.push(String(e)));
 const wait = (ms) => page.waitForTimeout(ms);
 const shot = async (name) => {
   if (only && !name.includes(only)) return;
-  await page.screenshot({ path: `${OUT}/${name}.png` });
+  await page.screenshot({ path: `${OUT}/${name}.png`, timeout: 180000 });
   console.log('saved', name);
 };
 const g = (fn, ...args) => page.evaluate(([f, a]) => window.__game[f](...a), [fn, args]);
@@ -63,8 +63,12 @@ try {
   await wait(300);
   await shot('04-shop-tanks-bought');
   await g('closeShop');
-  await wait(2200);
-  await g('pose', 6, -6, -0.95, 0.12);
+  await wait(800);
+  await g('skip', 0.7);
+  await g('pose', 3, 13, -0.9, 0.2);
+  await wait(500);
+  await shot('05a-delivery-crate');
+  await g('skip', 3);
   await wait(500);
   await shot('05-delivery-pads');
 

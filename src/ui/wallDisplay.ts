@@ -35,7 +35,7 @@ export class WallDisplay {
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 8;
     const d = CONFIG.world.wallDisplay;
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.width, d.height), makeHoloScreenMaterial(this.texture, 1.25, 900));
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.width, d.height), makeHoloScreenMaterial(this.texture, 1.7, 900));
     this.mesh.position.set(0, d.y, -CONFIG.world.hangar.halfLength + 0.9);
     this.mesh.renderOrder = 5;
     scene.add(this.mesh);
@@ -43,7 +43,7 @@ export class WallDisplay {
     // dark backing panel so the hologram reads against the bright wall
     const back = new THREE.Mesh(
       new THREE.PlaneGeometry(d.width + 1.2, d.height + 1.2),
-      new THREE.MeshStandardMaterial({ color: 0x0a1c2b, roughness: 0.35, metalness: 0.6 }),
+      new THREE.MeshStandardMaterial({ color: 0x04101a, roughness: 0.95, metalness: 0, envMapIntensity: 0.1 }),
     );
     back.position.set(0, d.y, -CONFIG.world.hangar.halfLength + 0.5);
     scene.add(back);

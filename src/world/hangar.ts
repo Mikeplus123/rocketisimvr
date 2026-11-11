@@ -115,10 +115,10 @@ function buildLampsAndWindows(b: GeoBatch): void {
   // clerestory windows high on both side walls
   for (const sx of [-1, 1]) {
     for (let z = -36; z <= 36; z += 12) {
-      b.add('window', xform(new THREE.PlaneGeometry(9, 7), { ry: sx * -Math.PI / 2, x: sx * (W - 0.06), y: 37, z }));
+      b.add('window', xform(new THREE.PlaneGeometry(9, 7), { ry: sx * -Math.PI / 2, x: sx * (W - 0.2), y: 37, z }));
       b.add('beamDark', xform(box(0.2, 7.4, 9.4), { x: sx * (W - 0.02), y: 37, z }));
-      for (const dz of [-3, 0, 3]) b.add('beamDark', xform(box(0.14, 7, 0.14), { x: sx * (W - 0.12), y: 37, z: z + dz }));
-      b.add('beamDark', xform(box(0.14, 0.14, 9), { x: sx * (W - 0.12), y: 37, z }));
+      for (const dz of [-3, 0, 3]) b.add('beamDark', xform(box(0.14, 7, 0.14), { x: sx * (W - 0.26), y: 37, z: z + dz }));
+      b.add('beamDark', xform(box(0.14, 0.14, 9), { x: sx * (W - 0.26), y: 37, z }));
     }
   }
 }

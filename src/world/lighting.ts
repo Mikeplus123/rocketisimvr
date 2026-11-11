@@ -18,15 +18,15 @@ export function setupLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer)
   const environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   pmrem.dispose();
   scene.environment = environment;
-  scene.environmentIntensity = 0.5;
+  scene.environmentIntensity = 0.6;
   scene.background = HORIZON_COLOR.clone();
   scene.fog = new THREE.Fog(HORIZON_COLOR.getHex(), 500, 3200);
 
   // soft sky / floor bounce
-  scene.add(new THREE.HemisphereLight(0xdcebff, 0x9a9488, 0.75));
+  scene.add(new THREE.HemisphereLight(0xe2eeff, 0xb0aa9e, 1.9));
 
   // warm overhead key light - the single shadow caster
-  const key = new THREE.DirectionalLight(0xfff0dc, 2.3);
+  const key = new THREE.DirectionalLight(0xfff0dc, 2.0);
   key.position.set(16, 70, 18);
   key.target.position.set(0, 0, -6);
   key.castShadow = true;

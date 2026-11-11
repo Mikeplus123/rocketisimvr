@@ -352,6 +352,14 @@ export class Game {
         this.views.unpickable.add(uid);
       },
       press: (a: Parameters<Input['simulatePress']>[0]) => this.input.simulatePress(a),
+      /** Fast-forward animations (slow software renderers in CI). */
+      skip: (seconds: number) => {
+        for (let t = 0; t < seconds; t += 0.04) {
+          updateTweens(0.04);
+          this.world.crane.update(0.04);
+          this.rocketView.update(0.04);
+        }
+      },
       stats: () => this.stats,
       fps: () => ({ fps: this.loop.fps, ms: this.loop.frameMs, worst: this.loop.worstMs, calls: this.render.renderer.info.render.calls, tris: this.render.renderer.info.render.triangles }),
     };

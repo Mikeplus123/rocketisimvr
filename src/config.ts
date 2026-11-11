@@ -130,7 +130,7 @@ export const CONFIG = {
     low: { pixelRatio: 0.8, shadows: false, shadowMap: 0, post: false },
     medium: { pixelRatio: 1.0, shadows: true, shadowMap: 2048, post: true },
     high: { pixelRatio: 1.5, shadows: true, shadowMap: 4096, post: true },
-    bloom: { intensity: 0.55, threshold: 0.92, smoothing: 0.18, radius: 0.72 },
+    bloom: { intensity: 0.55, threshold: 1.05, smoothing: 0.2, radius: 0.72 },
     vignette: { offset: 0.32, darkness: 0.42 },
     exposure: 1.0,
   } as const,

@@ -63,6 +63,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #071019; col
 .bar .tick { position: absolute; top: -3px; bottom: -3px; width: 1px; background: rgba(216, 241, 255, 0.75); }
 .bar .tick span { position: absolute; top: 12px; left: -14px; width: 28px; text-align: center; font-size: 8.5px; letter-spacing: 0.05em; opacity: 0.75; }
 .mini .row.range { margin-bottom: 20px; }
+.mini .tick:nth-last-child(2) span { left: -26px; }
+.mini .tick:last-child span { left: -4px; }
 .good { color: var(--good) !important; }
 .warn { color: var(--warn) !important; }
 .bad { color: var(--bad) !important; }
@@ -140,7 +142,7 @@ input[type='range'] { width: 100%; accent-color: var(--holo); }
 .tab .count { margin-left: 6px; font-size: 11px; opacity: 0.8; }
 .cards {
   flex: 1; overflow-y: auto; padding: 18px 22px; display: grid; gap: 14px;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-content: start;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-content: start; grid-auto-rows: max-content;
   background-image: linear-gradient(rgba(79, 195, 247, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(79, 195, 247, 0.05) 1px, transparent 1px);
   background-size: 28px 28px;
 }

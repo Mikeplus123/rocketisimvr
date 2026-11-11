@@ -13,11 +13,11 @@ function build(): Record<string, THREE.Material> {
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const hazardFloor = hazardTexture();
   return {
-    floor: std({ color: 0xb4b8bc, map: concrete.map, normalMap: concrete.normalMap, roughnessMap: concrete.roughnessMap, roughness: 0.62, metalness: 0.04, normalScale: new THREE.Vector2(0.5, 0.5) }),
+    floor: std({ color: 0xb4b8bc, map: concrete.map, normalMap: concrete.normalMap, roughnessMap: concrete.roughnessMap, roughness: 1.0, metalness: 0.0, normalScale: new THREE.Vector2(0.5, 0.5), envMapIntensity: 0.35 }),
     apron: std({ color: 0xa9a59c, map: concrete.map, normalMap: concrete.normalMap, roughness: 0.9, metalness: 0 }),
-    wall: std({ color: C.wall, map: corr.map, normalMap: corr.normalMap, roughness: 0.55, metalness: 0.35 }),
+    wall: std({ color: 0xeef1f3, map: corr.map, normalMap: corr.normalMap, roughness: 0.7, metalness: 0.05, normalScale: new THREE.Vector2(0.55, 0.55) }),
     wallBase: std({ color: 0x5f7486, roughness: 0.6, metalness: 0.2 }),
-    roof: std({ color: 0xc6ccd1, map: corr.map, normalMap: corr.normalMap, roughness: 0.6, metalness: 0.3 }),
+    roof: std({ color: 0xd4d9dd, map: corr.map, normalMap: corr.normalMap, roughness: 0.7, metalness: 0.05, normalScale: new THREE.Vector2(0.5, 0.5) }),
     beam: std({ color: 0xdde2e6, roughness: 0.5, metalness: 0.4 }),
     beamDark: std({ color: 0x55606b, roughness: 0.5, metalness: 0.6 }),
     towerSteel: std({ color: 0xb5412c, roughness: 0.55, metalness: 0.45 }),
@@ -27,7 +27,7 @@ function build(): Record<string, THREE.Material> {
     lineYellow: std({ color: 0xe9b20a, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     lineWhite: std({ color: 0xe8ebee, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     lineBlue: std({ color: 0x3f7fb5, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
-    window: std({ color: 0x9fc4e8, emissive: 0xbfdcff, emissiveIntensity: 0.85, roughness: 0.2, metalness: 0 }),
+    window: std({ color: 0x9fc4e8, emissive: 0xcfe6ff, emissiveIntensity: 1.25, roughness: 0.2, metalness: 0 }),
     crateWood: std({ color: 0xb08a5a, roughness: 0.85, metalness: 0 }),
     crateBlue: std({ color: 0x2f5f8a, roughness: 0.55, metalness: 0.3 }),
     crateGrey: std({ color: 0x8b939b, roughness: 0.55, metalness: 0.4 }),

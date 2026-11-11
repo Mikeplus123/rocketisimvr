@@ -403,7 +403,7 @@ export function textTexture(text: string, color = '#16181c', opts: { box?: boole
   }
   // stencil bridges: thin gaps through the letters
   ctx.globalCompositeOperation = 'destination-out';
-  for (let x = 30; x < w; x += 46) ctx.fillRect(x, 12, 3, H - 24);
+  if (!opts.font) for (let x = 30; x < w; x += 46) ctx.fillRect(x, 12, 2, H - 24);
   ctx.globalCompositeOperation = 'source-over';
   const tex = finish(c, true, false);
   tex.userData = { aspect: w / H };
