@@ -3,7 +3,7 @@ import { CONFIG } from '../config';
 import { audio } from '../core/audio';
 import { bus } from '../core/events';
 import { store } from '../core/store';
-import { buy, canAfford, credits, formatCredits, isUnlocked, price, refundValue, sell } from '../economy/economy';
+import { canAfford, credits, formatCredits, isUnlocked, price, refundValue, type BuyResult } from '../economy/economy';
 import { PART_LIST, getDef } from '../parts/catalog';
 import { partIcon } from '../parts/icons';
 import { CATEGORY_LABELS, FUEL_LABELS, type Category, type PartDef } from '../parts/types';
@@ -46,6 +46,14 @@ export function partStats(def: PartDef): Array<[string, string]> {
   return out;
 }
 
+export interface ShopActions {
+  /** Buys a part through the part lifecycle (creates it and starts the delivery). */
+  buy(defId: string): BuyResult;
+  /** Sells an unattached part through the part lifecycle. */
+  sell(uid: string): number | null;
+  close(): void;
+}
+
 export class ShopUI {
   private root: HTMLDivElement;
   private cards: HTMLDivElement;
@@ -54,13 +62,13 @@ export class ShopUI {
   private footer: HTMLElement;
   private tab: Tab = 'tank';
 
-  constructor(parent: HTMLElement, private onBought: (item: ItemState) => void, private onClose: () => void) {
+  constructor(parent: HTMLElement, private actions: ShopActions) {
     this.root = el('div', 'overlay shop hidden');
     const win = el('div', 'window panel');
     const header = el('header', '', '<h1>PARTS SHOP</h1>');
     this.wallet = el('div', 'wallet');
     const close = el('button', 'btn small', 'Close  [Tab]');
-    close.addEventListener('click', () => this.onClose());
+    close.addEventListener('click', () => this.actions.close());
     header.append(this.wallet, close);
     this.tabsEl = el('div', 'tabs');
     this.cards = el('div', 'cards');
@@ -145,14 +153,13 @@ export class ShopUI {
     const btn = el('button', 'btn small', unlocked ? 'Buy' : `Locked - tier ${def.tier}`);
     btn.disabled = !unlocked || !afford;
     btn.addEventListener('click', () => {
-      const res = buy(def.id);
+      const res = this.actions.buy(def.id);
       if (!res.ok) {
         audio.error();
         bus.emit('toast', { text: res.reason, kind: 'bad' });
         return;
       }
       audio.buy();
-      this.onBought(res.item);
       // refresh() rebuilt the cards; flash the new copy of this card
       const fresh = this.cards.querySelector(`[data-part="${def.id}"]`);
       fresh?.classList.add('bought');
@@ -183,7 +190,7 @@ export class ShopUI {
         </div>`;
       const btn = el('button', 'btn small', 'Sell');
       btn.addEventListener('click', () => {
-        if (sell(item.uid) !== null) audio.sell();
+        if (this.actions.sell(item.uid) !== null) audio.sell();
       });
       c.querySelector('.buyrow')!.append(btn);
       this.cards.append(c);

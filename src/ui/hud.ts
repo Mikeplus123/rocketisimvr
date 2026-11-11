@@ -139,8 +139,9 @@ export class Hud {
     this.toastTimer = window.setTimeout(() => this.toast.classList.remove('show'), 2400);
   }
 
-  setFps(text: string | null): void {
+  setFps(text: string | null, alarm = false): void {
     this.fps.classList.toggle('hidden', text === null);
+    this.fps.classList.toggle('bad', alarm);
     if (text !== null) this.fps.textContent = text;
   }
 }

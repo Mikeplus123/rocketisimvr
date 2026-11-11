@@ -15,6 +15,7 @@ export function scanRing(parent: THREE.Object3D, radius: number, height: number,
   const r = radius * 1.12 + 0.06;
   ring.scale.set(r, Math.max(0.12, height * 0.07), r);
   ring.renderOrder = 30;
+  ring.userData.ownsMaterial = true;
   parent.add(ring);
   tween(duration, (k) => {
     ring.position.y = -height / 2 + height * k;

@@ -97,6 +97,30 @@ export class AudioSystem {
     this.tone('triangle', 587, 587, 0.2, 0.1, 0.08);
   }
 
+  /** Soft rising "whoosh" of a part dissolving into the hologram. size 0..1. */
+  whoosh(size = 0.5): void {
+    if (!this.ctx || !this.master || !this.noise) return;
+    const t = this.ctx.currentTime;
+    const dur = 0.55;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 1.4;
+    f.frequency.setValueAtTime(380 - size * 120, t);
+    f.frequency.exponentialRampToValueAtTime(2600 - size * 600, t + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.16, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, Math.random());
+    src.stop(t + dur + 0.05);
+    // faint shimmering glide on top
+    this.tone('sine', 420, 1500, 0.45, 0.025, 0.05);
+  }
+
   error(): void {
     this.tone('square', 170, 150, 0.09, 0.05);
     this.tone('square', 150, 130, 0.12, 0.05, 0.11);

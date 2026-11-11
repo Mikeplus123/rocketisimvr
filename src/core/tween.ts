@@ -20,6 +20,7 @@ export const ease = {
 };
 
 interface Tween {
+  cancelled: boolean;
   t: number;
   duration: number;
   delay: number;
@@ -30,24 +31,43 @@ interface Tween {
 
 const active: Tween[] = [];
 
+export interface TweenHandle {
+  /** Stops the tween where it is; `done` is not called. */
+  cancel(): void;
+  readonly finished: boolean;
+}
+
 export function tween(
   duration: number,
   update: (k: number) => void,
   opts: { ease?: Ease; delay?: number; done?: () => void } = {},
-): void {
-  active.push({ t: 0, duration, delay: opts.delay ?? 0, ease: opts.ease ?? ease.outCubic, update, done: opts.done });
-  if (!opts.delay) update(0);
+): TweenHandle {
+  const tw: Tween = { cancelled: false, t: 0, duration, delay: opts.delay ?? 0, ease: opts.ease ?? ease.outCubic, update, done: opts.done };
+  active.push(tw);
+  if (!opts.delay) update(tw.ease(0));
+  return {
+    cancel: () => {
+      tw.cancelled = true;
+    },
+    get finished() {
+      return tw.cancelled || tw.t >= tw.duration;
+    },
+  };
 }
 
 export function updateTweens(dt: number): void {
   for (let i = active.length - 1; i >= 0; i--) {
     const tw = active[i];
+    if (tw.cancelled) {
+      active.splice(i, 1);
+      continue;
+    }
     if (tw.delay > 0) {
       tw.delay -= dt;
       continue;
     }
     tw.t += dt;
-    const k = Math.min(1, tw.t / tw.duration);
+    const k = tw.duration > 0 ? Math.min(1, tw.t / tw.duration) : 1;
     tw.update(tw.ease(k));
     if (k >= 1) {
       active.splice(i, 1);

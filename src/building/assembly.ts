@@ -9,8 +9,7 @@ import { audio } from '../core/audio';
 import { bus } from '../core/events';
 import type { Input } from '../core/input';
 import { store } from '../core/store';
-import { damp, ease, tween } from '../core/tween';
-import { ownedLoose } from '../economy/economy';
+import { damp, tween } from '../core/tween';
 import { getDef } from '../parts/catalog';
 import { makeHoloMaterial } from '../parts/hologram';
 import { createGhost, setGhostOk } from '../parts/partFactory';
@@ -19,8 +18,9 @@ import type { InteractionSystem } from '../player/interaction';
 import type { PlayerController } from '../player/controller';
 import { scanRing } from './effects';
 import type { Placement } from './layout';
+import type { PartLifecycle } from './partLifecycle';
 import type { PartViews } from './partViews';
-import { attachPart, isEmpty, removeSubtree, setRoot, type Attach } from './rocketTree';
+import { isEmpty, type Attach } from './rocketTree';
 import { RocketView } from './rocketView';
 import { findSnap, freeNodes, type SnapResult, type Vec3 } from './snapping';
 import { TreeBuilder } from './treeBuilder';
@@ -51,10 +51,10 @@ export interface AssemblyDeps {
   views: PartViews;
   rocketView: RocketView;
   player: PlayerController;
+  life: PartLifecycle;
 }
 
 export class Assembly {
-  heldUid: string | null = null;
   prompt: Prompt = { text: '', tone: 'none' };
   private symIndex = 0;
   private scrollAngle = 0;
@@ -68,7 +68,6 @@ export class Assembly {
   private matBad = makeHoloMaterial({ depthTest: false, intensity: 2.8, color: CONFIG.colors.bad });
   private matFaint = makeHoloMaterial({ depthTest: false, intensity: 1.6, opacity: 0.55 });
   private nodeRings: THREE.Mesh[] = [];
-  private symCounter = 0;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
 
@@ -95,14 +94,16 @@ export class Assembly {
     return CONFIG.building.symmetryModes[this.symIndex];
   }
 
+  get heldUid(): string | null {
+    return this.d.life.heldUid;
+  }
+
   heldDef(): PartDef | null {
-    const item = this.heldUid ? store.state.items[this.heldUid] : null;
-    return item ? getDef(item.defId) : null;
+    return this.d.life.heldDef();
   }
 
   /** Called after a new state is installed. */
   reset(): void {
-    this.heldUid = null;
     this.candidate = null;
     this.symIndex = 0;
     this.scrollAngle = 0;
@@ -257,7 +258,7 @@ export class Assembly {
 
     // symmetry needs enough copies of the part
     if (c.ok && c.targets.length > 1) {
-      const owned = ownedLoose(held.id).length;
+      const owned = this.d.life.spareCopies(held.id).length + 1;
       if (owned < c.targets.length) {
         c.ok = false;
         c.reason = `Need ${c.targets.length}x ${held.name} - you own ${owned}`;
@@ -325,37 +326,20 @@ export class Assembly {
 
   // ----------------------------------------------------------------- actions
   pickUp(uid: string): void {
-    const s = store.state;
-    if (this.heldUid || !s.items[uid] || s.rocket.nodes[uid]) return;
-    delete s.loose[uid];
-    this.heldUid = uid;
+    if (!this.d.life.pickUp(uid)) return;
     this.scrollAngle = 0;
-    this.d.views.unpickable.add(uid);
     audio.pickup();
-    bus.emit('inventory-changed');
   }
 
   private attach(held: PartDef): void {
     const c = this.candidate;
     if (!c?.ok || !this.heldUid) return;
-    const s = store.state;
-    // the held part first, then other loose copies for symmetric placement
-    const spare = ownedLoose(held.id).filter((u) => u !== this.heldUid);
-    const uids = [this.heldUid, ...spare].slice(0, c.targets.length);
-    const group = c.targets.length > 1 ? `g${s.nextUid}-${++this.symCounter}` : undefined;
-    uids.forEach((uid, i) => {
-      const t = c.targets[i];
-      if (c.root) setRoot(s.rocket, uid, held.id, t.flipped);
-      else attachPart(s.rocket, t.parentUid, uid, held.id, t.attach!, t.flipped, group);
-      s.items[uid].everAttached = true;
-      delete s.loose[uid];
-      this.d.views.unpickable.delete(uid);
-    });
-    this.heldUid = null;
+    const uids = this.d.life.attachHeld(c.targets, c.root);
+    if (!uids.length) return;
     this.candidate = null;
     this.hidePreview();
-    this.d.rocketView.sync(uids);
 
+    const s = store.state;
     const size = Math.min(1, (held.height * 0.5 + held.radius) / 6);
     const T = CONFIG.building.attachAnimTime;
     tween(0.001, () => undefined, {
@@ -375,35 +359,20 @@ export class Assembly {
         }
       },
     });
-    bus.emit('rocket-changed');
-    bus.emit('inventory-changed');
   }
 
   /** R: take an attached part back into the hands; its children drop to the floor. */
   detach(uid: string): void {
-    const s = store.state;
-    if (this.heldUid || !s.rocket.nodes[uid]) return;
-    const removed = removeSubtree(s.rocket, uid);
-    this.d.rocketView.sync();
-    this.heldUid = uid;
+    const removed = this.d.life.detach(uid);
+    if (!removed.length) return;
     this.scrollAngle = 0;
-    this.d.views.unpickable.add(uid);
-    removed.slice(1).forEach((node, i) => {
-      const def = getDef(node.defId);
-      const spot = this.findFloorSpot(def.radius);
-      s.loose[node.uid] = { x: spot.x, z: spot.z, rotY: 0, pad: -1 };
-      this.settle(node.uid, def, spot.x, spot.z, 0, 0.45 + i * 0.05);
-    });
     audio.pickup();
     if (removed.length > 1) bus.emit('toast', { text: `${removed.length - 1} attached part${removed.length > 2 ? 's' : ''} dropped to the floor`, kind: 'info' });
-    bus.emit('rocket-changed');
-    bus.emit('inventory-changed');
   }
 
   /** E: put the held part down on the floor where the player is looking. */
   private drop(def: PartDef): void {
-    const uid = this.heldUid;
-    if (!uid) return;
+    if (!this.heldUid) return;
     const p = this.d.player;
     const ray = this.d.interaction.ray;
     const minD = def.radius + 1.4;
@@ -414,36 +383,9 @@ export class Assembly {
     }
     dist = Math.min(10, Math.max(minD, dist));
     const spot = this.clampToFloor(p.position.x - Math.sin(p.yaw) * dist, p.position.z - Math.cos(p.yaw) * dist, def.radius);
-    store.state.loose[uid] = { x: spot.x, z: spot.z, rotY: 0, pad: -1 };
-    this.heldUid = null;
+    this.d.life.drop(spot.x, spot.z);
     this.candidate = null;
     this.hidePreview();
-    this.settle(uid, def, spot.x, spot.z, 0, 0.4);
-    bus.emit('inventory-changed');
-  }
-
-  /** Eases a part to its resting place on the floor. */
-  private settle(uid: string, def: PartDef, x: number, z: number, rotY: number, time: number): void {
-    const view = this.d.views.ensure(uid, def.id);
-    this.d.views.unpickable.add(uid);
-    const from = view.group.position.clone();
-    const fromQ = view.group.quaternion.clone();
-    const to = new THREE.Vector3(x, def.height / 2, z);
-    const toQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rotY, 0));
-    tween(time, (k) => {
-      view.group.position.set(
-        THREE.MathUtils.lerp(from.x, to.x, k),
-        THREE.MathUtils.lerp(from.y, to.y, ease.outBounce(Math.min(1, k))),
-        THREE.MathUtils.lerp(from.z, to.z, k),
-      );
-      view.group.quaternion.slerpQuaternions(fromQ, toQ, k);
-    }, {
-      ease: ease.outQuad,
-      done: () => {
-        this.d.views.unpickable.delete(uid);
-        audio.drop(Math.min(1, def.height / 8));
-      },
-    });
   }
 
   private clampToFloor(x: number, z: number, r: number): { x: number; z: number } {
@@ -462,57 +404,35 @@ export class Assembly {
     return { x, z };
   }
 
-  /** A free patch of floor in front of the mount for parts that fall off. */
-  private findFloorSpot(radius: number): { x: number; z: number } {
-    const m = CONFIG.world.mount;
-    const s = store.state;
-    const taken = Object.entries(s.loose).map(([uid, l]) => ({ x: l.x, z: l.z, r: getDef(s.items[uid].defId).radius }));
-    for (let row = 0; row < 7; row++) {
-      const z = m.z + m.size / 2 + 3.2 + row * 3.4;
-      for (let col = 0; col < 11; col++) {
-        const x = m.x + (col % 2 === 0 ? 1 : -1) * Math.ceil(col / 2) * 2.2 - 1.0;
-        if (Math.abs(x - CONFIG.world.terminal.x) < 2.4 && Math.abs(z - CONFIG.world.terminal.z) < 2.6) continue;
-        if (taken.every((t) => Math.hypot(t.x - x, t.z - z) > t.r + radius + 0.35)) return { x, z };
-      }
-    }
-    return { x: m.x + (Math.random() - 0.5) * 16, z: m.z + 12 + Math.random() * 14 };
-  }
-
   // ------------------------------------------------------------------ debug
   /**
    * Builds a ready-made rocket on the mount (used by the screenshot script
    * and handy for testing). Parts are added to the inventory for free.
    */
   buildSample(kind: 'small' | 'orbital' = 'orbital'): void {
-    const s = store.state;
-    if (!isEmpty(s.rocket)) return;
-    const b = new TreeBuilder(getDef, (defId) => {
-      const uid = `i${s.nextUid++}`;
-      s.items[uid] = { uid, defId, paid: getDef(defId).cost, everAttached: true };
-      return uid;
+    if (!isEmpty(store.state.rocket)) return;
+    this.d.life.adoptRocket((newUid) => {
+      const b = new TreeBuilder(getDef, newUid);
+      if (kind === 'small') {
+        const e = b.root('engine-spark');
+        const [tank] = b.stackUp(e, ['tank-kero-s', 'computer-basic', 'nose-s']);
+        b.radial(tank, 'fin', 3, -1.1);
+      } else {
+        const e = b.root('engine-hammer');
+        const st = b.stackUp(e, [
+          'tank-kero-m', 'tank-kero-m', 'sep-stack-m', 'engine-frost', 'tank-hydro-m',
+          'computer-advanced', 'fairing-m',
+        ]);
+        b.radial(st[0], 'fin', 4, -2.0, Math.PI / 4);
+        const seps = b.radial(st[0], 'sep-radial', 2, 0.6, Math.PI / 2);
+        seps.forEach((sp) => {
+          const [th] = b.radial(sp, 'engine-thumper', 1, 0);
+          b.stack(th, 'nose-s');
+        });
+        b.radial(st[4], 'rcs', 4, 2.4, Math.PI / 4);
+        b.stack(st[6], 'sat-small');
+      }
+      return b.tree;
     });
-    if (kind === 'small') {
-      const e = b.root('engine-spark');
-      const [tank] = b.stackUp(e, ['tank-kero-s', 'computer-basic', 'nose-s']);
-      b.radial(tank, 'fin', 3, -1.1);
-    } else {
-      const e = b.root('engine-hammer');
-      const st = b.stackUp(e, [
-        'tank-kero-m', 'tank-kero-m', 'sep-stack-m', 'engine-frost', 'tank-hydro-m',
-        'computer-advanced', 'fairing-m',
-      ]);
-      b.radial(st[0], 'fin', 4, -2.0, Math.PI / 4);
-      const seps = b.radial(st[0], 'sep-radial', 2, 0.6, Math.PI / 2);
-      seps.forEach((sp) => {
-        const [th] = b.radial(sp, 'engine-thumper', 1, 0);
-        b.stack(th, 'nose-s');
-      });
-      b.radial(st[4], 'rcs', 4, 2.4, Math.PI / 4);
-      b.stack(st[6], 'sat-small');
-    }
-    s.rocket = b.tree;
-    this.d.rocketView.sync([], true);
-    bus.emit('rocket-changed');
-    bus.emit('inventory-changed');
   }
 }

@@ -15,6 +15,7 @@ import { newGameState, type GameState } from './core/state';
 import { store } from './core/store';
 import { updateTweens } from './core/tween';
 import { Assembly } from './building/assembly';
+import { PartLifecycle } from './building/partLifecycle';
 import { PartViews } from './building/partViews';
 import { RocketView } from './building/rocketView';
 import { Delivery } from './economy/delivery';
@@ -45,6 +46,7 @@ export class Game {
   readonly rocketView: RocketView;
   readonly delivery: Delivery;
   readonly assembly: Assembly;
+  readonly life: PartLifecycle;
   readonly player: PlayerController;
   readonly hud: Hud;
   readonly menus: Menus;
@@ -59,6 +61,9 @@ export class Game {
   private looseCircles: CircleCollider[] = [];
   private flyPath: THREE.CatmullRomCurve3;
   private quality = settings.quality;
+  private timeScale = 1;
+  private auditTimer = 0;
+  private readonly debug = new URLSearchParams(location.search).has('debug');
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
     this.render = new RenderSystem(canvas);
@@ -73,10 +78,11 @@ export class Game {
     this.interaction.partTargets = () => this.views.pickTargets();
     this.rocketView = new RocketView(scene, this.views);
     this.player = new PlayerController(camera);
-    this.delivery = new Delivery(scene, this.views, this.world.crane, (k) => this.player.addShake(0.02 + k * 0.03));
+    this.delivery = new Delivery(scene, this.world.crane, (k) => this.player.addShake(0.02 + k * 0.03));
+    this.life = new PartLifecycle({ scene, views: this.views, rocketView: this.rocketView, delivery: this.delivery });
     this.assembly = new Assembly({
       scene, camera, input: this.input, interaction: this.interaction,
-      views: this.views, rocketView: this.rocketView, player: this.player,
+      views: this.views, rocketView: this.rocketView, player: this.player, life: this.life,
     });
     this.wall = new WallDisplay(scene);
 
@@ -85,7 +91,11 @@ export class Game {
     renderPartIcons(renderer, this.world.lighting.environment);
 
     this.hud = new Hud(ui);
-    this.shop = new ShopUI(ui, (item) => this.delivery.deliver(item), () => this.closeShop());
+    this.shop = new ShopUI(ui, {
+      buy: (defId) => this.life.buy(defId),
+      sell: (uid) => this.life.sell(uid),
+      close: () => this.closeShop(),
+    });
     this.menus = new Menus(ui, {
       onNewGame: (d) => this.startNew(d),
       onContinue: () => this.continueGame(),
@@ -167,11 +177,9 @@ export class Game {
   /** Replace the whole game state and rebuild everything derived from it. */
   private installState(state: GameState): void {
     store.state = state;
-    this.views.clear();
     this.assembly.reset();
     this.world.elevator.reset();
-    this.delivery.placeAll();
-    this.rocketView.sync([], true);
+    this.life.install();
     this.refreshCircles();
     this.recompute();
     const sp = CONFIG.world.spawn;
@@ -203,7 +211,7 @@ export class Game {
   /** Writes the state to localStorage. A held part is saved as lying at the player's feet. */
   save(): void {
     const s = store.state;
-    const held = this.assembly.heldUid;
+    const held = this.life.heldUid;
     if (held && s.items[held]) {
       const copy = JSON.parse(JSON.stringify(s)) as GameState;
       copy.loose[held] = { x: this.player.position.x, z: this.player.position.z - 2, rotY: 0, pad: -1 };
@@ -251,6 +259,7 @@ export class Game {
   openShop(): void {
     if (this.mode !== 'playing') return;
     this.mode = 'shop';
+    this.life.deferEffects = true;
     this.input.exitLock();
     this.shop.open();
   }
@@ -259,11 +268,14 @@ export class Game {
     if (this.mode !== 'shop') return;
     this.shop.close();
     this.mode = 'playing';
+    this.life.deferEffects = false;
+    this.life.flushSellEffects();
     void this.input.requestLock();
   }
 
   // --------------------------------------------------------------- frame
-  private tick(dt: number, time: number): void {
+  /** Advances the whole simulation by dt (rendering happens separately). */
+  private simulate(dt: number, time: number): boolean {
     holoTime.value = time;
     updateTweens(dt);
     const active = this.mode === 'playing' && this.input.locked;
@@ -275,6 +287,12 @@ export class Game {
     this.assembly.update(dt, active);
     this.world.update(dt, time);
     this.rocketView.update(dt);
+    return active;
+  }
+
+  private tick(rawDt: number, time: number): void {
+    const dt = rawDt * this.timeScale;
+    const active = this.simulate(dt, time);
 
     if (this.mode === 'shop' && this.input.wasPressed('close')) this.closeShop();
     if (this.input.wasPressed('fps')) {
@@ -292,10 +310,26 @@ export class Game {
       if (this.fpsTimer <= 0) {
         this.fpsTimer = 0.25;
         const info = this.render.renderer.info.render;
+        const a = this.life.audit();
+        const ok = a.problems.length === 0 && a.items === a.inScene;
         this.hud.setFps(
           `${this.loop.fps.toFixed(0)} FPS   ${this.loop.frameMs.toFixed(1)} ms   worst ${this.loop.worstMs.toFixed(0)} ms\n` +
-          `${info.calls} draws   ${(info.triangles / 1000).toFixed(0)}k tris   ${this.render.currentQuality}`,
+          `${info.calls} draws   ${(info.triangles / 1000).toFixed(0)}k tris   ${this.render.currentQuality}\n` +
+          `PARTS  state ${a.items}   scene ${a.inScene}   ${ok ? 'OK' : 'MISMATCH'}\n` +
+          `  rocket ${a.attached}  loose ${a.loose}  held ${a.held}  crate ${a.delivering}  selling ${a.dissolving}` +
+          (a.problems.length ? `\n  ! ${a.problems.slice(0, 4).join('\n  ! ')}` : ''),
+          !ok,
         );
+      }
+    }
+
+    // debug runs: continuously verify that state and scene agree
+    if (this.debug) {
+      this.auditTimer -= rawDt;
+      if (this.auditTimer <= 0) {
+        this.auditTimer = 1;
+        const a = this.life.audit();
+        if (a.problems.length) console.error('[part audit] ' + a.problems.join('; '));
       }
     }
 
@@ -342,24 +376,23 @@ export class Game {
         this.menuT = t;
       },
       /** Buy a part for free-ish and put it straight into the player's hands. */
-      hold: (defId: string) => {
-        const s = store.state;
-        const uid = `i${s.nextUid++}`;
-        s.items[uid] = { uid, defId, paid: getDef(defId).cost, everAttached: false };
-        const v = this.views.ensure(uid, defId);
-        v.group.position.copy(this.render.camera.position);
-        this.assembly.heldUid = uid;
-        this.views.unpickable.add(uid);
+      hold: (defId: string) => this.life.giveToHands(defId, this.render.camera.position),
+      buy: (defId: string) => this.life.buy(defId),
+      sell: (uid: string) => this.life.sell(uid),
+      audit: () => this.life.audit(),
+      /** 0 freezes the simulation clock (deterministic screenshots), 1 = normal. */
+      timeScale: (k: number) => {
+        this.timeScale = k;
       },
       press: (a: Parameters<Input['simulatePress']>[0]) => this.input.simulatePress(a),
-      /** Fast-forward animations (slow software renderers in CI). */
-      skip: (seconds: number) => {
-        for (let t = 0; t < seconds; t += 0.04) {
-          updateTweens(0.04);
-          this.world.crane.update(0.04);
-          this.rocketView.update(0.04);
+      /** Advance the simulation by fixed 1/60 s steps (slow software renderers in CI). */
+      step: (seconds: number) => {
+        for (let t = 0; t < seconds - 1e-6; t += 1 / 60) {
+          this.simulate(1 / 60, this.loop.time + t);
+          this.input.endFrame();
         }
       },
+      skip: (seconds: number) => api.step(seconds),
       stats: () => this.stats,
       fps: () => ({ fps: this.loop.fps, ms: this.loop.frameMs, worst: this.loop.worstMs, calls: this.render.renderer.info.render.calls, tris: this.render.renderer.info.render.triangles }),
     };

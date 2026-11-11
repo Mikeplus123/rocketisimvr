@@ -1,17 +1,15 @@
 /**
  * Delivery bay: a bought part is lowered by the ceiling crane in a crate,
  * the crate unfolds and the part stands on its pad ready to pick up.
- * Also owns the placement of loose parts on the hangar floor.
+ * Visuals only - the part lifecycle owns the state.
  */
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { audio } from '../core/audio';
-import type { ItemState } from '../core/state';
 import { store } from '../core/store';
-import { ease, tween } from '../core/tween';
+import { ease, tween, type TweenHandle } from '../core/tween';
 import { floorPulse, scanRing } from '../building/effects';
-import type { PartViews } from '../building/partViews';
-import { getDef } from '../parts/catalog';
+import type { PartView } from '../parts/partFactory';
 import type { Crane } from '../world/hangar';
 
 export function padPosition(index: number): { x: number; z: number } {
@@ -23,11 +21,12 @@ export function padPosition(index: number): { x: number; z: number } {
 
 export class Delivery {
   private size = new THREE.Vector3();
+  /** uid -> cancel function of the crate animation in flight. */
+  private active = new Map<string, () => void>();
   private box = new THREE.Box3();
 
   constructor(
     private scene: THREE.Scene,
-    private views: PartViews,
     private crane: Crane,
     private onLanded: (strength: number) => void,
   ) {}
@@ -40,29 +39,13 @@ export class Delivery {
     return -1;
   }
 
-  /** Creates views for every loose part in the state (after load / new game). */
-  placeAll(): void {
-    const s = store.state;
-    for (const [uid, l] of Object.entries(s.loose)) {
-      const item = s.items[uid];
-      if (!item) continue;
-      const v = this.views.ensure(uid, item.defId);
-      v.group.position.set(l.x, v.def.height / 2, l.z);
-      v.group.rotation.set(0, l.rotY, 0);
-    }
-  }
-
-  /** Register the part as loose on a pad and play the crane + crate animation. */
-  deliver(item: ItemState): void {
-    const s = store.state;
-    let pad = this.freePad();
-    const pos = pad >= 0 ? padPosition(pad) : { x: 6 + Math.random() * 3, z: 14 + Math.random() * 6 };
-    if (pad < 0) pad = -1;
-    s.loose[item.uid] = { x: pos.x, z: pos.z, rotY: 0, pad };
-
-    const def = getDef(item.defId);
-    const view = this.views.ensure(item.uid, item.defId);
-    this.views.unpickable.add(item.uid);
+  /**
+   * Plays the crane + crate animation for a part that the lifecycle has
+   * already registered as loose on `pos`. `onDone` runs when it can be picked up.
+   */
+  play(uid: string, view: PartView, pos: { x: number; z: number }, onDone: () => void): void {
+    this.cancel(uid);
+    const def = view.def;
     const restY = def.height / 2;
     this.box.setFromObject(view.group).getSize(this.size);
     const w = Math.max(0.9, this.size.x + 0.3);
@@ -104,6 +87,21 @@ export class Delivery {
     crate.add(lid);
     this.scene.add(crate);
 
+    let alive = true;
+    const handles: TweenHandle[] = [];
+    const disposeCrate = () => {
+      crate.removeFromParent();
+      crate.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      mat.dispose();
+      edge.dispose();
+    };
+    this.active.set(uid, () => {
+      alive = false;
+      handles.forEach((h) => h.cancel());
+      disposeCrate();
+      this.crane.retract();
+    });
+
     const T = CONFIG.economy.deliveryTime;
     const dropFrom = Math.min(16, 6 + h);
     const setY = (y: number) => {
@@ -115,30 +113,45 @@ export class Delivery {
     setY(dropFrom);
 
     // 1) lower the crate
-    tween(T * 0.6, (k) => setY(dropFrom * (1 - k)), {
+    handles.push(tween(T * 0.6, (k) => setY(dropFrom * (1 - k)), {
       ease: ease.outBounce,
       done: () => {
+        if (!alive) return;
         audio.deliver();
         this.onLanded(Math.min(1, def.height / 8));
         floorPulse(this.scene, pos.x, pos.z, Math.max(w, d) * 0.8);
         this.crane.retract();
         // 2) unfold and fade
-        tween(T * 0.4, (k) => {
+        handles.push(tween(T * 0.4, (k) => {
           for (const sd of sides) sd.rotation.x = k * 1.5;
           lid.position.y = h + 0.04 + k * 1.2;
           mat.opacity = edge.opacity = 1 - k;
         }, {
           ease: ease.outCubic,
           done: () => {
-            crate.removeFromParent();
-            crate.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-            mat.dispose();
-            edge.dispose();
-            this.views.unpickable.delete(item.uid);
+            this.active.delete(uid);
+            disposeCrate();
             if (view.group.parent) scanRing(view.group, Math.max(def.radius, 0.4), def.height);
+            onDone();
           },
-        });
+        }));
       },
-    });
+    }));
+  }
+
+  /** Stops a delivery in progress (part sold mid-flight, new game loaded). */
+  cancel(uid: string): void {
+    const stop = this.active.get(uid);
+    if (!stop) return;
+    this.active.delete(uid);
+    stop();
+  }
+
+  cancelAll(): void {
+    for (const uid of [...this.active.keys()]) this.cancel(uid);
+  }
+
+  isDelivering(uid: string): boolean {
+    return this.active.has(uid);
   }
 }

@@ -66,11 +66,12 @@ export class RocketView {
         const target = new THREE.Object3D();
         RocketView.applyPlacement(target, pl);
         const B = CONFIG.building;
-        tween(B.attachAnimTime, (k) => {
+        this.views.setAnim(uid, tween(B.attachAnimTime, (k) => {
           view.group.position.lerpVectors(from, target.position, k);
           view.group.quaternion.slerpQuaternions(fromQ, target.quaternion, Math.min(1, k));
-        }, { ease: ease.outBack(B.attachOvershoot) });
+        }, { ease: ease.outBack(B.attachOvershoot) }));
       } else {
+        this.views.cancelAnim(uid);
         RocketView.applyPlacement(view.group, pl);
       }
     }
