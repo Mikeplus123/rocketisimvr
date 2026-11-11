@@ -13,6 +13,8 @@ export interface Interactable {
   label(): string;
   /** E pressed once. */
   onInteract?(): void;
+  /** Left click. Takes priority over attaching a held part. */
+  onClick?(): void;
   /** E held down. */
   onHold?(dt: number): void;
 }

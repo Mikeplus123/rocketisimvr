@@ -30,8 +30,27 @@ what is broken and what is next. Updated after every fix.
   - `audit()` cross-checks state, registry and scene graph; shown in the F3 overlay and
     run every second in `?debug` runs (logs `[part audit]` errors).
 
+- [x] **Fix 2 – held part feel and placement control.**
+  - Held part: fixed camera-space spot (bounding-box centred; bigger parts further
+    away and further right so the crosshair stays clear), exact critically damped
+    spring (no overshoot at any frame rate), heavier parts lag more, tiny lean only.
+  - Pulled closer when a wall / the rocket / a crate is in the way; low surfaces
+    (mount, lift deck) lift it instead; never inside the camera.
+  - Side parts (fins, RCS...) are carried pointing away from the player.
+  - Snapping: when the crosshair hits the rocket, the node nearest the HIT POINT
+    wins (ray distance only when looking past the rocket). Hysteresis: the current
+    node gets a head start and a wider radius; radial angle/height steps are sticky.
+    Parts that can stack or side-mount stack only when aimed near the node.
+  - Ghost: blueprint blue when valid, red at the would-be spot with the reason when not.
+  - Scroll = 15 deg radial steps with a soft tick; Shift+scroll = 3 deg fine steps.
+  - E drops the part with its momentum: `loosePhysics.ts` (gravity, damped bounce,
+    friction, stands upright again) colliding with floor, mount, props, tower, lift
+    deck + rails, the rocket and other loose parts (cylinders / boxes; parts stack).
+  - Attach anim 0.25 s with small overshoot, clunk + small shake at the overshoot
+    peak; detach: latch "release" sound, small shake and a scale pop. Everything that
+    hung on a detached part now falls off physically instead of teleporting.
+
 ## In progress / next
-- Fix 2 – held part feel, placement priority, ghost hysteresis, drop physics
 - Fix 3 – elevator click controls
 - Fix 4 – elevator platform collision for player and parts
 - Fix 5 – audit the rest, screenshots

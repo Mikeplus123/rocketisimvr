@@ -13,6 +13,9 @@
  *   attached   - part of the rocket tree
  * Sold parts leave the state and the registry at once; their view lives on
  * only inside the dissolve effect, which disposes it.
+ *
+ * Loose parts (not delivering) are simulated by `LoosePhysics`; the lifecycle
+ * copies body poses to the meshes and back into `state.loose` every frame.
  */
 import * as THREE from 'three';
 import { CONFIG } from '../config';
@@ -20,7 +23,6 @@ import { audio } from '../core/audio';
 import { bus } from '../core/events';
 import type { ItemState } from '../core/state';
 import { store } from '../core/store';
-import { ease, tween } from '../core/tween';
 import { buy as economyBuy, sell as economySell, type BuyResult } from '../economy/economy';
 import { padPosition, type Delivery } from '../economy/delivery';
 import { getDef } from '../parts/catalog';
@@ -30,6 +32,7 @@ import type { Placement } from './layout';
 import { disposePartView, type PartViews } from './partViews';
 import { attachPart, removeSubtree, setRoot, type Attach, type RocketNode, type RocketTree } from './rocketTree';
 import type { RocketView } from './rocketView';
+import { LoosePhysics, type Body, type Cylinder, type PhysicsEnv } from './loosePhysics';
 import { dissolvePart, sellFxStats } from './sellFx';
 
 export type PartPhase = 'delivering' | 'loose' | 'held' | 'attached';
@@ -71,6 +74,12 @@ export class PartLifecycle {
   /** While true (shop open) sell effects are queued instead of played. */
   deferEffects = false;
   private symCounter = 0;
+  readonly physics = new LoosePhysics();
+  /** Collision world for this frame (set by the game before update()). */
+  env: PhysicsEnv = { solids: [], cylinders: [], platform: null, bounds: { minX: -1e3, maxX: 1e3, minZ: -1e3, maxZ: 1e3 } };
+  private q = new THREE.Quaternion();
+  private qt = new THREE.Quaternion();
+  private e = new THREE.Euler();
 
   constructor(private d: LifecycleDeps) {}
 
@@ -100,6 +109,7 @@ export class PartLifecycle {
     this.d.delivery.cancelAll();
     this.flushSellEffects(true);
     this.d.views.clear();
+    this.physics.clear();
     this.held = null;
     // repair impossible states from old saves: a part both loose and attached
     for (const uid of Object.keys(s.loose)) {
@@ -107,8 +117,7 @@ export class PartLifecycle {
     }
     for (const [uid, l] of Object.entries(s.loose)) {
       const v = this.d.views.ensure(uid, s.items[uid].defId);
-      v.group.position.set(l.x, v.def.height / 2, l.z);
-      v.group.rotation.set(0, l.rotY, 0);
+      this.addBody(uid, l.x, (l.y ?? 0) + v.def.height / 2, l.z, { yaw: l.rotY });
     }
     // items that are neither loose nor attached (e.g. saved mid-air) go to the floor
     for (const uid of Object.keys(s.items)) {
@@ -116,8 +125,8 @@ export class PartLifecycle {
       const def = getDef(s.items[uid].defId);
       const spot = this.floorSpot(def.radius);
       s.loose[uid] = { x: spot.x, z: spot.z, rotY: 0, pad: -1 };
-      const v = this.d.views.ensure(uid, def.id);
-      v.group.position.set(spot.x, def.height / 2, spot.z);
+      this.d.views.ensure(uid, def.id);
+      this.addBody(uid, spot.x, def.height / 2, spot.z);
     }
     this.d.rocketView.sync([], true);
   }
@@ -138,7 +147,9 @@ export class PartLifecycle {
     const view = this.d.views.ensure(item.uid, item.defId);
     this.d.views.unpickable.add(item.uid);
     this.d.delivery.play(item.uid, view, pos, () => {
-      if (this.d.views.get(item.uid) === view) this.d.views.unpickable.delete(item.uid);
+      if (this.d.views.get(item.uid) !== view || !s.loose[item.uid]) return;
+      this.d.views.unpickable.delete(item.uid);
+      this.addBody(item.uid, pos.x, view.def.height / 2, pos.z);
     });
   }
 
@@ -150,6 +161,7 @@ export class PartLifecycle {
     const s = store.state;
     if (!s.items[uid] || s.rocket.nodes[uid]) return null;
     this.d.delivery.cancel(uid);
+    this.physics.remove(uid);
     if (this.held === uid) this.held = null;
     const view = this.d.views.take(uid);
     const value = economySell(uid);
@@ -176,6 +188,7 @@ export class PartLifecycle {
     const s = store.state;
     if (this.held || this.phase(uid) !== 'loose') return false;
     delete s.loose[uid];
+    this.physics.remove(uid);
     this.held = uid;
     this.d.views.cancelAnim(uid);
     this.d.views.unpickable.add(uid);
@@ -183,12 +196,23 @@ export class PartLifecycle {
     return true;
   }
 
-  /** Puts the held part down: it settles onto the floor at (x, z). */
-  drop(x: number, z: number): string | null {
+  /**
+   * Lets go of the held part where it is: it falls with its current velocity,
+   * bounces, settles upright and collides with the hangar, the mount, the
+   * lift and other loose parts.
+   */
+  drop(velocity: THREE.Vector3): string | null {
     const uid = this.held;
-    if (!uid) return null;
+    const view = uid ? this.d.views.get(uid) : undefined;
+    if (!uid || !view) return null;
     this.held = null;
-    this.placeLoose(uid, x, z, 0.4);
+    const g = view.group.position;
+    this.e.setFromQuaternion(view.group.quaternion, 'YXZ');
+    store.state.loose[uid] = { x: g.x, z: g.z, y: g.y - view.def.height / 2, rotY: this.e.y, pad: -1 };
+    this.addBody(uid, g.x, g.y, g.z, {
+      vx: velocity.x, vy: velocity.y, vz: velocity.z, yaw: this.e.y, tiltX: this.e.x * 0.6, tiltZ: this.e.z * 0.6,
+    });
+    this.d.views.unpickable.delete(uid);
     bus.emit('inventory-changed');
     return uid;
   }
@@ -217,6 +241,7 @@ export class PartLifecycle {
       else attachPart(s.rocket, t.parentUid, uid, defId, t.attach!, t.flipped, group);
       s.items[uid].everAttached = true;
       delete s.loose[uid];
+      this.physics.remove(uid);
       this.d.views.cancelAnim(uid);
       this.d.views.unpickable.delete(uid);
     });
@@ -239,41 +264,81 @@ export class PartLifecycle {
     this.d.rocketView.sync();
     this.held = uid;
     this.d.views.unpickable.add(uid);
-    removed.slice(1).forEach((node, i) => {
-      const def = getDef(node.defId);
-      const spot = this.floorSpot(def.radius);
-      this.placeLoose(node.uid, spot.x, spot.z, 0.45 + i * 0.05);
-    });
+    // everything that hung on it falls off, pushed a little away from the rocket
+    const axis = this.d.rocketView.group.position;
+    const p = new THREE.Vector3();
+    for (const node of removed.slice(1)) {
+      const view = this.d.views.get(node.uid);
+      if (!view) continue;
+      view.group.getWorldPosition(p);
+      this.e.setFromQuaternion(view.group.quaternion, 'YXZ');
+      const out = new THREE.Vector3(p.x - axis.x, 0, p.z - axis.z);
+      if (out.lengthSq() < 1e-4) out.set(Math.random() - 0.5, 0, 1);
+      out.normalize().multiplyScalar(1.6 + Math.random() * 0.8);
+      s.loose[node.uid] = { x: p.x, z: p.z, y: p.y - view.def.height / 2, rotY: this.e.y, pad: -1 };
+      this.addBody(node.uid, p.x, p.y, p.z, {
+        vx: out.x, vy: 1.2, vz: out.z, yaw: this.e.y,
+        tiltX: (Math.random() - 0.5) * 0.4, tiltZ: (Math.random() - 0.5) * 0.4,
+      });
+    }
     bus.emit('rocket-changed');
     bus.emit('inventory-changed');
     return removed;
   }
 
-  /** Registers a part as loose at (x, z) and eases it down onto the floor. */
-  private placeLoose(uid: string, x: number, z: number, time: number): void {
+  // --------------------------------------------------------------- physics
+  private addBody(uid: string, x: number, y: number, z: number, extra: Partial<Body> = {}): Body {
+    const def = getDef(store.state.items[uid].defId);
+    return this.physics.add({ uid, x, y, z, r: bodyRadius(def), h: def.height / 2, ...extra });
+  }
+
+  /** Steps loose-part physics and syncs meshes + saved positions. */
+  update(dt: number): void {
     const s = store.state;
-    const def = getDef(s.items[uid].defId);
-    s.loose[uid] = { x, z, rotY: 0, pad: -1 };
-    const view = this.d.views.ensure(uid, def.id);
-    this.d.views.unpickable.add(uid);
-    const from = view.group.position.clone();
-    const fromQ = view.group.quaternion.clone();
-    const to = new THREE.Vector3(x, def.height / 2, z);
-    const toQ = new THREE.Quaternion();
-    this.d.views.setAnim(uid, tween(time, (k) => {
-      view.group.position.set(
-        THREE.MathUtils.lerp(from.x, to.x, k),
-        THREE.MathUtils.lerp(from.y, to.y, ease.outBounce(Math.min(1, k))),
-        THREE.MathUtils.lerp(from.z, to.z, k),
-      );
-      view.group.quaternion.slerpQuaternions(fromQ, toQ, k);
-    }, {
-      ease: ease.outQuad,
-      done: () => {
-        this.d.views.unpickable.delete(uid);
-        audio.drop(Math.min(1, def.height / 8));
-      },
-    }));
+    const landings = this.physics.step(dt, this.env);
+    for (const l of landings) {
+      const item = s.items[l.uid];
+      if (item && l.speed > 0.8) audio.drop(Math.min(1, (getDef(item.defId).height / 8) * Math.min(1, l.speed / 6)));
+    }
+    for (const b of this.physics.bodies.values()) {
+      const view = this.d.views.get(b.uid);
+      const loose = s.loose[b.uid];
+      if (!view || !loose) continue;
+      view.group.position.set(b.x, b.y, b.z);
+      this.q.setFromAxisAngle(Y_AXIS, b.yaw);
+      this.qt.setFromEuler(this.e.set(b.tiltX, 0, b.tiltZ, 'XYZ'));
+      view.group.quaternion.multiplyQuaternions(this.qt, this.q);
+      loose.x = b.x;
+      loose.z = b.z;
+      loose.y = b.y - b.h;
+      loose.rotY = b.yaw;
+      if (loose.pad >= 0) {
+        const pad = padPosition(loose.pad);
+        if (Math.hypot(pad.x - b.x, pad.z - b.z) > 1.2) loose.pad = -1;
+      }
+    }
+  }
+
+  /** Floor-level loose parts the player walks around. */
+  playerObstacles(): Array<{ x: number; z: number; r: number }> {
+    const out: Array<{ x: number; z: number; r: number }> = [];
+    for (const b of this.physics.bodies.values()) if (b.y - b.h < 1.2) out.push({ x: b.x, z: b.z, r: Math.min(2, b.r) });
+    return out;
+  }
+
+  /** The rocket as cylinders (world space) for collisions. */
+  rocketCylinders(): Cylinder[] {
+    const tree = store.state.rocket;
+    const rv = this.d.rocketView;
+    const o = rv.group.position;
+    const out: Cylinder[] = [];
+    for (const uid of Object.keys(tree.nodes)) {
+      const pl = rv.layout[uid];
+      if (!pl) continue;
+      const def = getDef(tree.nodes[uid].defId);
+      out.push({ x: o.x + pl.x, z: o.z + pl.z, r: bodyRadius(def), minY: o.y + pl.y - def.height / 2, maxY: o.y + pl.y + def.height / 2 });
+    }
+    return out;
   }
 
   /** A free patch of floor in front of the mount for parts that fall off. */
@@ -365,4 +430,12 @@ export class PartLifecycle {
       views: views.size, inScene, dissolving: Math.max(dissolving, sellFxStats.active), problems,
     };
   }
+}
+
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+/** Collision radius of a part (thin side parts get a small round footprint). */
+export function bodyRadius(def: PartDef): number {
+  if (def.size === 'radial') return Math.min(def.radius, 0.35);
+  return Math.max(0.2, def.radius);
 }

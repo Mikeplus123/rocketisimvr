@@ -9,6 +9,7 @@ import { GeoBatch, box, cyl, xform } from '../parts/geo';
 import { makeHoloScreenMaterial } from '../parts/hologram';
 import { makeCanvas } from '../parts/textures';
 import type { Interactable } from '../player/interaction';
+import type { Platform } from '../building/loosePhysics';
 import { boxAt, type BoxCollider } from './colliders';
 import { tileUV, worldMaterial } from './worldMaterials';
 
@@ -47,6 +48,8 @@ export class Elevator {
   height = 0;
   private velocity = 0;
   private command = 0;
+  /** Height change during the last update (carries riders and parts). */
+  lastDy = 0;
   readonly interactables: Interactable[] = [];
   readonly colliders: BoxCollider[] = [];
   private readonly e = CONFIG.world.elevator;
@@ -193,7 +196,19 @@ export class Elevator {
     p.z = Math.min(e.z + e.depth / 2 - m, Math.max(e.z - e.depth / 2 + m, p.z));
   }
 
+  /** The deck as a moving floor for loose-part physics (railings included). */
+  physicsPlatform(): Platform {
+    const e = this.e;
+    const top = this.deckY();
+    return {
+      minX: e.x - e.width / 2, maxX: e.x + e.width / 2, minZ: e.z - e.depth / 2, maxZ: e.z + e.depth / 2,
+      top, dy: this.lastDy,
+      rails: this.colliders.slice(1).map((c) => ({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, minY: top, maxY: top + 1.1 })),
+    };
+  }
+
   reset(): void {
+    this.lastDy = 0;
     this.height = 0;
     this.velocity = 0;
     this.platform.position.y = 0;
@@ -207,7 +222,9 @@ export class Elevator {
     if (target < 0) target = Math.max(target, -this.height * 3 - 0.05);
     const dv = target - this.velocity;
     this.velocity += Math.sign(dv) * Math.min(Math.abs(dv), C.accel * dt);
+    const before = this.height;
     this.height = Math.min(C.maxHeight, Math.max(0, this.height + this.velocity * dt));
+    this.lastDy = this.height - before;
     if (this.height === 0 || this.height === C.maxHeight) {
       if (Math.sign(this.velocity) === (this.height === 0 ? -1 : 1)) this.velocity = 0;
     }

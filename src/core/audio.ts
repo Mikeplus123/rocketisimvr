@@ -82,8 +82,17 @@ export class AudioSystem {
     this.tone('sine', 880, 620, 0.06, 0.12);
   }
 
-  tick(): void {
-    this.tone('sine', 1500, 1300, 0.025, 0.04);
+  /** Soft detent tick (scroll rotation). level 0..1 */
+  tick(level = 1): void {
+    this.tone('sine', 1500 + (1 - level) * 400, 1300, 0.022, 0.035 * level);
+  }
+
+  /** Latch letting go when a part is detached. size 0..1. */
+  release(size = 0.5): void {
+    const s = Math.min(1, Math.max(0, size));
+    this.burst(2400 - s * 800, 2, 0.05, 0.22);
+    this.tone('sine', 180 - s * 60, 320 - s * 80, 0.12, 0.2);
+    this.tone('triangle', 900 - s * 200, 1200 - s * 200, 0.08, 0.04, 0.02);
   }
 
   buy(): void {

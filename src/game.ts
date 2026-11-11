@@ -19,7 +19,7 @@ import { PartLifecycle } from './building/partLifecycle';
 import { PartViews } from './building/partViews';
 import { RocketView } from './building/rocketView';
 import { Delivery } from './economy/delivery';
-import { CATALOG, PART_LIST, getDef } from './parts/catalog';
+import { PART_LIST, getDef } from './parts/catalog';
 import { holoTime } from './parts/hologram';
 import { renderPartIcons } from './parts/icons';
 import { warmUpParts } from './parts/partFactory';
@@ -30,7 +30,6 @@ import { Hud } from './ui/hud';
 import { Menus } from './ui/menus';
 import { ShopUI } from './ui/shopUI';
 import { WallDisplay } from './ui/wallDisplay';
-import type { CircleCollider } from './world/colliders';
 import { World } from './world/world';
 
 export type Mode = 'menu' | 'playing' | 'shop' | 'paused';
@@ -58,7 +57,6 @@ export class Game {
   private saveTimer = 0;
   private dirty = false;
   private menuT = 0;
-  private looseCircles: CircleCollider[] = [];
   private flyPath: THREE.CatmullRomCurve3;
   private quality = settings.quality;
   private timeScale = 1;
@@ -73,7 +71,7 @@ export class Game {
 
     this.interaction = new InteractionSystem(camera);
     this.world = new World(scene, renderer, this.interaction, () => this.openShop());
-    this.world.circles = () => this.looseCircles;
+    this.world.circles = () => this.life.playerObstacles();
     this.views = new PartViews(scene);
     this.interaction.partTargets = () => this.views.pickTargets();
     this.rocketView = new RocketView(scene, this.views);
@@ -130,7 +128,6 @@ export class Game {
       this.dirty = true;
     });
     bus.on('inventory-changed', () => {
-      this.refreshCircles();
       this.dirty = true;
     });
     bus.on('settings-changed', () => {
@@ -160,13 +157,6 @@ export class Game {
     });
   }
 
-  private refreshCircles(): void {
-    const s = store.state;
-    this.looseCircles = Object.entries(s.loose)
-      .filter(([uid]) => s.items[uid])
-      .map(([uid, l]) => ({ x: l.x, z: l.z, r: Math.min(2, CATALOG[s.items[uid].defId]?.radius ?? 0.5) }));
-  }
-
   private recompute(): void {
     this.stats = computeStats(store.state.rocket, getDef);
     this.wall.render(this.stats);
@@ -180,7 +170,6 @@ export class Game {
     this.assembly.reset();
     this.world.elevator.reset();
     this.life.install();
-    this.refreshCircles();
     this.recompute();
     const sp = CONFIG.world.spawn;
     this.player.setPose(sp.x, sp.z, sp.yaw);
@@ -280,13 +269,16 @@ export class Game {
     updateTweens(dt);
     const active = this.mode === 'playing' && this.input.locked;
 
+    // world first (the lift moves), then everything that rides on it
+    this.world.update(dt, time);
+    this.rocketView.update(dt);
+    this.life.env = this.world.physicsEnv(this.life.rocketCylinders());
     if (this.mode === 'menu') this.flyCamera(dt);
     else this.player.update(dt, this.input, this.world, active);
 
     if (active) this.interaction.update();
     this.assembly.update(dt, active);
-    this.world.update(dt, time);
-    this.rocketView.update(dt);
+    this.life.update(dt);
     return active;
   }
 

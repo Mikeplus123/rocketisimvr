@@ -18,6 +18,8 @@ export interface ItemState {
 export interface LooseState {
   x: number;
   z: number;
+  /** Height of the part's base (0 = floor). Missing in old saves. */
+  y?: number;
   rotY: number;
   /** Delivery pad index, or -1 when dropped on the open floor. */
   pad: number;

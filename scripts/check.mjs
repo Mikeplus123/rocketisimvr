@@ -70,6 +70,45 @@ try {
   await g('step', 1.5);
   const h = await auditOk('after selling a held part');
   check('hands are empty after selling the held part', h.held === 0);
+
+  // ---- drop: falls, bounces, rests upright on the floor
+  await g('pose', 0, 20, 0, -0.2);
+  await g('step', 0.1);
+  await g('hold', 'tank-kero-s');
+  await g('step', 1);
+  const heldPos = await ev(() => {
+    const g = window.__game.game;
+    const v = g.views.get(g.life.heldUid);
+    const c = g.render.camera.position;
+    return { y: v.group.position.y, d: v.group.position.distanceTo(c) };
+  });
+  check('held part floats in front of the camera', heldPos.d > 1.5 && heldPos.d < 6, JSON.stringify(heldPos));
+  await g('press', 'interact');
+  await g('step', 3);
+  const dropped = await ev(() => {
+    const g = window.__game.game;
+    const b = [...g.life.physics.bodies.values()][0];
+    return b && { y: b.y, h: b.h, support: b.support, tilt: Math.abs(b.tiltX) + Math.abs(b.tiltZ), held: g.life.heldUid };
+  });
+  check('dropped part rests upright on the floor', dropped && dropped.support === 'floor' && Math.abs(dropped.y - dropped.h) < 1e-3 && dropped.tilt < 0.01, JSON.stringify(dropped));
+  await auditOk('after dropping');
+
+  // ---- detach from a sample rocket: children fall off and settle
+  await g('sample', 'orbital');
+  await g('step', 0.5);
+  const tankUid = await ev(() => {
+    const s = window.__game.store.state;
+    return Object.values(s.rocket.nodes).find((n) => n.defId === 'tank-kero-m' && n.children.length > 2).uid;
+  });
+  await ev(() => window.__game.game.assembly.detach(Object.values(window.__game.store.state.rocket.nodes).find((n) => n.defId === 'tank-kero-m' && n.children.length > 2).uid));
+  check('detached part is in the hands', (await ev(() => window.__game.game.life.heldUid)) === tankUid);
+  await g('step', 6);
+  const fallen = await ev(() => [...window.__game.game.life.physics.bodies.values()].map((b) => ({ uid: b.uid, s: b.support, bottom: +(b.y - b.h).toFixed(3) })));
+  check('everything that fell off has come to rest on a surface', fallen.length > 3 && fallen.every((b) => b.s !== null), JSON.stringify(fallen));
+  await auditOk('after detaching a loaded tank');
+  await g('sell', tankUid);
+  await g('step', 1.5);
+  await auditOk('after selling the detached tank');
 } finally {
   if (errors.length) {
     console.log('PAGE ERRORS:\n' + [...new Set(errors)].join('\n'));

@@ -1,6 +1,7 @@
 /** Assembles the whole hangar scene and answers collision / ground queries. */
 import * as THREE from 'three';
 import { CONFIG, type Quality } from '../config';
+import type { Cylinder, PhysicsEnv, Solid } from '../building/loosePhysics';
 import { materials } from '../parts/materials';
 import type { InteractionSystem } from '../player/interaction';
 import { boxAt, resolveBox, resolveCircle, type BoxCollider, type CircleCollider } from './colliders';
@@ -17,6 +18,7 @@ export class World {
   readonly elevator: Elevator;
   readonly lighting: Lighting;
   private colliders: BoxCollider[] = [];
+  private solidCache: Solid[] | null = null;
   /** Extra round obstacles (loose parts standing on the floor). */
   circles: () => CircleCollider[] = () => [];
 
@@ -30,7 +32,7 @@ export class World {
 
     scene.add(buildMount());
     const m = CONFIG.world.mount;
-    this.colliders.push(boxAt(m.x, m.z, m.size + 0.2, m.size + 0.2));
+    this.colliders.push(boxAt(m.x, m.z, m.size + 0.2, m.size + 0.2, m.height));
 
     const props = buildProps();
     scene.add(props.group);
@@ -44,7 +46,7 @@ export class World {
     scene.add(terminal.group);
     interaction.add(terminal.interactable);
     const t = CONFIG.world.terminal;
-    this.colliders.push(boxAt(t.x, t.z, 1.5, 1.3));
+    this.colliders.push(boxAt(t.x, t.z, 1.5, 1.3, 1.6));
   }
 
   applyQuality(q: Quality): void {
@@ -72,6 +74,25 @@ export class World {
     p.x = Math.min(H.halfWidth - 0.7, Math.max(-H.halfWidth + 0.7, p.x));
     const inDoor = Math.abs(p.x) < H.doorWidth / 2 - 0.9;
     p.z = Math.min(inDoor ? H.halfLength + 5 : H.halfLength - 0.7, Math.max(-H.halfLength + 0.7, p.z));
+  }
+
+  /** Collision world for loose parts and the held part. `cylinders` = the rocket. */
+  physicsEnv(cylinders: Cylinder[]): PhysicsEnv {
+    const H = CONFIG.world.hangar;
+    if (!this.solidCache) {
+      const tall = CONFIG.world.hangar.height;
+      this.solidCache = [
+        ...this.colliders.map((c) => ({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, minY: 0, maxY: c.maxY ?? tall })),
+        // the assembly tower body
+        { ...this.elevator.colliders[0], minY: 0, maxY: tall },
+      ];
+    }
+    return {
+      solids: this.solidCache,
+      cylinders,
+      platform: this.elevator.physicsPlatform(),
+      bounds: { minX: -H.halfWidth + 0.3, maxX: H.halfWidth - 0.3, minZ: -H.halfLength + 0.3, maxZ: H.halfLength - 0.3 },
+    };
   }
 
   update(dt: number, time: number): void {

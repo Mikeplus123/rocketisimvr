@@ -67,13 +67,14 @@ export function buildProps(): Props {
     const mats = ['crateWood', 'crateBlue', 'crateGrey'];
     const ry = (r() - 0.5) * 0.3;
     crate(b, mats[Math.floor(r() * 3)], x, 0, z, w, h, d, ry);
-    if (r() > 0.35) crate(b, mats[Math.floor(r() * 3)], x + (r() - 0.5) * 0.3, h, z, w * 0.8, h * 0.7, d * 0.8, ry + (r() - 0.5) * 0.4);
-    colliders.push(boxAt(x, z, w + 0.3, d + 0.3));
+    const second = r() > 0.35;
+    if (second) crate(b, mats[Math.floor(r() * 3)], x + (r() - 0.5) * 0.3, h, z, w * 0.8, h * 0.7, d * 0.8, ry + (r() - 0.5) * 0.4);
+    colliders.push(boxAt(x, z, w + 0.3, d + 0.3, second ? h * 1.7 : h));
   }
   // long pipe rack
   for (let i = 0; i < 6; i++) b.add(i % 2 ? 'aluminum' : 'steel', xform(cyl(0.16, 0.16, 9, 12), { rx: Math.PI / 2, x: -26.6 + (i % 3) * 0.36, y: 0.6 + Math.floor(i / 3) * 0.34, z: 10 }));
   for (const z of [6.5, 13.5]) b.add('craneYellow', xform(box(1.5, 1.3, 0.14), { x: -26.2, y: 0.65, z }));
-  colliders.push(boxAt(-26.2, 10, 1.7, 9.2));
+  colliders.push(boxAt(-26.2, 10, 1.7, 9.2, 1.3));
 
   // barrels
   for (let i = 0; i < 7; i++) {
@@ -83,19 +84,19 @@ export function buildProps(): Props {
     b.add('beamDark', xform(cyl(0.33, 0.33, 0.04, 16), { x, y: 0.65, z }));
     b.add('beamDark', xform(cyl(0.33, 0.33, 0.04, 16), { x, y: 0.3, z }));
   }
-  colliders.push(boxAt(-22.9, 38.4, 3.2, 1.7));
+  colliders.push(boxAt(-22.9, 38.4, 3.2, 1.7, 0.95));
 
   // tool carts near the work area
   toolCart(b, 6.2, -9.5, 0.5, 'red');
   toolCart(b, -4.2, -6.2, -0.8, 'blue');
   toolCart(b, 5.2, 5.5, 1.9, 'red');
-  colliders.push(boxAt(6.2, -9.5, 1.2, 1.0), boxAt(-4.2, -6.2, 1.2, 1.0), boxAt(5.2, 5.5, 1.0, 1.2));
+  colliders.push(boxAt(6.2, -9.5, 1.2, 1.0, 1.15), boxAt(-4.2, -6.2, 1.2, 1.0, 1.15), boxAt(5.2, 5.5, 1.0, 1.2, 1.15));
 
   // electrical cabinets by the right wall near the door
   for (let i = 0; i < 4; i++) cabinet(b, W - 0.9, 30 + i * 1.5, -Math.PI / 2);
-  colliders.push(boxAt(W - 0.9, 32.2, 1.0, 6.2));
+  colliders.push(boxAt(W - 0.9, 32.2, 1.0, 6.2, 2.2));
   for (let i = 0; i < 3; i++) cabinet(b, -8 + i * 1.5, -CONFIG.world.hangar.halfLength + 0.9, 0);
-  colliders.push(boxAt(-6.5, -CONFIG.world.hangar.halfLength + 0.9, 4.6, 1.0));
+  colliders.push(boxAt(-6.5, -CONFIG.world.hangar.halfLength + 0.9, 4.6, 1.0, 2.2));
 
   // safety cones around the mount and pads
   const m = CONFIG.world.mount;
@@ -127,7 +128,7 @@ export function buildProps(): Props {
     b.add('crateBlue', xform(box(0.2, 3.3, 0.2), { x: -19 + dx, y: 1.65, z: 17 + dz }));
   }
   b.add('crateBlue', xform(box(3, 0.2, 3), { x: -19, y: 3.3, z: 17 }));
-  colliders.push(boxAt(-19, 6, 4.8, 9.6), boxAt(-19, 17, 3.3, 3.3));
+  colliders.push(boxAt(-19, 6, 4.8, 9.6, 4.3), boxAt(-19, 17, 3.3, 3.3, 3.4));
   group.add(b.build(worldMaterial, true));
 
   // showpiece hardware (not interactive): a hydrogen tank on cradles and an engine on a stand

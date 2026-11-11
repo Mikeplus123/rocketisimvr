@@ -80,18 +80,40 @@ export const CONFIG = {
     reach: 22,
     /** Perpendicular ray-to-node distance that counts as "near" (m). */
     snapRadius: 1.1,
+    /** Crosshair on the rocket: nodes within this distance (+ node radius) of the hit point. */
+    hitSnapRadius: 2.6,
+    /** Parts that can stack or side-mount stack only when aimed within this height of the node. */
+    stackPreferDistance: 0.9,
     mountSnapRadius: 3.0,
     radialAngleStep: Math.PI / 12,
+    /** Shift + scroll. */
+    radialFineStep: Math.PI / 180 * 3,
     radialHeightStep: 0.25,
     symmetryModes: [1, 2, 3, 4],
-    attachAnimTime: 0.38,
-    attachOvershoot: 1.9,
-    cameraShake: 0.035,
-    /** Held-part spring: higher = snappier. Scaled down by part size. */
-    holdSpring: 14,
-    holdSpringSizeFalloff: 0.55,
-    holdTilt: 0.035,
+    attachAnimTime: 0.25,
+    attachOvershoot: 1.3,
+    cameraShake: 0.03,
+    /** Held part: critically damped spring stiffness (rad/s) for the lightest parts. */
+    holdOmega: 19,
+    /** How much heavier parts lag: omega / (1 + k * log10(1 + kg / 50)). */
+    holdMassLag: 0.32,
+    /** Lean of the held part into its own motion (rad per m/s), clamped to holdMaxLean. */
+    holdLean: 0.025,
+    holdMaxLean: 0.1,
     looseSlots: 24,
+  },
+
+  /** Loose part physics (dropped parts). */
+  partPhysics: {
+    gravity: 18,
+    /** Fraction of the impact speed that bounces back. */
+    bounce: 0.28,
+    /** Below this impact speed (m/s) a part just settles. */
+    restSpeed: 1.1,
+    groundFriction: 7,
+    /** Tilt spring that stands a dropped part upright again. */
+    tiltOmega: 13,
+    tiltDamping: 0.45,
   },
 
   elevator: {

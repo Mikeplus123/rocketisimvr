@@ -1,7 +1,16 @@
 /**
- * Hands-on assembly: pick parts up, carry them (they lag behind the view
- * like heavy objects), snap them to nodes with a hologram preview, attach
- * with a click, detach with R. Nothing builds itself.
+ * Hands-on assembly: pick parts up, carry them, snap them to nodes with a
+ * hologram preview, attach with a click, detach with R. Nothing builds itself.
+ *
+ * Feel:
+ *  - the held part sits at a fixed spot in front of the camera and follows it
+ *    on a critically damped spring (no wobble, no overshoot; heavier = more lag)
+ *  - it is pulled closer when a wall / the rocket would be in the way and never
+ *    clips into the camera
+ *  - snapping follows the crosshair: the node nearest to the point you look at
+ *    wins, with hysteresis so the ghost never flickers between nodes
+ *
+ * All state changes go through the part lifecycle.
  */
 import * as THREE from 'three';
 import { CONFIG } from '../config';
@@ -9,7 +18,7 @@ import { audio } from '../core/audio';
 import { bus } from '../core/events';
 import type { Input } from '../core/input';
 import { store } from '../core/store';
-import { damp, tween } from '../core/tween';
+import { tween } from '../core/tween';
 import { getDef } from '../parts/catalog';
 import { makeHoloMaterial } from '../parts/hologram';
 import { createGhost, setGhostOk } from '../parts/partFactory';
@@ -18,11 +27,12 @@ import type { InteractionSystem } from '../player/interaction';
 import type { PlayerController } from '../player/controller';
 import { scanRing } from './effects';
 import type { Placement } from './layout';
-import type { PartLifecycle } from './partLifecycle';
+import type { PhysicsEnv } from './loosePhysics';
+import type { AttachTarget, PartLifecycle } from './partLifecycle';
 import type { PartViews } from './partViews';
-import { isEmpty, type Attach } from './rocketTree';
+import { isEmpty } from './rocketTree';
 import { RocketView } from './rocketView';
-import { findSnap, freeNodes, type SnapResult, type Vec3 } from './snapping';
+import { findSnap, freeNodes, type SnapMemory, type Vec3 } from './snapping';
 import { TreeBuilder } from './treeBuilder';
 
 export type PromptTone = 'none' | 'hover' | 'ok' | 'bad';
@@ -37,10 +47,13 @@ interface Candidate {
   reason?: string;
   root: boolean;
   /** Per symmetric copy: where it goes. parentUid is '' for the root. */
-  targets: Array<{ parentUid: string; attach: Attach | null; flipped: boolean; placement: Placement }>;
+  targets: AttachTarget[];
+  /** Red ghost position when not ok. */
+  preview?: Placement;
   marker: Vec3;
   markerRadius: number;
   kind: 'stack' | 'radial';
+  memory: SnapMemory | null;
 }
 
 export interface AssemblyDeps {
@@ -54,11 +67,20 @@ export interface AssemblyDeps {
   life: PartLifecycle;
 }
 
+/** Exact critically damped spring step for one axis (no overshoot at any dt). */
+function critical(x: number, v: number, target: number, omega: number, dt: number): [number, number] {
+  const e = Math.exp(-omega * dt);
+  const delta = x - target;
+  const temp = (v + omega * delta) * dt;
+  return [target + (delta + temp) * e, (v - omega * temp) * e];
+}
+
 export class Assembly {
   prompt: Prompt = { text: '', tone: 'none' };
   private symIndex = 0;
   private scrollAngle = 0;
   private candidate: Candidate | null = null;
+  private snapMemory: SnapMemory | null = null;
   private ghosts: THREE.Group[] = [];
   private ghostDef = '';
   private ghostOk = true;
@@ -68,8 +90,19 @@ export class Assembly {
   private matBad = makeHoloMaterial({ depthTest: false, intensity: 2.8, color: CONFIG.colors.bad });
   private matFaint = makeHoloMaterial({ depthTest: false, intensity: 1.6, opacity: 0.55 });
   private nodeRings: THREE.Mesh[] = [];
+  // held-part spring state
+  private holdUid: string | null = null;
+  private holdPos = new THREE.Vector3();
+  readonly holdVel = new THREE.Vector3();
+  private holdYaw = 0;
+  private holdYawVel = 0;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
+  private tmp3 = new THREE.Vector3();
+  private holdCentre = new THREE.Vector3();
+  private right = new THREE.Vector3();
+  private up = new THREE.Vector3();
+  private euler = new THREE.Euler();
 
   constructor(private d: AssemblyDeps) {
     const g = d.rocketView.group;
@@ -105,8 +138,10 @@ export class Assembly {
   /** Called after a new state is installed. */
   reset(): void {
     this.candidate = null;
+    this.snapMemory = null;
     this.symIndex = 0;
     this.scrollAngle = 0;
+    this.holdUid = null;
     this.hidePreview();
   }
 
@@ -114,19 +149,31 @@ export class Assembly {
   update(dt: number, active: boolean): void {
     const { input, interaction } = this.d;
     const held = this.heldDef();
+    const f = active ? interaction.focus : null;
+    // a clickable control (lift buttons) under the crosshair beats attaching
+    const control = f?.kind === 'object' && f.interactable?.onClick ? f.interactable : null;
+
     if (held && this.heldUid) {
       this.moveHeld(dt, held);
-      this.candidate = active ? this.findCandidate(held) : null;
+      this.candidate = active && !control ? this.findCandidate(held) : null;
+      this.snapMemory = this.candidate?.memory ?? null;
       this.showPreview(held);
       if (!active) return;
       const wheel = input.consumeWheel();
       if (wheel && held.radialAttach) {
-        this.scrollAngle += wheel * CONFIG.building.radialAngleStep;
-        audio.tick();
+        const fine = input.isDown('sprint');
+        this.scrollAngle += wheel * (fine ? CONFIG.building.radialFineStep : CONFIG.building.radialAngleStep);
+        audio.tick(fine ? 0.5 : 1);
       }
       if (input.wasPressed('symmetry')) {
         this.symIndex = (this.symIndex + 1) % CONFIG.building.symmetryModes.length;
         audio.click();
+      }
+      if (control) {
+        this.prompt = { text: control.label(), tone: 'hover' };
+        if (input.wasPressed('primary')) control.onClick!();
+        else if (input.wasPressed('interact')) this.drop();
+        return;
       }
       if (input.wasPressed('primary')) {
         if (this.candidate?.ok) this.attach(held);
@@ -135,25 +182,27 @@ export class Assembly {
           bus.emit('toast', { text: this.candidate.reason ?? 'Cannot attach here', kind: 'bad' });
         }
       } else if (input.wasPressed('interact')) {
-        this.drop(held);
+        this.drop();
       }
       this.prompt = this.heldPrompt(held);
       return;
     }
 
     // empty hands
+    this.holdUid = null;
     this.hidePreview();
     input.consumeWheel();
-    const f = active ? interaction.focus : null;
     this.prompt = { text: '', tone: 'none' };
     if (!f) return;
     if (f.kind === 'object' && f.interactable) {
-      this.prompt = { text: f.interactable.label(), tone: 'hover' };
-      if (input.wasPressed('interact')) {
+      const it = f.interactable;
+      this.prompt = { text: it.label(), tone: 'hover' };
+      if (it.onClick && input.wasPressed('primary')) it.onClick();
+      if (it.onInteract && input.wasPressed('interact')) {
         audio.click();
-        f.interactable.onInteract?.();
+        it.onInteract();
       }
-      if (input.isDown('interact')) f.interactable.onHold?.(dt);
+      if (input.isDown('interact')) it.onHold?.(dt);
       return;
     }
     if (f.kind === 'part' && f.uid) {
@@ -176,47 +225,168 @@ export class Assembly {
     const c = this.candidate;
     const sym = held.radialAttach || this.symmetry > 1 ? `  ·  [Q] Symmetry ${this.symmetry}x` : '';
     if (c?.ok) {
-      const extra = c.kind === 'radial' && !c.root ? `${sym}  ·  [Scroll] Rotate` : sym;
+      const extra = c.kind === 'radial' && !c.root ? `${sym}  ·  [Scroll] Rotate (Shift: fine)` : sym;
       return { text: `${held.name} - [Click] Attach${extra}`, tone: 'ok' };
     }
     if (c) return { text: c.reason ?? 'Cannot attach here', tone: 'bad' };
-    return { text: `${held.name} - [E] Put down${sym}`, tone: 'none' };
+    return { text: `${held.name} - [E] Drop${sym}`, tone: 'none' };
   }
 
   // ---------------------------------------------------------- held movement
-  private moveHeld(dt: number, def: PartDef): void {
-    const view = this.d.views.get(this.heldUid!);
-    if (!view) return;
-    const cam = this.d.camera;
-    const B = CONFIG.building;
-    const fwd = cam.getWorldDirection(this.tmp);
-    const dist = 1.6 + def.radius * 1.6 + def.height * 0.42;
-    const side = def.radius * 0.9 + 0.45;
-    const target = this.tmp2.copy(cam.position).addScaledVector(fwd, dist);
-    // carry it low and to the right so the crosshair stays clear
-    target.x += Math.cos(this.d.player.yaw) * side;
-    target.z += -Math.sin(this.d.player.yaw) * side;
-    target.y -= 0.25 + def.height * 0.1;
-    target.y = Math.max(target.y, def.height / 2 + 0.12);
+  /** Local bounding box of a part's visible meshes (cached per part type). */
+  private static boxes = new Map<string, THREE.Box3>();
+  private static localBox(view: { def: PartDef; group: THREE.Group; pick: THREE.Object3D }): THREE.Box3 {
+    let b = Assembly.boxes.get(view.def.id);
+    if (!b) {
+      b = new THREE.Box3();
+      view.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || m === view.pick || o.userData.ownsMaterial) return;
+        m.geometry.computeBoundingBox();
+        b!.union(m.geometry.boundingBox!);
+      });
+      if (b.isEmpty()) b.set(new THREE.Vector3(-view.def.radius, -view.def.height / 2, -view.def.radius), new THREE.Vector3(view.def.radius, view.def.height / 2, view.def.radius));
+      Assembly.boxes.set(view.def.id, b);
+    }
+    return b;
+  }
 
+  /** Side parts are carried with their outer face (+z) pointing away from the player. */
+  private static yawOffset(def: PartDef): number {
+    return def.size === 'radial' ? Math.PI : 0;
+  }
+
+  /** Spring stiffness: heavier parts lag a little more. */
+  private static holdOmega(def: PartDef): number {
+    const B = CONFIG.building;
+    return B.holdOmega / (1 + B.holdMassLag * Math.log10(1 + def.dryMass / 50));
+  }
+
+  private moveHeld(dt: number, def: PartDef): void {
+    const uid = this.heldUid!;
+    const view = this.d.views.get(uid);
+    if (!view) return;
     const g = view.group;
-    const size = def.height * 0.5 + def.radius;
-    const k = damp(B.holdSpring / (1 + size * B.holdSpringSizeFalloff), dt);
-    const lagX = target.x - g.position.x;
-    const lagZ = target.z - g.position.z;
-    g.position.lerp(target, k);
-    // lean into the motion a little, like a load swinging on a strap
-    const cy = Math.cos(this.d.player.yaw);
+    if (this.holdUid !== uid) {
+      // start the spring from wherever the part is now (shelf, rocket, crate)
+      this.holdUid = uid;
+      if (g.parent !== this.d.scene) this.d.scene.attach(g);
+      // the spring tracks the centre of the part's bounding box
+      Assembly.localBox(view).getCenter(this.holdCentre);
+      this.holdPos.copy(this.holdCentre).applyQuaternion(g.quaternion).add(g.position);
+      this.holdVel.set(0, 0, 0);
+      this.euler.setFromQuaternion(g.quaternion, 'YXZ');
+      this.holdYaw = this.euler.y;
+      this.holdYawVel = 0;
+    }
+    const cam = this.d.camera;
+    const box = Assembly.localBox(view);
+    const half = box.getSize(this.tmp3).multiplyScalar(0.5);
+    const R = Math.max(half.x, half.y, half.z);
+    const r = Math.max(half.x, half.z);
+    box.getCenter(this.holdCentre);
+    const fwd = cam.getWorldDirection(this.tmp);
+    this.right.set(1, 0, 0).applyQuaternion(cam.quaternion);
+    this.up.set(0, 1, 0).applyQuaternion(cam.quaternion);
+
+    // fixed spot in camera space: ahead, right and a little down. Bigger parts go
+    // further away and further to the side so the crosshair stays clear.
+    const ahead = 1.3 + R * 1.15;
+    const side = r + 0.25 + ahead * 0.06;
+    const down = 0.25 + half.y * 0.45;
+    const dir = this.tmp2.copy(fwd).multiplyScalar(ahead).addScaledVector(this.right, side).addScaledVector(this.up, -down);
+    const len = dir.length();
+    dir.divideScalar(len);
+    const minDist = r + 0.45;
+    const clear = this.clearDistance(cam.position, dir, minDist, len, r, half.y);
+    const target = dir.multiplyScalar(clear.dist).add(cam.position);
+    target.y = clear.y;
+
+    // critically damped follow
+    const w = Assembly.holdOmega(def);
+    const p = this.holdPos;
+    const v = this.holdVel;
+    [p.x, v.x] = critical(p.x, v.x, target.x, w, dt);
+    [p.y, v.y] = critical(p.y, v.y, target.y, w, dt);
+    [p.z, v.z] = critical(p.z, v.z, target.z, w, dt);
+
+    // never inside the camera: keep the camera outside the part's cylinder
+    const keep = r + 0.3;
+    const dx = p.x - cam.position.x;
+    const dz = p.z - cam.position.z;
+    const hd = Math.hypot(dx, dz);
+    if (hd < keep && Math.abs(cam.position.y - p.y) < half.y + 0.3) {
+      const fx = hd > 1e-3 ? dx / hd : -Math.sin(this.d.player.yaw);
+      const fz = hd > 1e-3 ? dz / hd : -Math.cos(this.d.player.yaw);
+      p.x = cam.position.x + fx * keep;
+      p.z = cam.position.z + fz * keep;
+    }
+
+    // yaw follows the view on the same kind of spring; lean slightly with the motion
+    let targetYaw = this.d.player.yaw + Assembly.yawOffset(def);
+    targetYaw = this.holdYaw + Math.atan2(Math.sin(targetYaw - this.holdYaw), Math.cos(targetYaw - this.holdYaw));
+    [this.holdYaw, this.holdYawVel] = critical(this.holdYaw, this.holdYawVel, targetYaw, w * 0.9, dt);
+    const B = CONFIG.building;
     const sy = Math.sin(this.d.player.yaw);
-    const localX = lagX * cy - lagZ * sy;
-    const localZ = lagX * sy + lagZ * cy;
-    const tiltZ = THREE.MathUtils.clamp(-localX * B.holdTilt, -0.22, 0.22);
-    const tiltX = THREE.MathUtils.clamp(localZ * B.holdTilt, -0.22, 0.22);
-    const kr = damp(8, dt);
-    g.rotation.order = 'YXZ';
-    g.rotation.x += (tiltX - g.rotation.x) * kr;
-    g.rotation.z += (tiltZ - g.rotation.z) * kr;
-    g.rotation.y += Math.atan2(Math.sin(this.d.player.yaw - g.rotation.y), Math.cos(this.d.player.yaw - g.rotation.y)) * kr;
+    const cy = Math.cos(this.d.player.yaw);
+    const vFwd = -v.x * sy - v.z * cy;
+    const vRight = v.x * cy - v.z * sy;
+    const leanX = THREE.MathUtils.clamp(-vFwd * B.holdLean, -B.holdMaxLean, B.holdMaxLean);
+    const leanZ = THREE.MathUtils.clamp(-vRight * B.holdLean, -B.holdMaxLean, B.holdMaxLean);
+
+    g.quaternion.setFromEuler(this.euler.set(leanX, this.holdYaw, leanZ, 'YXZ'));
+    // place the group so that its bounding-box centre sits on the spring point
+    g.position.copy(this.holdCentre).applyQuaternion(g.quaternion).negate().add(p);
+  }
+
+  /**
+   * Farthest distance along `dir` (up to `max`) where the part fits. Low
+   * surfaces (mount, lift deck, crates) lift it up instead of blocking it.
+   * Returns the distance and the centre height there.
+   */
+  private clearDistance(origin: THREE.Vector3, dir: THREE.Vector3, min: number, max: number, r: number, hy: number): { dist: number; y: number } {
+    const env = this.d.life.env;
+    const steps = 14;
+    const surfaceBelow = origin.y - 0.15;
+    let best = { dist: min, y: origin.y + dir.y * min };
+    for (let i = 0; i <= steps; i++) {
+      const t = min + ((max - min) * i) / steps;
+      const x = origin.x + dir.x * t;
+      const z = origin.z + dir.z * t;
+      const y = Math.max(origin.y + dir.y * t, this.groundUnder(x, z, r, surfaceBelow) + hy + 0.03);
+      if (this.blocked(env, x, y, z, r, hy)) {
+        if (i === 0) best.y = y;
+        break;
+      }
+      best = { dist: t, y };
+    }
+    return best;
+  }
+
+  private blocked(env: PhysicsEnv, x: number, y: number, z: number, r: number, h: number): boolean {
+    const B = env.bounds;
+    if (x - r < B.minX || x + r > B.maxX || z - r < B.minZ || z + r > B.maxZ) return true;
+    if (y + h > CONFIG.world.hangar.height - 1) return true;
+    const hit = (s: { minX: number; maxX: number; minZ: number; maxZ: number; minY: number; maxY: number }) =>
+      x + r > s.minX && x - r < s.maxX && z + r > s.minZ && z - r < s.maxZ && y + h > s.minY && y - h < s.maxY - 0.05;
+    for (const s of env.solids) if (hit(s)) return true;
+    if (env.platform) for (const s of env.platform.rails) if (hit(s)) return true;
+    for (const c of env.cylinders) {
+      if (Math.hypot(x - c.x, z - c.z) < r * 0.9 + c.r && y + h > c.minY && y - h < c.maxY) return true;
+    }
+    return false;
+  }
+
+  /** Highest surface below `limit` under a footprint of radius r at (x, z): floor, mount, lift deck, crates. */
+  private groundUnder(x: number, z: number, r: number, limit: number): number {
+    const env = this.d.life.env;
+    let top = 0;
+    const under = (s: { minX: number; maxX: number; minZ: number; maxZ: number }) =>
+      x + r > s.minX && x - r < s.maxX && z + r > s.minZ && z - r < s.maxZ;
+    for (const s of env.solids) if (s.maxY < limit && under(s)) top = Math.max(top, s.maxY);
+    const p = env.platform;
+    if (p && p.top < limit && under(p)) top = Math.max(top, p.top);
+    return top;
   }
 
   // ---------------------------------------------------------------- snapping
@@ -235,25 +405,35 @@ export class Assembly {
       const t = (m.x - ray.origin.x) * dir[0] + (m.y - ray.origin.y) * dir[1] + (m.z - ray.origin.z) * dir[2];
       if (t < 0.5 || t > CONFIG.building.reach + 8) return null;
       const perp = this.tmp2.copy(ray.direction).multiplyScalar(t).add(ray.origin).distanceTo(m);
-      if (perp > CONFIG.building.mountSnapRadius) return null;
+      const keep = this.snapMemory?.key === 'mount';
+      if (perp > CONFIG.building.mountSnapRadius * (keep ? 1.25 : 1)) return null;
       const marker: Vec3 = [m.x - gp.x, m.y - gp.y + 0.02, m.z - gp.z];
+      const placement: Placement = { x: marker[0], y: marker[1] + held.height / 2, z: marker[2], rotY: 0, flipped: false };
       if (!held.nodes.length) {
-        return { ok: false, reason: 'Start with a tank or an engine on the mount', root: true, targets: [], marker, markerRadius: 1.2, kind: 'stack' };
+        return {
+          ok: false, reason: 'Start with a tank or an engine on the mount', root: true, targets: [], preview: placement,
+          marker, markerRadius: 1.2, kind: 'stack', memory: { key: 'mount' },
+        };
       }
       c = {
-        ok: true, root: true, kind: 'stack', marker, markerRadius: held.radius,
-        targets: [{ parentUid: '', attach: null, flipped: false, placement: { x: marker[0], y: marker[1] + held.height / 2, z: marker[2], rotY: 0, flipped: false } }],
+        ok: true, root: true, kind: 'stack', marker, markerRadius: held.radius, memory: { key: 'mount' },
+        targets: [{ parentUid: '', attach: null, flipped: false, placement }],
       };
     } else {
       const f = this.d.interaction.focus;
       const hit = f?.kind === 'part' && f.uid && tree.nodes[f.uid] && f.distance <= CONFIG.building.reach
         ? { uid: f.uid, point: [f.point.x - gp.x, f.point.y - gp.y, f.point.z - gp.z] as Vec3 }
         : null;
-      const snap: SnapResult | null = findSnap({
-        tree, layout: rv.layout, getDef, held, origin, dir, hit, symmetry: this.symmetry, scrollAngle: this.scrollAngle,
+      const snap = findSnap({
+        tree, layout: rv.layout, getDef, held, origin, dir, hit, symmetry: this.symmetry,
+        scrollAngle: this.scrollAngle, prev: this.snapMemory,
       });
       if (!snap) return null;
-      c = { ...snap, root: false };
+      c = {
+        ok: snap.ok, reason: snap.reason, root: false, kind: snap.kind, marker: snap.marker, markerRadius: snap.markerRadius,
+        targets: snap.targets, preview: snap.preview,
+        memory: { key: snap.key, baseAngle: snap.baseAngle, height: snap.height },
+      };
     }
 
     // symmetry needs enough copies of the part
@@ -270,8 +450,9 @@ export class Assembly {
   private showPreview(held: PartDef): void {
     const c = this.candidate;
     const g = this.d.rocketView.group;
-    // ghosts
-    const want = c && c.targets.length ? c.targets.length : 0;
+    // ghosts: blueprint blue where it will go, red where it cannot
+    const places: Placement[] = c ? (c.targets.length ? c.targets.map((t) => t.placement) : c.preview ? [c.preview] : []) : [];
+    const want = places.length;
     if (this.ghostDef !== held.id) {
       this.ghosts.forEach((gh) => gh.removeFromParent());
       this.ghosts = [];
@@ -290,7 +471,7 @@ export class Assembly {
     }
     this.ghosts.forEach((gh, i) => {
       gh.visible = i < want;
-      if (i < want) RocketView.applyPlacement(gh, c!.targets[i].placement);
+      if (i < want) RocketView.applyPlacement(gh, places[i]);
     });
     // target marker
     const mat = c?.ok ? this.matGood : this.matBad;
@@ -337,20 +518,23 @@ export class Assembly {
     const uids = this.d.life.attachHeld(c.targets, c.root);
     if (!uids.length) return;
     this.candidate = null;
+    this.snapMemory = null;
+    this.holdUid = null;
     this.hidePreview();
 
     const s = store.state;
     const size = Math.min(1, (held.height * 0.5 + held.radius) / 6);
     const T = CONFIG.building.attachAnimTime;
+    // the clunk lands with the overshoot peak of the snap animation
     tween(0.001, () => undefined, {
-      delay: T * 0.55,
+      delay: T * 0.6,
       done: () => {
         audio.clunk(size);
-        this.d.player.addShake(CONFIG.building.cameraShake * (0.6 + size));
+        this.d.player.addShake(CONFIG.building.cameraShake * (0.5 + size));
       },
     });
     tween(0.001, () => undefined, {
-      delay: T,
+      delay: T + 0.05,
       done: () => {
         audio.scan();
         for (const uid of uids) {
@@ -361,47 +545,33 @@ export class Assembly {
     });
   }
 
-  /** R: take an attached part back into the hands; its children drop to the floor. */
+  /** R: take an attached part back into the hands; its children fall off. */
   detach(uid: string): void {
     const removed = this.d.life.detach(uid);
     if (!removed.length) return;
     this.scrollAngle = 0;
-    audio.pickup();
-    if (removed.length > 1) bus.emit('toast', { text: `${removed.length - 1} attached part${removed.length > 2 ? 's' : ''} dropped to the floor`, kind: 'info' });
+    const def = getDef(removed[0].defId);
+    const size = Math.min(1, (def.height * 0.5 + def.radius) / 6);
+    audio.release(size);
+    this.d.player.addShake(CONFIG.building.cameraShake * 0.45);
+    // a quick pop as the latch lets go
+    const v = this.d.views.get(uid);
+    if (v) {
+      const g = v.group;
+      this.d.views.setAnim(uid, tween(0.16, (k) => g.scale.setScalar(1 + Math.sin(k * Math.PI) * 0.05), { done: () => g.scale.setScalar(1) }));
+    }
+    if (removed.length > 1) bus.emit('toast', { text: `${removed.length - 1} attached part${removed.length > 2 ? 's' : ''} fell off`, kind: 'info' });
   }
 
-  /** E: put the held part down on the floor where the player is looking. */
-  private drop(def: PartDef): void {
+  /** E: let go of the held part; it falls with its current momentum. */
+  private drop(): void {
     if (!this.heldUid) return;
-    const p = this.d.player;
-    const ray = this.d.interaction.ray;
-    const minD = def.radius + 1.4;
-    let dist = def.radius + 3;
-    if (ray.direction.y < -0.08) {
-      const t = ray.origin.y / -ray.direction.y;
-      dist = Math.hypot(ray.direction.x, ray.direction.z) * t;
-    }
-    dist = Math.min(10, Math.max(minD, dist));
-    const spot = this.clampToFloor(p.position.x - Math.sin(p.yaw) * dist, p.position.z - Math.cos(p.yaw) * dist, def.radius);
-    this.d.life.drop(spot.x, spot.z);
+    this.d.life.drop(this.holdVel.clone().multiplyScalar(0.6));
+    this.holdUid = null;
     this.candidate = null;
+    this.snapMemory = null;
     this.hidePreview();
-  }
-
-  private clampToFloor(x: number, z: number, r: number): { x: number; z: number } {
-    const H = CONFIG.world.hangar;
-    const m = CONFIG.world.mount;
-    x = THREE.MathUtils.clamp(x, -H.halfWidth + 1.2 + r, H.halfWidth - 1.2 - r);
-    z = THREE.MathUtils.clamp(z, -H.halfLength + 1.2 + r, H.halfLength - 1.2 - r);
-    // never inside the launch mount
-    const half = m.size / 2 + r + 0.3;
-    const dx = x - m.x;
-    const dz = z - m.z;
-    if (Math.abs(dx) < half && Math.abs(dz) < half) {
-      if (half - Math.abs(dx) < half - Math.abs(dz)) x = m.x + Math.sign(dx || 1) * half;
-      else z = m.z + Math.sign(dz || 1) * half;
-    }
-    return { x, z };
+    audio.click();
   }
 
   // ------------------------------------------------------------------ debug
