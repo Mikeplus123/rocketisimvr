@@ -384,7 +384,7 @@ export class WallDisplay {
   private drawWarnings(s: RocketStats, x: number, y: number, w: number, h: number): void {
     const c = this.ctx;
     const errors = s.warnings.filter((wn) => wn.severity === 'error').length;
-    this.frame(x, y, w, h, s.warnings.length ? 'CHECKLIST' : 'CHECKLIST');
+    this.frame(x, y, w, h, 'CHECKLIST');
     if (!s.partCount) {
       this.text('Buy parts at the terminal, carry them here and build your rocket by hand.', x + 250, y + 44, 26, DIM);
       return;

@@ -76,8 +76,31 @@ what is broken and what is next. Updated after every fix.
   - The deck slab pushes aside parts it comes down onto; the player cannot walk into
     the underside of a raised deck.
 
-## In progress / next
-- Fix 5 – audit the rest, screenshots
+- [x] **Fix 5 – audit + small fixes.**
+  - Controls hint and the Controls menu still described "hold E" for the lift and
+    lacked drop / wheel / Shift+wheel - updated.
+  - Save/Continue with the lift raised: the lift loads parked (the player spawns on
+    the floor and there is no call button at the base, so a raised lift would be
+    unreachable) and parts that were on its deck come down with it instead of being
+    left floating / dropped. A part held while saving is stored where it is (was:
+    2 m in front of the player at floor level, even when standing on the lift).
+  - A detach "pop" cancelled by a quick re-attach could leave the part scaled 5 %.
+  - Removed dead `elevator.accel` config and a redundant ternary in the wall display.
+  - `scripts/check.mjs` (browser behaviour checks) and `scripts/shot.mjs` (ad-hoc
+    scenario screenshots); `__game.step()` / `timeScale()` make runs deterministic.
+  - `scripts/screenshots.mjs` now also captures 13 (sell mid-dissolve), 14a/14b (lift
+    console hover / moving) and 15 (part on the raised lift).
 
-## Known issues / backlog
-(filled in during fix 5)
+## Known issues / backlog (bigger items, not done)
+- **Launch / flight / missions** – milestone 1 builds rockets only; the stats and
+  staging are computed but nothing flies yet.
+- **Manual staging editor** – `RocketNode.stage` is reserved; staging is automatic.
+- **Hard mode extras** – test-stand cost, launch fees and part reliability are in the
+  config/catalog but unused (flagged "later milestone").
+- **Spare money carried to the next mission** – needs the mission flow.
+- **Physics is deliberately simple** – parts are upright cylinders: they never tip
+  over or lie on their side, do not rotate from impacts, cannot rest on top of the
+  rocket (pushed aside instead), and the player cannot push loose parts.
+- **Bundle size** – one 900 kB chunk (three + postprocessing); could be code-split.
+- **Software-GL screenshots are slow** (~20-60 s per shot under SwiftShader).
+- Gamepad / XR input: the action-based input layer is ready, no implementation.

@@ -41,6 +41,8 @@ export interface GameState {
   /** Owned parts that are not attached to the rocket. */
   loose: Record<string, LooseState>;
   rocket: RocketTree;
+  /** Lift height when saved (parts may rest on the deck). The lift loads parked. */
+  liftHeight?: number;
 }
 
 export function newGameState(difficulty: Difficulty): GameState {

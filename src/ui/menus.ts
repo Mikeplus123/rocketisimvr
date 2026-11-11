@@ -19,15 +19,16 @@ const CONTROLS: Array<[string, string]> = [
   ['Look', 'Mouse'],
   ['Move', 'W A S D'],
   ['Sprint', 'Shift'],
-  ['Use / pick up / put down', 'E'],
+  ['Use terminal / pick up / drop', 'E'],
   ['Attach held part', 'Left click'],
   ['Detach part from rocket', 'R'],
   ['Cycle symmetry (1x - 4x)', 'Q'],
-  ['Rotate side-mounted part', 'Mouse wheel'],
-  ['Lift up / down', 'Look at arrows + hold E'],
+  ['Rotate side-mounted part (15\u00b0)', 'Mouse wheel'],
+  ['Fine rotation (3\u00b0)', 'Shift + wheel'],
+  ['Lift: start / stop / reverse', 'Click UP or DOWN on the lift console'],
   ['Close shop', 'Tab / Esc'],
   ['Pause menu', 'Esc'],
-  ['FPS counter', 'F3'],
+  ['FPS + part check (debug)', 'F3'],
 ];
 
 export class Menus {

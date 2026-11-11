@@ -25,6 +25,7 @@ const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'],
 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+page.setDefaultTimeout(180000);
 const errors = [];
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('pageerror', (e) => errors.push(String(e)));
@@ -46,6 +47,9 @@ try {
   await shot('01-main-menu');
 
   await g('start', 'sandbox');
+  // simulation time is driven explicitly with step() from here on (deterministic)
+  await g('timeScale', 0);
+  await g('step', 0.5);
   await wait(1200);
   await shot('02-hangar-entrance');
 
@@ -58,23 +62,25 @@ try {
   await g('shopTab', 'tank');
   await wait(300);
   // buy two parts to show delivery
-  await page.click('[data-part="tank-kero-m"] button');
-  await page.click('[data-part="tank-hydro-m"] button');
+  // in-page clicks: Playwright's pointer clicks wait for animation frames, which take
+  // seconds each under software GL with the shop's backdrop blur
+  await page.$eval('[data-part="tank-kero-m"] button', (b) => b.click());
+  await page.$eval('[data-part="tank-hydro-m"] button', (b) => b.click());
   await wait(300);
   await shot('04-shop-tanks-bought');
   await g('closeShop');
-  await wait(800);
-  await g('skip', 0.7);
+  await g('step', 0.7);
   await g('pose', 3, 13, -0.9, 0.2);
+  await g('step', 0.02);
   await wait(500);
   await shot('05a-delivery-crate');
-  await g('skip', 3);
+  await g('step', 3);
   await wait(500);
   await shot('05-delivery-pads');
 
   // sample rocket
   await g('sample', 'orbital');
-  await wait(800);
+  await g('step', 0.8);
   await g('pose', 9, 6, 0.42, 0.42);
   await wait(600);
   await shot('06-rocket-on-mount');
@@ -88,27 +94,70 @@ try {
   await shot('08-wall-display');
 
   // holding a part with a ghost preview (fins on the lower tank)
-  await g('pose', 6.5, -9, 0.95, 0.06);
+  await g('pose', 6.5, -9, 0.95, 0.4);
   await g('hold', 'fin');
-  await wait(900);
+  await g('step', 1);
+  await wait(300);
   await shot('09-holding-fin-ghost');
-  await g('press', 'interact');
-  await wait(900);
+  await g('sell', await page.evaluate(() => window.__game.game.life.heldUid));
+  await g('step', 1.5);
 
   // elevator
   await g('lift', 16);
-  await g('pose', -6.9, -13.2, -1.35, -0.1, 16.3);
-  await wait(700);
+  await g('pose', -6.9, -13.2, -1.35, -0.1, 16.28);
+  await g('step', 0.05);
+  await wait(300);
   await shot('10-elevator-view');
   await g('lift', 0);
   await g('pose', -6.9, -8, 0.0, 0.05);
-  await wait(500);
+  await g('step', 0.05);
+  await wait(300);
   await shot('11-elevator-ground');
 
   // looking back at the doors
   await g('pose', 2, -30, Math.PI, 0.18);
+  await g('step', 0.05);
   await wait(500);
   await shot('12-doors-and-sky');
+
+  // selling a part: mid-way through the hologram dissolve (debug sell plays at once)
+  const padUid = await page.evaluate(() => Object.entries(window.__game.store.state.loose).find(([, l]) => l.pad === 0)?.[0]);
+  await g('pose', 9.3, 9.2, -0.62, -0.12);
+  await g('step', 0.05);
+  await g('sell', padUid);
+  await g('step', 0.36);
+  await wait(300);
+  await shot('13-sell-dissolve-mid');
+  await g('step', 1);
+
+  // lift console: crosshair on UP (white outline + label), then moving (green)
+  await g('pose', -7.09, -14.0, 0, -0.23, 0.28);
+  await g('step', 0.1);
+  await wait(300);
+  await shot('14a-lift-panel-hover');
+  await g('press', 'primary');
+  await g('step', 2);
+  await g('pose', -6.6, -14.0, 0.1, -0.23, await page.evaluate(() => window.__game.game.world.elevator.deckY()));
+  await g('step', 1 / 60);
+  await wait(300);
+  await shot('14b-lift-panel-moving');
+  await g('press', 'primary');
+  await g('step', 3);
+
+  // a part resting on the raised platform (dropped from the hands, rode up with it)
+  await g('lift', 14);
+  const deck = await page.evaluate(() => window.__game.game.world.elevator.deckY());
+  await g('pose', -7.8, -12.4, 0.3, -0.75, deck);
+  await g('hold', 'tank-kero-s');
+  await g('step', 1);
+  await g('press', 'interact');
+  await g('step', 3);
+  await g('pose', -8.7, -11.7, -0.75, -0.3, deck);
+  await g('step', 0.05);
+  await wait(300);
+  await shot('15-part-on-raised-lift');
+  const audit = await g('audit');
+  console.log('part audit:', JSON.stringify({ items: audit.items, scene: audit.inScene, problems: audit.problems }));
 
   const fps = await g('fps');
   console.log('perf (software GL):', JSON.stringify(fps));
@@ -122,4 +171,5 @@ try {
   await browser.close();
   server.kill();
   if (process.platform === 'win32') spawn('taskkill', ['/pid', String(server.pid), '/f', '/t'], { shell: true });
+  setTimeout(() => process.exit(0), 500);
 }

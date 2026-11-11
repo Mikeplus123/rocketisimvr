@@ -243,6 +243,7 @@ export class PartLifecycle {
       delete s.loose[uid];
       this.physics.remove(uid);
       this.d.views.cancelAnim(uid);
+      this.d.views.get(uid)?.group.scale.setScalar(1); // a cancelled pop must not leave it scaled
       this.d.views.unpickable.delete(uid);
     });
     this.held = null;

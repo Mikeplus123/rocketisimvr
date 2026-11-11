@@ -55,7 +55,7 @@ export class Hud {
 
     this.sym = el('div', 'sym panel hidden');
     this.hint = el('div', 'hint panel',
-      '<kbd>WASD</kbd> move &nbsp; <kbd>Shift</kbd> sprint &nbsp; <kbd>E</kbd> use / pick up &nbsp; <kbd>Click</kbd> attach &nbsp; <kbd>R</kbd> detach &nbsp; <kbd>Q</kbd> symmetry &nbsp; <kbd>Esc</kbd> menu');
+      '<kbd>WASD</kbd> move &nbsp; <kbd>E</kbd> use / pick up / drop &nbsp; <kbd>Click</kbd> attach / press button &nbsp; <kbd>R</kbd> detach &nbsp; <kbd>Wheel</kbd> rotate &nbsp; <kbd>Q</kbd> symmetry &nbsp; <kbd>Esc</kbd> menu');
     this.toast = el('div', 'toast panel');
     this.fps = el('div', 'fps panel hidden');
     this.resume = el('div', 'resume hidden', 'CLICK TO RESUME');

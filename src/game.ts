@@ -170,11 +170,28 @@ export class Game {
     store.state = state;
     this.assembly.reset();
     this.world.elevator.reset();
+    this.parkLiftLoad(state);
     this.life.install();
     this.recompute();
     const sp = CONFIG.world.spawn;
     this.player.setPose(sp.x, sp.z, sp.yaw);
     bus.emit('state-loaded');
+  }
+
+  /**
+   * The player always starts on the floor, so the lift starts parked (a raised
+   * lift could not be called down from the ground). Parts that were saved on
+   * the raised deck come down with it.
+   */
+  private parkLiftLoad(state: GameState): void {
+    const lift = state.liftHeight ?? 0;
+    const el = this.world.elevator;
+    if (lift > 0) {
+      for (const l of Object.values(state.loose)) {
+        if (l.y !== undefined && el.inside(l.x, l.z) && l.y >= lift + 0.2) l.y -= lift;
+      }
+    }
+    state.liftHeight = 0;
   }
 
   startNew(difficulty: Difficulty): void {
@@ -198,13 +215,17 @@ export class Game {
     this.enterPlay();
   }
 
-  /** Writes the state to localStorage. A held part is saved as lying at the player's feet. */
+  /** Writes the state to localStorage. A held part is saved where it is (it drops on load). */
   save(): void {
     const s = store.state;
+    s.liftHeight = this.world.elevator.height;
     const held = this.life.heldUid;
     if (held && s.items[held]) {
       const copy = JSON.parse(JSON.stringify(s)) as GameState;
-      copy.loose[held] = { x: this.player.position.x, z: this.player.position.z - 2, rotY: 0, pad: -1 };
+      // saved where it is in the hands; on load it simply falls onto what is below
+      const v = this.views.get(held);
+      const p = v ? v.group.position : this.player.position;
+      copy.loose[held] = { x: p.x, z: p.z, y: v ? Math.max(0, p.y - v.def.height / 2) : p.y, rotY: this.player.yaw, pad: -1 };
       saveGame(copy);
     } else {
       saveGame(s);

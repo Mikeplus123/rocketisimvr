@@ -63,6 +63,19 @@ try {
   });
   check('no phantom part meshes in the scene graph', leftovers === 0, `found ${leftovers}`);
 
+  // ---- sold while the shop is open: removed at once, the effect plays when it closes
+  await g('buy', 'nose-s');
+  await g('step', 3);
+  await g('openShop');
+  await g('sell', await ev(() => Object.keys(window.__game.store.state.items)[0]));
+  await g('step', 2);
+  const inShop = await g('audit');
+  check('sold in the shop: gone from state, effect waits for the shop to close', inShop.items === 0 && inShop.inScene === 0 && inShop.dissolving === 1, JSON.stringify(inShop));
+  await g('closeShop');
+  await g('step', 1.5);
+  const closed = await auditOk('after closing the shop');
+  check('queued sell effect played and cleaned up', closed.dissolving === 0);
+
   // ---- sell a held part
   await g('hold', 'tank-kero-s');
   const held = await ev(() => window.__game.game.life.heldUid);
@@ -204,6 +217,21 @@ try {
     return { support: b.support, x: b.x, z: b.z, bottom: b.y - b.h, deck: G.world.elevator.deckY() };
   });
   check('railings keep a shoved part on the raised deck', pushed.support === 'platform' && Math.abs(pushed.bottom - pushed.deck) < 1e-6, JSON.stringify(pushed));
+
+  // ---- save / continue keeps the lift height and the part on it; a held part is kept
+  await g('hold', 'nose-s');
+  await g('step', 0.5);
+  const reload = await ev(() => {
+    const G = window.__game.game;
+    G.save();
+    G.continueGame();
+    window.__game.timeScale(0);
+    window.__game.step(3);
+    const bodies = [...G.life.physics.bodies.values()].map((b) => ({ s: b.support, bottom: +(b.y - b.h).toFixed(3) }));
+    return { lift: G.world.elevator.height, bodies, items: Object.keys(window.__game.store.state.items).length };
+  });
+  check('save + continue: lift loads parked, parts that were on the deck come down with it', reload.lift === 0 && reload.items === 2 && reload.bodies.every((b) => b.s === 'platform' && b.bottom === 0.28), JSON.stringify(reload));
+  await auditOk('after save + continue');
 } catch (e) {
   console.log('FAIL  script error: ' + (e?.message ?? e));
   failed++;

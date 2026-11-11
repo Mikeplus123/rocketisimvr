@@ -119,7 +119,6 @@ export const CONFIG = {
   elevator: {
     maxHeight: 45,
     speed: 5.5,
-    accel: 5,
   },
 
   /** World layout (metres). Hangar interior is centred on the origin. */
