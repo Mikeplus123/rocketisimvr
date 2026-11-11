@@ -1,0 +1,43 @@
+/** Player settings (graphics, mouse, volume), persisted separately from saves. */
+import { CONFIG, type Quality } from '../config';
+import { bus } from './events';
+
+export interface Settings {
+  quality: Quality;
+  /** Multiplier on the base mouse sensitivity (0.2 .. 3). */
+  sensitivity: number;
+  mouseSmoothing: boolean;
+  /** 0 .. 1 */
+  volume: number;
+}
+
+const KEY = 'rocketsim.settings.v1';
+
+const DEFAULTS: Settings = {
+  quality: 'medium',
+  sensitivity: 1,
+  mouseSmoothing: true,
+  volume: CONFIG.audio.masterVolume,
+};
+
+function load(): Settings {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) };
+  } catch {
+    /* ignore */
+  }
+  return { ...DEFAULTS };
+}
+
+export const settings: Settings = load();
+
+export function updateSettings(patch: Partial<Settings>): void {
+  Object.assign(settings, patch);
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings));
+  } catch {
+    /* ignore */
+  }
+  bus.emit('settings-changed');
+}

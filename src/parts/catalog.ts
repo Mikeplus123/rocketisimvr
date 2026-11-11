@@ -1,0 +1,248 @@
+/**
+ * Part catalog: pure data. Adding a part = adding an entry here (and optionally
+ * a mesh builder with the same id in parts/builders).
+ *
+ * Real-scale values: Isp ~250 s solid, ~290/320 s kerosene, ~370/450 s hydrogen,
+ * ~3000 s ion. Tank dry mass is 8-12 % of fuel mass.
+ */
+import type { NodeDef, PartDef, SizeClass } from './types';
+
+const R: Record<SizeClass, number> = { S: 0.625, M: 1.25, L: 1.875 };
+
+/** Top + bottom stack nodes for a part of the given size and height. */
+function stack(size: SizeClass, height: number, sizeTop: SizeClass = size): NodeDef[] {
+  return [
+    { id: 'top', side: 'top', size: sizeTop, y: height / 2 },
+    { id: 'bottom', side: 'bottom', size, y: -height / 2 },
+  ];
+}
+
+const PARTS: PartDef[] = [
+  // ------------------------------------------------------------------ TANKS
+  {
+    id: 'tank-kero-s', name: 'Kerosene Tank S', category: 'tank', tier: 1, cost: 500,
+    dryMass: 320, size: 'S', height: 3.0, radius: R.S, nodes: stack('S', 3.0),
+    radialAttach: { offset: R.S + 0.04 },
+    radialHost: { radius: R.S, halfHeight: 1.5 }, drag: 1,
+    tank: { fuelType: 'kerosene', fuelMass: 3400 },
+    description: 'Small kerosene + liquid oxygen tank. Light, cheap and easy to lift.',
+    realWorld: "About the size of the tanks on Rocket Lab's Electron, a small launcher for light satellites.",
+  },
+  {
+    id: 'tank-kero-m', name: 'Kerosene Tank M', category: 'tank', tier: 1, cost: 1900,
+    dryMass: 1900, size: 'M', height: 5.0, radius: R.M, nodes: stack('M', 5.0),
+    radialHost: { radius: R.M, halfHeight: 2.5 }, drag: 1,
+    tank: { fuelType: 'kerosene', fuelMass: 22500 },
+    description: 'Medium kerosene tank. Dense fuel keeps the rocket compact.',
+    realWorld: 'Kerosene (RP-1) and liquid oxygen fuelled the first stage of the Saturn V and today fuel Falcon 9.',
+  },
+  {
+    id: 'tank-kero-l', name: 'Kerosene Tank L', category: 'tank', tier: 2, cost: 5200,
+    dryMass: 6600, size: 'L', height: 8.0, radius: R.L, nodes: stack('L', 8.0),
+    radialHost: { radius: R.L, halfHeight: 4.0 }, drag: 1,
+    tank: { fuelType: 'kerosene', fuelMass: 82000 },
+    description: 'Large kerosene tank for heavy first stages. Needs a lot of thrust to leave the pad.',
+    realWorld: "Falcon 9's first stage is 3.7 m wide - almost exactly this diameter - so it can travel by road.",
+  },
+  {
+    id: 'tank-hydro-m', name: 'Hydrogen Tank M', category: 'tank', tier: 2, cost: 3200,
+    dryMass: 1100, size: 'M', height: 6.5, radius: R.M, nodes: stack('M', 6.5),
+    radialHost: { radius: R.M, halfHeight: 3.25 }, drag: 1,
+    tank: { fuelType: 'hydrogen', fuelMass: 10000 },
+    description: 'Liquid hydrogen is very efficient but very fluffy: a big, foam-insulated tank holds little mass.',
+    realWorld: 'The orange colour is spray-on foam insulation, just like the Space Shuttle external tank and the SLS core stage.',
+  },
+  {
+    id: 'tank-hydro-l', name: 'Hydrogen Tank L', category: 'tank', tier: 3, cost: 7800,
+    dryMass: 3400, size: 'L', height: 9.0, radius: R.L, nodes: stack('L', 9.0),
+    radialHost: { radius: R.L, halfHeight: 4.5 }, drag: 1,
+    tank: { fuelType: 'hydrogen', fuelMass: 32000 },
+    description: 'Large hydrogen tank. Superb for upper stages that need lots of range.',
+    realWorld: 'Liquid hydrogen must be kept at -253 C; the SLS core stage holds two million litres of it.',
+  },
+
+  // ---------------------------------------------------------------- ENGINES
+  {
+    id: 'engine-spark', name: '"Spark" Kerosene Engine', category: 'engine', tier: 1, cost: 1600,
+    dryMass: 220, size: 'S', height: 1.5, radius: R.S, nodes: stack('S', 1.5), drag: 1,
+    engine: {
+      thrustSL: 125, thrustVac: 140, ispSL: 283, ispVac: 320, fuelType: 'kerosene',
+      throttleable: true, gimbal: true, restartable: true, reliability: 0.97,
+    },
+    description: 'Small, steerable kerosene engine. Great for light rockets and upper stages.',
+    realWorld: "Rocket Lab's Electron flies on small kerosene Rutherford engines of this class.",
+  },
+  {
+    id: 'engine-hammer', name: '"Hammer" Kerosene Engine', category: 'engine', tier: 2, cost: 7500,
+    dryMass: 1100, size: 'M', height: 2.6, radius: R.M, nodes: stack('M', 2.6), drag: 1,
+    engine: {
+      thrustSL: 1150, thrustVac: 1260, ispSL: 292, ispVac: 314, fuelType: 'kerosene',
+      throttleable: true, gimbal: true, restartable: false, reliability: 0.95,
+    },
+    description: 'High-thrust first-stage engine. Lifts heavy stacks but drinks fuel fast.',
+    realWorld: 'In the same family as the SpaceX Merlin 1D, the kerosene workhorse under every Falcon 9.',
+  },
+  {
+    id: 'engine-frost', name: '"Frost" Hydrogen Engine', category: 'engine', tier: 2, cost: 9800,
+    dryMass: 480, size: 'M', height: 3.2, radius: R.M, nodes: stack('M', 3.2), drag: 1,
+    engine: {
+      thrustSL: 120, thrustVac: 190, ispSL: 330, ispVac: 455, fuelType: 'hydrogen',
+      throttleable: true, gimbal: true, restartable: true, reliability: 0.96,
+    },
+    description: 'Upper-stage hydrogen engine with a huge vacuum nozzle. Low thrust, superb efficiency.',
+    realWorld: 'Like the RL10, which has pushed Centaur upper stages and deep-space probes since the 1960s.',
+  },
+  {
+    id: 'engine-thumper', name: '"Thumper" Solid Booster', category: 'engine', tier: 1, cost: 2400,
+    dryMass: 1900, size: 'S', height: 9.0, radius: R.S,
+    nodes: [{ id: 'top', side: 'top', size: 'S', y: 4.5 }],
+    radialAttach: { offset: R.S + 0.04 },
+    radialHost: { radius: R.S, halfHeight: 4.5 }, drag: 1.05,
+    engine: {
+      thrustSL: 620, thrustVac: 680, ispSL: 240, ispVac: 262, fuelType: 'solid',
+      throttleable: false, gimbal: false, restartable: false, reliability: 0.99,
+    },
+    tank: { fuelType: 'solid', fuelMass: 16500 },
+    description: 'Cheap, powerful and simple. Once lit it burns until empty - no throttle, no steering.',
+    realWorld: 'Strap-on solid motors like the GEM series gave Delta II and Atlas V their extra kick off the pad.',
+  },
+  {
+    id: 'engine-whisper', name: '"Whisper" Ion Engine', category: 'engine', tier: 3, cost: 14000,
+    dryMass: 180, size: 'S', height: 0.9, radius: R.S,
+    nodes: [{ id: 'top', side: 'top', size: 'S', y: 0.45 }], drag: 1,
+    engine: {
+      thrustSL: 0, thrustVac: 0.001, ispSL: 0, ispVac: 3000, fuelType: 'xenon',
+      throttleable: true, gimbal: false, restartable: true, reliability: 0.995,
+    },
+    tank: { fuelType: 'xenon', fuelMass: 300 },
+    description: 'Space only. A push as gentle as a sheet of paper, but it can keep pushing for months.',
+    realWorld: "NASA's Dawn spacecraft used ion engines to orbit both Vesta and Ceres in the asteroid belt.",
+  },
+
+  // -------------------------------------------------------------- STRUCTURE
+  {
+    id: 'sep-stack-s', name: 'Stack Separator S', category: 'structure', tier: 1, cost: 300,
+    dryMass: 40, size: 'S', height: 0.3, radius: R.S, nodes: stack('S', 0.3), flippable: true, drag: 1,
+    structure: { strength: 60, separator: 'stack' },
+    description: 'Splits the rocket in two so an empty stage can fall away.',
+    realWorld: 'Real stage separation uses pyrotechnic bolts or pneumatic pushers that fire in milliseconds.',
+  },
+  {
+    id: 'sep-stack-m', name: 'Stack Separator M', category: 'structure', tier: 2, cost: 550,
+    dryMass: 110, size: 'M', height: 0.35, radius: R.M, nodes: stack('M', 0.35), flippable: true, drag: 1,
+    structure: { strength: 220, separator: 'stack' },
+    description: 'Medium separator ring. Dropping dead weight is the secret of reaching orbit.',
+    realWorld: 'Falcon 9 separates its stages with pneumatic pushers so the hardware can be tested and reused.',
+  },
+  {
+    id: 'sep-radial', name: 'Radial Separator', category: 'structure', tier: 2, cost: 350,
+    dryMass: 35, size: 'radial', height: 0.7, radius: 0.22, nodes: [],
+    radialAttach: { offset: 0 },
+    radialHost: { radius: 0.24, halfHeight: 0.35, single: true }, drag: 1.1,
+    structure: { strength: 90, separator: 'radial' },
+    description: 'Mount it on the side of a tank, then hang a booster on it. Drops the booster when it is empty.',
+    realWorld: 'The Space Shuttle dropped its two solid boosters this way about two minutes after liftoff.',
+  },
+  {
+    id: 'adapter-s-m', name: 'Size Adapter S-M', category: 'structure', tier: 1, cost: 250,
+    dryMass: 90, size: 'M', height: 1.2, radius: R.M, nodes: stack('M', 1.2, 'S'), flippable: true, drag: 0.9,
+    structure: { strength: 120, adapter: { bottom: 'M', top: 'S' } },
+    description: 'Cone that joins small and medium parts. Flips automatically to fit.',
+    realWorld: 'Tapered adapters carry loads between stages of different width on almost every launcher.',
+  },
+  {
+    id: 'adapter-m-l', name: 'Size Adapter M-L', category: 'structure', tier: 2, cost: 450,
+    dryMass: 260, size: 'L', height: 1.5, radius: R.L, nodes: stack('L', 1.5, 'M'), flippable: true, drag: 0.9,
+    structure: { strength: 320, adapter: { bottom: 'L', top: 'M' } },
+    description: 'Cone that joins medium and large parts. Flips automatically to fit.',
+    realWorld: 'The SLS uses a tapered stage adapter to join its wide core to the narrower upper stage.',
+  },
+  {
+    id: 'interstage-m', name: 'Reinforced Interstage', category: 'structure', tier: 2, cost: 700,
+    dryMass: 380, size: 'M', height: 2.2, radius: R.M, nodes: stack('M', 2.2), flippable: true,
+    radialHost: { radius: R.M, halfHeight: 1.1 }, drag: 1,
+    structure: { strength: 600 },
+    description: 'Strong carbon-fibre section for heavy stacks. Adds stiffness and a place to mount fins or thrusters.',
+    realWorld: "Falcon 9's black carbon-fibre interstage also carries its steering grid fins.",
+  },
+
+  // ---------------------------------------------------------------- CONTROL
+  {
+    id: 'fin', name: 'Stabilizer Fin', category: 'control', tier: 1, cost: 120,
+    dryMass: 28, size: 'radial', height: 1.9, radius: 0.7, nodes: [],
+    radialAttach: { offset: 0 }, drag: 1.02,
+    control: { authority: 0.4, atmosphere: true, vacuum: false, finArea: 2.0 },
+    description: 'Keeps the rocket pointing forwards, like feathers on an arrow. Mount low, in sets of 3 or 4.',
+    realWorld: 'The V-2 and Saturn V carried fins; modern rockets steer by swivelling their engines instead.',
+  },
+  {
+    id: 'rcs', name: 'RCS Thruster Block', category: 'control', tier: 2, cost: 380,
+    dryMass: 22, size: 'radial', height: 0.42, radius: 0.22, nodes: [],
+    radialAttach: { offset: 0 }, drag: 1.01,
+    control: { authority: 0.25, atmosphere: false, vacuum: true },
+    description: 'Small gas jets that turn the rocket in space, where fins have no air to push on.',
+    realWorld: 'Apollo spacecraft used 16 such thrusters in four "quads" to dock on the way to the Moon.',
+  },
+
+  // -------------------------------------------------------------------- TOP
+  {
+    id: 'nose-s', name: 'Nose Cone S', category: 'top', tier: 1, cost: 150,
+    dryMass: 45, size: 'S', height: 1.6, radius: R.S,
+    nodes: [{ id: 'bottom', side: 'bottom', size: 'S', y: -0.8 }], drag: 0.25,
+    description: 'Pointed cap that slices through the air. Flat tops waste a lot of fuel to drag.',
+    realWorld: 'The curved "ogive" shape is borrowed from artillery shells and used on most sounding rockets.',
+  },
+  {
+    id: 'nose-m', name: 'Nose Cone M', category: 'top', tier: 2, cost: 320,
+    dryMass: 160, size: 'M', height: 2.8, radius: R.M,
+    nodes: [{ id: 'bottom', side: 'bottom', size: 'M', y: -1.4 }], drag: 0.25,
+    description: 'Aerodynamic cap for medium stacks.',
+    realWorld: 'Booster nose cones on Falcon Heavy and Atlas V are simple caps like this one.',
+  },
+  {
+    id: 'fairing-m', name: 'Payload Fairing M', category: 'top', tier: 2, cost: 900,
+    dryMass: 420, size: 'M', height: 5.2, radius: R.M,
+    nodes: [
+      { id: 'bottom', side: 'bottom', size: 'M', y: -2.6 },
+      { id: 'inner', side: 'top', size: 'S', y: -2.45, accepts: ['payload'] },
+    ],
+    drag: 0.3,
+    description: 'Hollow shell that protects a satellite on the way up. Attach the payload inside it.',
+    realWorld: 'Fairings split in half and fall away once the rocket is above the atmosphere.',
+  },
+
+  // ---------------------------------------------------------------- PAYLOAD
+  {
+    id: 'sat-small', name: 'Small Satellite', category: 'payload', tier: 1, cost: 800,
+    dryMass: 180, size: 'S', height: 1.5, radius: 0.55,
+    nodes: [{ id: 'bottom', side: 'bottom', size: 'S', y: -0.75 }], drag: 1.6,
+    payload: { missionTag: 'satellite' },
+    description: 'A compact science satellite with solar panels and a dish. Every kilogram up here costs fuel below.',
+    realWorld: 'Explorer 1, the first US satellite, weighed just 14 kg; modern small-sats weigh 100-500 kg.',
+  },
+
+  // ------------------------------------------------------------------ BRAIN
+  {
+    id: 'computer-basic', name: 'Basic Flight Computer', category: 'brain', tier: 1, cost: 600,
+    dryMass: 55, size: 'S', height: 0.4, radius: R.S, nodes: stack('S', 0.4), drag: 1,
+    brain: { level: 1, assists: ['Hold heading'] },
+    description: 'The brain of the rocket. Required for launch.',
+    realWorld: 'The Saturn V was flown by a ring-shaped Instrument Unit like this, built by IBM.',
+  },
+  {
+    id: 'computer-advanced', name: 'Advanced Flight Computer', category: 'brain', tier: 2, cost: 2400,
+    dryMass: 140, size: 'M', height: 0.55, radius: R.M, nodes: stack('M', 0.55), drag: 1,
+    brain: { level: 2, assists: ['Hold heading', 'Gravity-turn guide', 'Orbit insertion'] },
+    description: 'Faster avionics that will unlock piloting assists in flight.',
+    realWorld: 'Modern rockets run triple-redundant flight computers that vote on every decision.',
+  },
+];
+
+export const CATALOG: Record<string, PartDef> = Object.fromEntries(PARTS.map((p) => [p.id, p]));
+export const PART_LIST: PartDef[] = PARTS;
+
+export function getDef(id: string): PartDef {
+  const def = CATALOG[id];
+  if (!def) throw new Error(`Unknown part: ${id}`);
+  return def;
+}

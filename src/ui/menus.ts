@@ -1,0 +1,175 @@
+/** Main menu and pause menu (blueprint-style DOM overlay). */
+import { startingBudget, type Difficulty, type Quality } from '../config';
+import { audio } from '../core/audio';
+import { hasSave } from '../core/save';
+import { settings, updateSettings } from '../core/settings';
+import { formatCredits } from '../economy/economy';
+import { el } from './format';
+
+export interface MenuCallbacks {
+  onNewGame(d: Difficulty): void;
+  onContinue(): void;
+  onResume(): void;
+  onQuit(): void;
+}
+
+type Page = 'home' | 'mode' | 'settings' | 'controls';
+
+const CONTROLS: Array<[string, string]> = [
+  ['Look', 'Mouse'],
+  ['Move', 'W A S D'],
+  ['Sprint', 'Shift'],
+  ['Use / pick up / put down', 'E'],
+  ['Attach held part', 'Left click'],
+  ['Detach part from rocket', 'R'],
+  ['Cycle symmetry (1x - 4x)', 'Q'],
+  ['Rotate side-mounted part', 'Mouse wheel'],
+  ['Lift up / down', 'Look at arrows + hold E'],
+  ['Close shop', 'Tab / Esc'],
+  ['Pause menu', 'Esc'],
+  ['FPS counter', 'F3'],
+];
+
+export class Menus {
+  private root: HTMLDivElement;
+  private col: HTMLDivElement;
+  private mode: 'main' | 'pause' = 'main';
+  private page: Page = 'home';
+
+  constructor(parent: HTMLElement, private cb: MenuCallbacks) {
+    this.root = el('div', 'overlay menu hidden');
+    this.col = el('div', 'col');
+    this.root.append(this.col, el('div', 'foot', 'NASA SPACE APPS CHALLENGE 2026  ·  SPACE MISSION DESIGN GAME  ·  MILESTONE 1: THE HANGAR'));
+    parent.append(this.root);
+    this.root.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button')) audio.click();
+    });
+  }
+
+  get visible(): boolean {
+    return !this.root.classList.contains('hidden');
+  }
+
+  showMain(): void {
+    this.mode = 'main';
+    this.go('home');
+    this.root.className = 'overlay menu';
+  }
+
+  showPause(): void {
+    this.mode = 'pause';
+    this.go('home');
+    this.root.className = 'overlay menu pause';
+  }
+
+  hide(): void {
+    this.root.classList.add('hidden');
+  }
+
+  /** Esc: go back one page. Returns false if already on the first page. */
+  back(): boolean {
+    if (this.page === 'home') return false;
+    this.go('home');
+    return true;
+  }
+
+  private button(text: string, onClick: () => void, desc = '', disabled = false): HTMLButtonElement {
+    const b = el('button', 'btn', text + (desc ? `<span class="desc">${desc}</span>` : ''));
+    b.disabled = disabled;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  private go(page: Page): void {
+    this.page = page;
+    const c = this.col;
+    c.innerHTML = '';
+    if (page === 'home') {
+      c.append(
+        el('div', 'title', this.mode === 'main' ? 'ROCKET<b>SIM</b>' : 'PAUSED'),
+        el('div', 'subtitle', this.mode === 'main' ? 'MISSION DESIGN HANGAR' : 'ASSEMBLY BAY 2'),
+        el('div', 'rule'),
+      );
+      if (this.mode === 'main') {
+        c.append(
+          this.button('New Game', () => this.go('mode')),
+          this.button('Continue', () => this.cb.onContinue(), '', !hasSave()),
+        );
+      } else {
+        c.append(this.button('Resume', () => this.cb.onResume()));
+      }
+      c.append(
+        this.button('Settings', () => this.go('settings')),
+        this.button('Controls', () => this.go('controls')),
+      );
+      if (this.mode === 'pause') c.append(this.button('Save & Quit to Menu', () => this.cb.onQuit()));
+    } else if (page === 'mode') {
+      c.append(el('div', 'section-title', 'NEW GAME  /  CHOOSE MODE'));
+      c.append(
+        this.button('Sandbox', () => this.cb.onNewGame('sandbox'), 'Unlimited credits and every part unlocked. Build anything.'),
+        this.button('Normal', () => this.cb.onNewGame('normal'),
+          `Budget ${formatCredits(startingBudget('normal'))} credits - enough for a suborbital rocket with plenty to spare.`),
+        this.button('Hard', () => this.cb.onNewGame('hard'),
+          `Budget ${formatCredits(startingBudget('hard'))} credits - only well-optimised rockets fit. Launch fees and part reliability arrive with missions.`),
+        this.button('Back', () => this.go('home')),
+      );
+    } else if (page === 'settings') {
+      c.append(el('div', 'section-title', 'SETTINGS'));
+      // graphics quality
+      const gq = el('div', 'field', '<label><span>Graphics quality</span></label>');
+      const seg = el('div', 'seg');
+      (['low', 'medium', 'high'] as Quality[]).forEach((q) => {
+        const b = this.button(q, () => {
+          updateSettings({ quality: q });
+          this.go('settings');
+        });
+        if (settings.quality === q) b.classList.add('active');
+        seg.append(b);
+      });
+      gq.append(seg);
+      c.append(gq);
+      c.append(
+        this.slider('Mouse sensitivity', 0.2, 3, 0.05, settings.sensitivity, (v) => updateSettings({ sensitivity: v }), (v) => `${v.toFixed(2)}x`),
+      );
+      const sm = el('div', 'field', '<label><span>Mouse smoothing</span></label>');
+      const smSeg = el('div', 'seg');
+      for (const on of [true, false]) {
+        const b = this.button(on ? 'On' : 'Off', () => {
+          updateSettings({ mouseSmoothing: on });
+          this.go('settings');
+        });
+        if (settings.mouseSmoothing === on) b.classList.add('active');
+        smSeg.append(b);
+      }
+      sm.append(smSeg);
+      c.append(sm);
+      c.append(this.slider('Volume', 0, 1, 0.01, settings.volume, (v) => updateSettings({ volume: v }), (v) => `${Math.round(v * 100)}%`));
+      c.append(this.button('Back', () => this.go('home')));
+    } else {
+      c.append(el('div', 'section-title', 'CONTROLS'));
+      const list = el('div', 'controls');
+      for (const [what, key] of CONTROLS) list.append(el('div', '', `<span>${what}</span><kbd>${key}</kbd>`));
+      c.append(list, this.button('Back', () => this.go('home')));
+    }
+  }
+
+  private slider(
+    name: string, min: number, max: number, step: number, value: number,
+    onChange: (v: number) => void, fmt: (v: number) => string,
+  ): HTMLDivElement {
+    const f = el('div', 'field', `<label><span>${name}</span><span class="v">${fmt(value)}</span></label>`);
+    const input = el('input');
+    input.type = 'range';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    input.value = String(value);
+    input.addEventListener('input', () => {
+      const v = parseFloat(input.value);
+      f.querySelector('.v')!.textContent = fmt(v);
+      onChange(v);
+    });
+    f.append(input);
+    return f;
+  }
+}

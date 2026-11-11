@@ -1,0 +1,107 @@
+/**
+ * Renderer + post-processing. Quality presets control shadows, pixel ratio
+ * and whether the effect chain (bloom, SMAA, vignette) runs at all.
+ */
+import * as THREE from 'three';
+import {
+  BloomEffect, EffectComposer, EffectPass, RenderPass, SMAAEffect, SMAAPreset,
+  ToneMappingEffect, ToneMappingMode, VignetteEffect,
+} from 'postprocessing';
+import { CONFIG, type Quality } from '../config';
+
+export class RenderSystem {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  private composer: EffectComposer | null = null;
+  private quality: Quality = 'medium';
+  private qualityListeners: Array<(q: Quality) => void> = [];
+
+  constructor(readonly canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMappingExposure = CONFIG.graphics.exposure;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.info.autoReset = false;
+
+    this.camera = new THREE.PerspectiveCamera(CONFIG.player.baseFov, 1, 0.08, 4000);
+    this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera);
+
+    window.addEventListener('resize', () => this.resize());
+  }
+
+  onQualityChange(fn: (q: Quality) => void): void {
+    this.qualityListeners.push(fn);
+  }
+
+  get currentQuality(): Quality {
+    return this.quality;
+  }
+
+  applyQuality(q: Quality): void {
+    this.quality = q;
+    const preset = CONFIG.graphics[q];
+    // Never supersample beyond the display; "low" renders below native.
+    const dpr = window.devicePixelRatio || 1;
+    const ratio = preset.pixelRatio < 1 ? preset.pixelRatio : Math.min(preset.pixelRatio, Math.max(1, dpr));
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.shadowMap.enabled = preset.shadows;
+    this.renderer.shadowMap.needsUpdate = true;
+
+    this.composer?.dispose();
+    this.composer = null;
+    if (preset.post) {
+      // Tone mapping is done by the effect chain so bloom works on HDR values.
+      this.renderer.toneMapping = THREE.NoToneMapping;
+      const composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType });
+      composer.addPass(new RenderPass(this.scene, this.camera));
+      const b = CONFIG.graphics.bloom;
+      const bloom = new BloomEffect({
+        intensity: b.intensity,
+        luminanceThreshold: b.threshold,
+        luminanceSmoothing: b.smoothing,
+        mipmapBlur: true,
+        radius: b.radius,
+      });
+      const vignette = new VignetteEffect({
+        offset: CONFIG.graphics.vignette.offset,
+        darkness: CONFIG.graphics.vignette.darkness,
+      });
+      const tone = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
+      composer.addPass(new EffectPass(this.camera, bloom, vignette, tone));
+      composer.addPass(new EffectPass(this.camera, new SMAAEffect({ preset: SMAAPreset.MEDIUM })));
+      this.composer = composer;
+    } else {
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    }
+    this.resize();
+    // Materials must recompile when shadows / tone mapping change.
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(m)) m.forEach((x) => (x.needsUpdate = true));
+      else if (m) m.needsUpdate = true;
+    });
+    this.qualityListeners.forEach((fn) => fn(q));
+  }
+
+  resize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.composer?.setSize(w, h);
+    this.camera.aspect = w / Math.max(1, h);
+    this.camera.updateProjectionMatrix();
+  }
+
+  render(dt: number): void {
+    this.renderer.info.reset();
+    if (this.composer) this.composer.render(dt);
+    else this.renderer.render(this.scene, this.camera);
+  }
+}
