@@ -7,9 +7,9 @@ import { settings } from './settings';
 import { bus } from './events';
 
 export class AudioSystem {
-  private ctx: AudioContext | null = null;
-  private master: GainNode | null = null;
-  private noise: AudioBuffer | null = null;
+  ctx: AudioContext | null = null;
+  master: GainNode | null = null;
+  noise: AudioBuffer | null = null;
   private ambientStarted = false;
   private ambientOut: GainNode | null = null;
   private elevatorGain: GainNode | null = null;
@@ -43,7 +43,7 @@ export class AudioSystem {
   }
 
   // ---------------------------------------------------------------- helpers
-  private tone(
+  tone(
     type: OscillatorType, f0: number, f1: number, dur: number, gain: number, delay = 0,
   ): void {
     if (!this.ctx || !this.master) return;
@@ -61,7 +61,7 @@ export class AudioSystem {
     osc.stop(t + dur + 0.02);
   }
 
-  private burst(freq: number, q: number, dur: number, gain: number, delay = 0, type: BiquadFilterType = 'bandpass'): void {
+  burst(freq: number, q: number, dur: number, gain: number, delay = 0, type: BiquadFilterType = 'bandpass'): void {
     if (!this.ctx || !this.master || !this.noise) return;
     const t = this.ctx.currentTime + delay;
     const src = this.ctx.createBufferSource();

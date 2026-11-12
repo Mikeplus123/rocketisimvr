@@ -18,7 +18,12 @@ await new Promise((r) => {
   server.stdout.on('data', (d) => String(d).includes('Local') && r());
   setTimeout(r, 6000);
 });
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const gpu = !!process.env.GPU;
+const browser = await chromium.launch({
+  args: gpu
+    ? ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=d3d11', '--enable-webgl', '--autoplay-policy=no-user-gesture-required']
+    : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+});
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));

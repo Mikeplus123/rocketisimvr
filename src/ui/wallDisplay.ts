@@ -361,8 +361,16 @@ export class WallDisplay {
 
   private drawCost(s: RocketStats, x: number, y: number, w: number, h: number): void {
     const c = this.ctx;
-    this.frame(x, y, w, h, 'COST');
+    this.frame(x, y, w, h, store.state.story ? 'SALVAGE' : 'COST');
     const st = store.state;
+    if (st.story) {
+      const n = Object.keys(st.items).length;
+      const on = Object.keys(st.rocket.nodes).length;
+      const dmg = Object.values(st.items).filter((i) => (i.damage ?? 0) > 0 && st.rocket.nodes[i.uid]).length;
+      this.text(`${on} / ${n} PARTS`, x + w - 24, y + 48, 36, '#eaf8ff', 'right', 600);
+      this.text(dmg ? `${dmg} DAMAGED PART${dmg > 1 ? 'S' : ''} ON THE ROCKET` : 'SALVAGED PARTS ON THE ROCKET', x + 24, y + 82, 22, dmg ? CONFIG.colors.warnCss : DIM);
+      return;
+    }
     if (isSandbox(st)) {
       this.text(`${formatCredits(s.cost)} cr`, x + w - 24, y + 48, 38, '#eaf8ff', 'right', 600);
       this.text('SANDBOX - UNLIMITED BUDGET', x + 24, y + 82, 22, DIM);
@@ -386,7 +394,7 @@ export class WallDisplay {
     const errors = s.warnings.filter((wn) => wn.severity === 'error').length;
     this.frame(x, y, w, h, 'CHECKLIST');
     if (!s.partCount) {
-      this.text('Buy parts at the terminal, carry them here and build your rocket by hand.', x + 250, y + 44, 26, DIM);
+      this.text(store.state.story ? 'Scavenge parts around the facility and build the rocket here.' : 'Buy parts at the terminal, carry them here and build your rocket by hand.', x + 250, y + 44, 26, DIM);
       return;
     }
     if (!s.warnings.length) {

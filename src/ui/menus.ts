@@ -1,14 +1,14 @@
 /** Main menu and pause menu (blueprint-style DOM overlay). */
-import { startingBudget, type Difficulty, type Quality } from '../config';
+import { CONFIG, type Quality, type StoryDifficulty } from '../config';
 import { audio } from '../core/audio';
-import { hasSave } from '../core/save';
+import { hasSave, type SaveSlot } from '../core/save';
 import { settings, updateSettings } from '../core/settings';
-import { formatCredits } from '../economy/economy';
 import { el } from './format';
 
 export interface MenuCallbacks {
-  onNewGame(d: Difficulty): void;
-  onContinue(): void;
+  onNewStory(d: StoryDifficulty): void;
+  onNewSandbox(): void;
+  onContinue(slot: SaveSlot): void;
   onResume(): void;
   onQuit(): void;
   onRestartFlight(): void;
@@ -16,7 +16,7 @@ export interface MenuCallbacks {
   onReturnToHangar(): void;
 }
 
-type Page = 'home' | 'mode' | 'settings' | 'controls';
+type Page = 'home' | 'story' | 'sandbox' | 'settings' | 'controls';
 
 const FLIGHT_CONTROLS: Array<[string, string]> = [
   ['Throttle up / down (smooth)', 'Shift / Ctrl'],
@@ -36,7 +36,9 @@ const FLIGHT_CONTROLS: Array<[string, string]> = [
 const CONTROLS: Array<[string, string]> = [
   ['Look', 'Mouse'],
   ['Move', 'W A S D'],
-  ['Sprint', 'Shift'],
+  ['Sprint (stamina)', 'Shift'],
+  ['Flashlight on / off (Story)', 'F'],
+  ['Read found note again / close note', 'E / Esc'],
   ['Use terminal / launch console / pick up / drop', 'E'],
   ['Attach held part', 'Left click'],
   ['Detach part from rocket', 'R'],
@@ -59,7 +61,7 @@ export class Menus {
   constructor(parent: HTMLElement, private cb: MenuCallbacks) {
     this.root = el('div', 'overlay menu hidden');
     this.col = el('div', 'col');
-    this.root.append(this.col, el('div', 'foot', 'NASA SPACE APPS CHALLENGE 2026  ·  SPACE MISSION DESIGN GAME  ·  MILESTONE 2A: LAUNCH AND FLIGHT'));
+    this.root.append(this.col, el('div', 'foot', 'NASA SPACE APPS CHALLENGE 2026  ·  SPACE MISSION DESIGN GAME'));
     parent.append(this.root);
     this.root.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('button')) audio.click();
@@ -74,7 +76,7 @@ export class Menus {
     this.inFlight = false;
     this.mode = 'main';
     this.go('home');
-    this.root.className = 'overlay menu';
+    this.root.className = 'overlay menu story-title';
   }
 
   showPause(context: 'hangar' | 'flight' = 'hangar'): void {
@@ -108,14 +110,17 @@ export class Menus {
     c.innerHTML = '';
     if (page === 'home') {
       c.append(
-        el('div', 'title', this.mode === 'main' ? 'ROCKET<b>SIM</b>' : 'PAUSED'),
-        el('div', 'subtitle', this.mode === 'main' ? 'MISSION DESIGN HANGAR' : this.inFlight ? 'FLIGHT IN PROGRESS' : 'ASSEMBLY BAY 2'),
-        el('div', 'rule'),
+        el('div', 'title', this.mode === 'main' ? 'LAST<b>LIGHT</b>' : 'PAUSED'),
+        el('div', 'subtitle', this.mode === 'main' ? 'THE SECOND WAVE IS COMING' : this.inFlight ? 'FLIGHT IN PROGRESS' : 'GAME PAUSED'),
       );
       if (this.mode === 'main') {
+        c.append(el('div', 'tagline', 'A solar storm has killed the grid. Build a rocket from what you can scavenge and fly to the Moon before the second wave hits.'));
+      }
+      c.append(el('div', 'rule'));
+      if (this.mode === 'main') {
         c.append(
-          this.button('New Game', () => this.go('mode')),
-          this.button('Continue', () => this.cb.onContinue(), '', !hasSave()),
+          this.button('Story', () => this.go('story'), 'Wake up in the dark. Restore power, scavenge parts, build and fly.'),
+          this.button('Sandbox', () => this.go('sandbox'), 'The free-build hangar: every part, full power, no story.'),
         );
       } else {
         c.append(this.button('Resume', () => this.cb.onResume()));
@@ -132,14 +137,22 @@ export class Menus {
         this.button('Controls', () => this.go('controls')),
       );
       if (this.mode === 'pause' && !this.inFlight) c.append(this.button('Save & Quit to Menu', () => this.cb.onQuit()));
-    } else if (page === 'mode') {
-      c.append(el('div', 'section-title', 'NEW GAME  /  CHOOSE MODE'));
+    } else if (page === 'story') {
+      const m = (d: StoryDifficulty) => Math.round(CONFIG.story.stormTimer[d] / 60);
+      c.append(el('div', 'section-title', 'STORY'));
       c.append(
-        this.button('Sandbox', () => this.cb.onNewGame('sandbox'), 'Unlimited credits and every part unlocked. Build anything.'),
-        this.button('Normal', () => this.cb.onNewGame('normal'),
-          `Budget ${formatCredits(startingBudget('normal'))} credits - enough for a suborbital rocket with plenty to spare.`),
-        this.button('Hard', () => this.cb.onNewGame('hard'),
-          `Budget ${formatCredits(startingBudget('hard'))} credits - only well-optimised rockets fit. Launch fees and part reliability arrive with missions.`),
+        this.button('Continue', () => this.cb.onContinue('story'), 'Resume your last story save.', !hasSave('story')),
+        this.button('New story - Normal', () => this.cb.onNewStory('normal'),
+          `${m('normal')} minutes until the second wave. Some damaged parts, occasional power surges.`),
+        this.button('New story - Hard', () => this.cb.onNewStory('hard'),
+          `${m('hard')} minutes. Less diesel, more damaged parts, more surges and in-flight malfunctions.`),
+        this.button('Back', () => this.go('home')),
+      );
+    } else if (page === 'sandbox') {
+      c.append(el('div', 'section-title', 'SANDBOX'));
+      c.append(
+        this.button('Continue', () => this.cb.onContinue('sandbox'), 'Back to your sandbox hangar.', !hasSave('sandbox')),
+        this.button('New sandbox', () => this.cb.onNewSandbox(), 'Empty hangar, every part from the terminal, unlimited budget.'),
         this.button('Back', () => this.go('home')),
       );
     } else if (page === 'settings') {
@@ -172,6 +185,7 @@ export class Menus {
       }
       sm.append(smSeg);
       c.append(sm);
+      c.append(this.slider('Head bob intensity', 0, 1, 0.01, settings.headBob, (v) => updateSettings({ headBob: v }), (v) => `${Math.round(v * 100)}%`));
       c.append(this.slider('Volume', 0, 1, 0.01, settings.volume, (v) => updateSettings({ volume: v }), (v) => `${Math.round(v * 100)}%`));
       const lc = el('div', 'field', '<label><span>Learning cards in flight</span></label>');
       const lcSeg = el('div', 'seg');

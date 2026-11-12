@@ -3,15 +3,17 @@
  * (menu / playing / shop / paused) and the frame update order.
  */
 import * as THREE from 'three';
-import { CONFIG, type Difficulty } from './config';
+import { CONFIG, type Difficulty, type StoryDifficulty } from './config';
 import { audio } from './core/audio';
 import { bus } from './core/events';
 import { Input } from './core/input';
 import { Loop } from './core/loop';
 import { RenderSystem } from './core/renderer';
-import { clearSave, loadGame, saveGame } from './core/save';
+import { clearSave, loadGame, saveGame, slotOf, type SaveSlot } from './core/save';
+import { storyAudio } from './core/storyAudio';
+import { StoryDirector } from './story/storyDirector';
 import { settings } from './core/settings';
-import { newGameState, type GameState } from './core/state';
+import { isStory, newGameState, type GameState } from './core/state';
 import { store } from './core/store';
 import { updateTweens } from './core/tween';
 import { Assembly } from './building/assembly';
@@ -35,6 +37,8 @@ import { ShopUI } from './ui/shopUI';
 import { WallDisplay } from './ui/wallDisplay';
 import { World } from './world/world';
 
+const NL2 = String.fromCharCode(10, 10);
+
 export type Mode = 'menu' | 'playing' | 'shop' | 'paused' | 'flight';
 
 export class Game {
@@ -55,6 +59,7 @@ export class Game {
   readonly shop: ShopUI;
   readonly wall: WallDisplay;
   readonly loop: Loop;
+  readonly story: StoryDirector;
   private showFps = false;
   private fpsTimer = 0;
   private saveTimer = 0;
@@ -101,9 +106,13 @@ export class Game {
       sell: (uid) => this.life.sell(uid),
       close: () => this.closeShop(),
     });
+    this.story = new StoryDirector(ui, {
+      onStormHit: () => this.stormHit(),
+    });
     this.menus = new Menus(ui, {
-      onNewGame: (d) => this.startNew(d),
-      onContinue: () => this.continueGame(),
+      onNewStory: (d) => this.startNew(d),
+      onNewSandbox: () => this.startNew('sandbox'),
+      onContinue: (slot) => this.continueGame(slot),
       onResume: () => this.resume(),
       onQuit: () => this.quitToMenu(),
       onRestartFlight: () => {
@@ -167,6 +176,10 @@ export class Game {
     window.addEventListener('keydown', (e) => {
       audio.ensure();
       if (e.code !== 'Escape') return;
+      if (this.story.ui.noteOpen) {
+        this.story.ui.hideNote();
+        return;
+      }
       if (this.mode === 'shop') this.closeShop();
       else if (this.mode === 'paused') {
         if (!this.menus.back()) this.resume();
@@ -217,14 +230,44 @@ export class Game {
   }
 
   startNew(difficulty: Difficulty): void {
-    clearSave();
-    this.installState(newGameState(difficulty));
+    const state = newGameState(difficulty);
+    clearSave(slotOf(state));
+    if (state.story) {
+      // Phase 1: the story starts in the facility (the field arrives in phase 2)
+      state.story.location = 'facility';
+      state.story.flags.radio = true;
+    }
+    this.installState(state);
     this.enterPlay();
+    if (state.story) this.story.call('radioFound');
     this.save();
   }
 
-  continueGame(): void {
-    const saved = loadGame();
+  /** The storm wave arrived before launch: bad ending, retry from the act checkpoint. */
+  private stormHit(): void {
+    if (this.mode !== 'playing') return;
+    this.mode = 'menu';
+    this.input.exitLock();
+    storyAudio.breakerPop();
+    storyAudio.stinger();
+    this.story.ui.setFade(1, 2.5);
+    const d = store.state.difficulty as StoryDifficulty;
+    window.setTimeout(() => {
+      this.hud.setVisible(false);
+      this.story.ui.showEnding('THE SECOND WAVE',
+        'The sky turned white, then black. Every light in the facility died, and the generator with them.' + NL2 +
+        'With no rocket in the air, nothing could reach the Artemis base. The window is closed.' + NL2 +
+        'Real launches have windows too: miss it and you wait - for the Moon to come round, or for the weather. Tonight there was no next time.',
+        [
+          { text: 'Try again', desc: 'Start the story again on the same difficulty.', onClick: () => this.startNew(d) },
+          { text: 'Main menu', onClick: () => this.quitToMenu(false) },
+        ]);
+      this.story.ui.setFade(0, 0.6);
+    }, 2600);
+  }
+
+  continueGame(slot: SaveSlot): void {
+    const saved = loadGame(slot);
     if (!saved) return;
     try {
       // drop anything that refers to parts this build does not know
@@ -262,8 +305,14 @@ export class Game {
     this.mode = 'playing';
     this.menus.hide();
     this.shop.close();
+    const story = isStory(store.state);
+    this.hud.setStory(story);
     this.hud.setVisible(true);
     this.hud.showHint();
+    this.story.begin();
+    this.story.ui.setVisible(story);
+    storyAudio.mute(false);
+    if (!story) storyAudio.stopAll();
     void this.input.requestLock();
   }
 
@@ -281,6 +330,7 @@ export class Game {
     this.mode = 'paused';
     this.input.exitLock();
     this.menus.showPause();
+    storyAudio.mute(true);
     this.save();
   }
 
@@ -288,6 +338,7 @@ export class Game {
     if (this.mode !== 'paused') return;
     this.menus.hide();
     this.mode = this.pausedFrom;
+    storyAudio.mute(false);
     if (this.mode === 'flight') this.flightMode?.setPaused(false);
     void this.input.requestLock();
   }
@@ -376,10 +427,14 @@ export class Game {
     return view !== 'map';
   }
 
-  quitToMenu(): void {
-    this.save();
+  quitToMenu(save = true): void {
+    if (save) this.save();
     this.mode = 'menu';
     this.hud.setVisible(false);
+    this.story.ui.hideEnding();
+    this.story.ui.setVisible(false);
+    this.story.radio.clear();
+    storyAudio.stopAll();
     this.menus.showMain();
   }
 
@@ -388,7 +443,7 @@ export class Game {
     this.mode = 'shop';
     this.life.deferEffects = true;
     this.input.exitLock();
-    this.shop.open();
+    this.shop.open(isStory(store.state));
   }
 
   closeShop(): void {
@@ -448,6 +503,7 @@ export class Game {
       return;
     }
     const active = this.simulate(dt, time);
+    this.story.update(dt, this.mode === 'playing' && this.input.locked);
 
     if (this.mode === 'shop' && this.input.wasPressed('close')) this.closeShop();
     if (this.input.wasPressed('fps')) {

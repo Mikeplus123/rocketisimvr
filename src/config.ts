@@ -4,6 +4,8 @@
  */
 
 export type Difficulty = 'sandbox' | 'normal' | 'hard';
+/** Story difficulties only. */
+export type StoryDifficulty = 'normal' | 'hard';
 export type Quality = 'low' | 'medium' | 'high';
 
 export const CONFIG = {
@@ -230,6 +232,33 @@ export const CONFIG = {
   } as const,
 
   audio: { masterVolume: 0.7, ambientLevel: 0.11 },
+
+  /**
+   * Story mode ("Last Light"). Every per-difficulty number is { normal, hard }.
+   * Times are real seconds of play (the storm timer pauses in menus).
+   */
+  story: {
+    /** Real-time countdown to the second storm wave = the launch window (s). */
+    stormTimer: { normal: 40 * 60, hard: 30 * 60 },
+    /** Radio / alarm warnings at these remaining times (s). */
+    warnings: [20 * 60, 10 * 60, 5 * 60, 2 * 60, 60],
+    /** Diesel already in the generator at the start (litres). */
+    generatorFuel: { normal: 20, hard: 10 },
+    /** Fuel cans placed around the facility, litres each. */
+    fuelCans: { normal: 6, hard: 4 },
+    fuelCanLitres: 20,
+    /** Chance that a scavenged part is damaged. */
+    damageChance: { normal: 0.25, hard: 0.5 },
+    /** Seconds between random storm surges (min, max). */
+    surgeInterval: { normal: [170, 300], hard: [90, 170] } as Record<StoryDifficulty, [number, number]>,
+    /** Chance per minute of flight of a random malfunction (more with damaged parts). */
+    malfunctionsPerMinute: { normal: 0.25, hard: 0.7 },
+    /** Flashlight battery life at full charge (s) and one battery pickup (fraction). */
+    flashlightLife: 420,
+    batteryPickup: 0.6,
+    /** Seconds of subtitle per character (min 2.4 s per line). */
+    subtitleCharTime: 0.055,
+  },
 
   ui: { hintFadeSeconds: 16, autosaveSeconds: 20 },
 };

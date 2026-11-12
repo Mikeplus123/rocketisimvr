@@ -61,11 +61,15 @@ export class ShopUI {
   private wallet: HTMLDivElement;
   private footer: HTMLElement;
   private tab: Tab = 'tank';
+  /** Story mode: the terminal is a read-only Salvage Log of found parts. */
+  private salvage = false;
+  private title!: HTMLHeadingElement;
 
   constructor(parent: HTMLElement, private actions: ShopActions) {
     this.root = el('div', 'overlay shop hidden');
     const win = el('div', 'window panel');
     const header = el('header', '', '<h1>PARTS SHOP</h1>');
+    this.title = header.querySelector('h1')!;
     this.wallet = el('div', 'wallet');
     const close = el('button', 'btn small', 'Close  [Tab]');
     close.addEventListener('click', () => this.actions.close());
@@ -85,7 +89,9 @@ export class ShopUI {
     return !this.root.classList.contains('hidden');
   }
 
-  open(): void {
+  open(salvage = false): void {
+    this.salvage = salvage;
+    this.title.textContent = salvage ? 'SALVAGE LOG' : 'PARTS SHOP';
     this.root.classList.remove('hidden');
     this.refresh();
   }
@@ -106,7 +112,12 @@ export class ShopUI {
   }
 
   private refresh(): void {
+    if (this.salvage) {
+      this.renderSalvage();
+      return;
+    }
     const s = store.state;
+    this.wallet.classList.remove('hidden');
     this.wallet.innerHTML = `${formatCredits(credits())}<small>CREDITS</small>`;
     this.tabsEl.innerHTML = '';
     for (const t of TABS) {
@@ -166,6 +177,37 @@ export class ShopUI {
     });
     c.querySelector('.buyrow')!.append(btn);
     return c;
+  }
+
+  /** Story: every part found so far, where it is, its condition and key stats. */
+  private renderSalvage(): void {
+    const s = store.state;
+    this.wallet.classList.add('hidden');
+    this.tabsEl.innerHTML = '';
+    this.cards.innerHTML = '';
+    const items = Object.values(s.items);
+    if (!items.length) {
+      this.cards.append(el('div', 'empty', 'NO PARTS FOUND YET - SEARCH THE WAREHOUSE, THE PROPULSION LAB AND THE STORAGE BUNKER'));
+    }
+    for (const item of items) {
+      const def = getDef(item.defId);
+      const dmg = item.damage ?? 0;
+      const where = s.rocket.nodes[item.uid] ? 'ON THE ROCKET' : 'SPARE';
+      const cond = dmg <= 0 ? '<div class="cond good">Condition: good</div>'
+        : `<div class="cond bad">Condition: damaged ${Math.round(dmg * 100)} % - ${def.engine && !def.tank ? 'lower thrust, overheats' : def.tank ? 'leaks propellant in flight' : 'may fail under load'}</div>`;
+      const c = el('div', 'card');
+      c.innerHTML = `
+        <img src="${partIcon(def.id)}" alt="">
+        <div class="body">
+          <div class="name">${def.name}</div>
+          <div class="meta"><span class="badge">${where}</span><span>${CATEGORY_LABELS[def.category].toUpperCase()}</span></div>
+          <div class="stats">${this.statsHtml(def)}</div>
+          ${cond}
+          <div class="real">${def.realWorld}</div>
+        </div>`;
+      this.cards.append(c);
+    }
+    this.footer.innerHTML = '<span>Damaged parts can be repaired at the workbench (time + power).</span><span>Big parts travel by rail cart and crane; small parts by hand.</span>';
   }
 
   private renderOwned(): void {

@@ -1,0 +1,78 @@
+/* ------------------------------------------------------------ story mode */
+.story-ui { position: absolute; inset: 0; transition: opacity 0.3s; }
+.story-ui.off > :not(.fade-black):not(.ending) { opacity: 0; }
+
+.subtitles {
+  position: absolute; left: 50%; bottom: 100px; transform: translateX(-50%); max-width: min(820px, 86vw);
+  text-align: center; opacity: 0; transition: opacity 0.25s;
+}
+.subtitles.show { opacity: 1; }
+.subtitles .who { font-size: 11px; letter-spacing: 0.32em; color: #f0a35a; margin-bottom: 5px; text-shadow: 0 1px 3px #000; }
+.subtitles .line {
+  display: inline-block; font-size: 19px; line-height: 1.45; color: #f3f1ea; padding: 6px 14px;
+  background: rgba(0, 0, 0, 0.55); border-radius: 3px; text-shadow: 0 1px 2px #000;
+}
+.subtitles.self .line { font-style: italic; color: #cfd6db; }
+.subtitles.pa .who { color: #ff6b5b; }
+
+.storm-timer {
+  position: absolute; top: 16px; right: 20px; text-align: right; color: #e9d8c4;
+  font-family: Consolas, 'Courier New', monospace; text-shadow: 0 1px 3px #000; opacity: 0.85;
+}
+.storm-timer span { display: block; font-size: 10px; letter-spacing: 0.32em; opacity: 0.7; }
+.storm-timer b { font-size: 22px; font-weight: 400; letter-spacing: 0.08em; }
+.storm-timer.urgent b { color: #ff5a4f; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0.45; } }
+
+.story-items {
+  position: absolute; left: 20px; top: 16px; font-size: 11px; letter-spacing: 0.18em; color: #cfd6db;
+  text-shadow: 0 1px 3px #000; opacity: 0.8; display: flex; gap: 16px; align-items: center;
+}
+.story-items .bat { display: inline-block; width: 26px; height: 9px; border: 1px solid rgba(255,255,255,0.6); margin-left: 6px; vertical-align: middle; position: relative; }
+.story-items .bat i { position: absolute; left: 1px; top: 1px; bottom: 1px; background: rgba(255,255,255,0.75); }
+.story-items .bat.low i { background: #f0a35a; }
+
+.objective {
+  position: absolute; left: 20px; top: 44px; font-size: 13px; letter-spacing: 0.06em; color: #e9e4da;
+  text-shadow: 0 1px 3px #000; opacity: 0.7; max-width: 360px;
+}
+.objective::before { content: '\25B8  '; color: #f0a35a; }
+.objective.pulse { animation: objpulse 1.6s ease; }
+@keyframes objpulse { 0% { opacity: 0; transform: translateX(-6px); } 30% { opacity: 1; } 100% { opacity: 0.7; } }
+
+/* single thin stamina line, centred at the bottom */
+.stamina {
+  position: absolute; left: 50%; bottom: 34px; width: 140px; height: 2px; margin-left: -70px; opacity: 0;
+}
+.stamina .fill { position: absolute; inset: 0; background: rgba(255, 255, 255, 0.7); transform-origin: 50% 50%; transition: background 0.4s; }
+.stamina.low .fill { background: rgba(240, 150, 80, 0.85); }
+
+.note-reader { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); }
+.note-reader .paper {
+  width: min(560px, 88vw); padding: 30px 36px 22px; background: #ddd6c6; color: #2a2620; border-radius: 2px;
+  box-shadow: 0 10px 50px rgba(0, 0, 0, 0.8); transform: rotate(-0.6deg);
+  font-family: 'Courier New', Consolas, monospace; animation: pop 0.25s ease;
+}
+.note-reader .src { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.6; }
+.note-reader h2 { margin: 8px 0 14px; font-size: 21px; letter-spacing: 0.02em; }
+.note-reader p { margin: 0; font-size: 15.5px; line-height: 1.6; }
+.note-reader .close { margin-top: 20px; font-size: 11px; letter-spacing: 0.2em; opacity: 0.55; text-align: right; }
+
+.fade-black { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none !important; }
+
+.ending { align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.82); }
+.ending .col { width: min(620px, 88vw); }
+.ending .title { font-size: 46px; letter-spacing: 0.16em; color: #ff8a7a; text-shadow: 0 0 22px rgba(255, 90, 79, 0.45); }
+.ending.good .title { color: #ffe3a8; text-shadow: 0 0 22px rgba(255, 210, 120, 0.5); }
+.ending .body { margin: 18px 0 26px; font-size: 16px; line-height: 1.65; color: #e6e1d8; white-space: pre-line; }
+.ending .btn { border-color: rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.05); }
+
+/* main menu in story style */
+.menu.story-title .title { color: #f3ebe0; text-shadow: 0 0 30px rgba(120, 255, 170, 0.25); }
+.menu.story-title .title b { color: #8ef0b4; }
+.menu .tagline { font-size: 14px; line-height: 1.6; opacity: 0.8; margin: -16px 0 26px; max-width: 420px; }
+
+/* salvage log */
+.card .cond { font-size: 12px; margin-top: 6px; }
+.card .cond.bad { color: var(--bad); }
+.card .cond.good { color: var(--good); }

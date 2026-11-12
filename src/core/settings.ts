@@ -11,6 +11,8 @@ export interface Settings {
   volume: number;
   /** First-time learning cards in flight. */
   learningCards: boolean;
+  /** Head bob / camera tilt intensity 0..1 (motion sickness). */
+  headBob: number;
 }
 
 const KEY = 'rocketsim.settings.v1';
@@ -21,6 +23,7 @@ const DEFAULTS: Settings = {
   mouseSmoothing: true,
   volume: CONFIG.audio.masterVolume,
   learningCards: true,
+  headBob: 1,
 };
 
 function load(): Settings {

@@ -68,6 +68,14 @@ export class Hud {
     bus.on('toast', (t) => this.showToast(t.text, t.kind ?? 'info'));
   }
 
+  /** Story mode hides money and shows a shorter hint. */
+  setStory(story: boolean): void {
+    this.creditBox.classList.toggle('hidden', story);
+    this.hint.innerHTML = story
+      ? '<kbd>WASD</kbd> move &nbsp; <kbd>Shift</kbd> sprint &nbsp; <kbd>E</kbd> use / pick up &nbsp; <kbd>F</kbd> flashlight &nbsp; <kbd>Esc</kbd> menu'
+      : '<kbd>WASD</kbd> move &nbsp; <kbd>E</kbd> use / pick up / drop &nbsp; <kbd>Click</kbd> attach / press button &nbsp; <kbd>R</kbd> detach &nbsp; <kbd>Wheel</kbd> rotate &nbsp; <kbd>Q</kbd> symmetry &nbsp; <kbd>Esc</kbd> menu';
+  }
+
   setVisible(v: boolean): void {
     this.root.classList.toggle('off', !v);
   }

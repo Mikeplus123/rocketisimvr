@@ -1,4 +1,45 @@
-# RocketSim – progress
+# RocketSim / LAST LIGHT – progress
+
+## STORY PIVOT ("Last Light") – status (read this first)
+
+The game is being pivoted into a story-driven survival / horror rocket game. The full plan
+(phases, reused / changed / new / cut) is in **PLAN.md**. Work happens on the branch
+`milestone-2a-flight`, one commit per phase. Sandbox mode = the old free-build hangar.
+
+| Phase | Status |
+|---|---|
+| 1 Structure: menu, modes, story state, save slots, radio, storm timer | DONE |
+| 1.5 Movement feel: bob, tilt, stamina, footsteps | next |
+| 2 Act 0: the field | todo |
+| 3 Facility, power, scavenging | todo |
+| 4 Crane building | todo |
+| 5 Cockpit + first-person flight | todo |
+| 6 Acts + endings | todo |
+
+### Phase 1 (done)
+- Main menu: **Story** (Continue / New Normal / New Hard) and **Sandbox** (Continue / New),
+  Settings (+ Head bob intensity), Controls. Title "LAST LIGHT".
+- Two save slots (`core/save.ts`): `rocketsim.save.v1` (sandbox) and `rocketsim.story.v1`.
+  Old Normal/Hard saves load as sandbox.
+- `GameState.story` (`core/state.ts` `StoryState`): act, location, flags, flashlight battery,
+  batteries, notes, taken pickups, storm timer, cockpit modules, power save, pose.
+- `CONFIG.story`: storm timer 40 / 30 min, warnings, generator fuel, fuel cans, damage
+  chance, surge interval, malfunction rate, flashlight life (all per difficulty).
+- No money in Story: credits hidden, the parts terminal opens a read-only **Salvage Log**
+  (condition + stats), the wall board shows salvage instead of cost.
+- `story/radio.ts` subtitle queue with generated squelch + static (`core/storyAudio.ts`:
+  wind, buzz, radio, breathing, generator, crane motor, alarm, breaker pop, groans, sparks,
+  footsteps per surface, stingers...). `story/script.ts` = every radio line by key,
+  `story/notes.ts` = science notes, `story/storyDirector.ts` = timer, warnings, calls,
+  notes, endings. `ui/storyUI.ts` + `ui/story.css` = timer, objective, stamina line, note
+  reader, fade, ending screen.
+- Storm timer runs only while playing (pauses in menus); warnings at 20/10/5/2/1 min with
+  alarms; at zero -> "THE SECOND WAVE" bad ending (retry / menu).
+- Interim (until phase 2): a new story starts in the hangar with the radio already found.
+- Dev screenshots: `GPU=1 node scripts/shot.mjs scripts/scenes/<scene>.mjs`.
+
+---
+
 
 First-person rocket-building game (Three.js + TypeScript, Vite). Milestone 1 = hangar,
 shop, delivery, hands-on assembly, live rocket stats. Milestone 2A = launch and flight
