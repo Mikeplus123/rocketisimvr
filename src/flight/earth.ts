@@ -146,6 +146,9 @@ const SKY_FRAG = /* glsl */ `
   uniform float uLogFC;
   uniform float uPixel;
   uniform float uTime;
+  uniform float uCity;
+  uniform float uCitySweep;
+  uniform float uStorm;
   uniform samplerCube uSurface;
   uniform samplerCube uClouds;
   varying vec3 vDir;
@@ -310,9 +313,31 @@ const SKY_FRAG = /* glsl */ `
       vec3 lit = albedo * (ndl * sunT * SURF + vec3(0.14, 0.2, 0.3) * day);
       lit += (1.0 - land) * (spec * sunT * 2.2 + fres * vec3(0.2, 0.32, 0.5) * day * 0.3);
       // city lights on the night side
+      float lonE = atan(ed.y, ed.x) + 3.14159265;
       if (day < 0.98 && land > 0.01) {
         float city = step(0.83, vnoise(pk / 26.0 + 50.0)) * smoothstep(0.55, 0.9, vnoise(pk / 5.0 + 60.0)) * w2;
-        lit += land * (1.0 - day) * city * vec3(1.0, 0.72, 0.36) * 0.5;
+        // the restart signal: the grid comes back region by region (a sweep in longitude)
+        float on = uCity * smoothstep(uCitySweep - 0.06, uCitySweep - 0.12, lonE);
+        lit += land * (1.0 - day) * city * vec3(1.0, 0.72, 0.36) * 0.5 * on;
+        // the storm: scattered fires instead of cities
+        if (uStorm > 0.0) {
+          float fire = step(0.78, vnoise(pk / 45.0 + 7.0)) * smoothstep(0.5, 0.85, vnoise(pk / 6.0 + 3.0)) * w1;
+          fire += step(0.93, vnoise(pk / 18.0 + 21.0)) * 0.5 * w1;
+          fire *= 0.65 + 0.35 * sin(uTime * 2.7 + pk.x * 0.01);
+          lit += land * (1.0 - day) * fire * vec3(1.0, 0.3, 0.05) * 2.2 * uStorm * (1.0 - on);
+        }
+      }
+      if (uStorm > 0.0) {
+        // muted, hazy day side (smoke) and aurora ovals around the poles at night
+        float grey = dot(lit, vec3(0.3, 0.55, 0.15));
+        lit = mix(lit, vec3(grey) * vec3(1.0, 0.96, 0.9) * 0.85, 0.62 * uStorm);
+        float smoke = smoothstep(0.55, 0.85, vnoise(pk / 300.0 + 11.0)) * land;
+        lit = mix(lit, vec3(0.32, 0.3, 0.28) * day * 0.6, smoke * 0.35 * uStorm);
+        float alatE = abs(asin(clamp(ed.z, -1.0, 1.0))) * 57.2958;
+        // this storm pushed the auroral ovals far toward the equator
+        float oval = exp(-pow((alatE - 62.0) / 9.0, 2.0)) + 0.6 * exp(-pow((alatE - 38.0) / 10.0, 2.0));
+        oval *= 0.5 + 0.5 * vnoise(vec3(lonE * 9.0, alatE * 0.4, uTime * 0.15));
+        lit += (1.0 - day) * oval * vec3(0.12, 1.0, 0.42) * 0.55 * uStorm;
       }
 
       // clouds seen from above
@@ -425,6 +450,17 @@ export class EarthSky {
   readonly surface: THREE.WebGLCubeRenderTarget;
   readonly clouds: THREE.WebGLCubeRenderTarget;
   private uniforms: Record<string, THREE.IUniform>;
+  /** Story look: 0 = normal Earth, 1 = the storm (muted, dark night side, fires, polar aurora). */
+  setStorm(k: number): void {
+    this.uniforms.uStorm.value = k;
+  }
+
+  /** City lights: k = overall 0..1, sweep = longitude (0..2 pi) up to which the grid is back. */
+  setCity(k: number, sweep = 10): void {
+    this.uniforms.uCity.value = k;
+    this.uniforms.uCitySweep.value = sweep;
+  }
+
   /** Brightness of the sky around the camera, 0 (space / night) .. 1 (day at the ground). */
   skyBrightness = 1;
 
@@ -449,6 +485,9 @@ export class EarthSky {
       uLogFC: { value: 1 },
       uPixel: { value: 0.001 },
       uTime: { value: 0 },
+      uCity: { value: 1 },
+      uCitySweep: { value: 10 },
+      uStorm: { value: 0 },
       uSurface: { value: this.surface.texture },
       uClouds: { value: this.clouds.texture },
     };

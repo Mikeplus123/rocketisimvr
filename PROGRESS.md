@@ -13,8 +13,8 @@ The game is being pivoted into a story-driven survival / horror rocket game. The
 | 2 Act 0: the field | DONE |
 | 3 Facility, power, scavenging | DONE |
 | 4 Crane building | DONE |
-| 5 Cockpit + first-person flight | next |
-| 6 Acts + endings | todo |
+| 5 Cockpit + first-person flight | DONE (core) |
+| 6 Acts + endings | next |
 
 ### Phase 1 (done)
 - Main menu: **Story** (Continue / New Normal / New Hard) and **Sandbox** (Continue / New),

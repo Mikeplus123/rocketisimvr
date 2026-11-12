@@ -11,7 +11,7 @@ import type { PartBuilder } from './builders/common';
 import { hydrogen, kerosene } from './builders/tanks';
 import { frost, hammer, spark, thumper, whisper } from './builders/engines';
 import { adapter, interstage, radialSeparator, stackSeparator } from './builders/structure';
-import { computerAdvanced, computerBasic, fairing, fin, noseM, noseS, rcs, satellite } from './builders/misc';
+import { capsule, computerAdvanced, computerBasic, fairing, fin, noseM, noseS, rcs, satellite } from './builders/misc';
 
 /** Mesh builder per part id. A new part only needs an entry here + in the catalog. */
 const BUILDERS: Record<string, PartBuilder> = {
@@ -34,6 +34,7 @@ const BUILDERS: Record<string, PartBuilder> = {
   fin,
   rcs,
   'nose-s': noseS,
+  capsule,
   'nose-m': noseM,
   'fairing-m': fairing,
   'sat-small': satellite,

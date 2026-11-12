@@ -521,6 +521,11 @@ export class FlightScene {
     return this.fire.count;
   }
 
+  /** The 3D group of one part of the current rocket (null once it is gone). */
+  partGroup(uid: string): THREE.Group | null {
+    return this.parts.get(uid)?.view.group ?? null;
+  }
+
   /** World position of a point on the rocket given in layout coordinates. */
   bodyPoint(x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
     return this.body.localToWorld(out.set(x, y, z));

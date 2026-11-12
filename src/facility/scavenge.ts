@@ -57,6 +57,7 @@ export const PART_SPAWNS: Spawn[] = [
   { defId: 'rcs', x: -40.2, z: 9.6 },
   { defId: 'rcs', x: -40.2, z: 14.4 },
   // ------------------------------------------------------------- VAB
+  { defId: 'capsule', x: -16, z: 24, pristine: true },
   { defId: 'computer-basic', x: 4.6, z: 18.4, pristine: true },
   { defId: 'sep-stack-s', x: 16, z: 26 },
   { defId: 'fin', x: -18.6, z: 30.4 },
@@ -65,7 +66,7 @@ export const PART_SPAWNS: Spawn[] = [
 
 /** Story rule: tanks, engines and boosters are too heavy to carry. */
 export function isHeavy(def: PartDef): boolean {
-  return def.category === 'tank' || def.category === 'engine';
+  return def.category === 'tank' || def.category === 'engine' || def.dryMass >= 1000;
 }
 
 /** Damage for every spawn (deterministic per run seed). */
@@ -99,6 +100,21 @@ export const BATTERIES: ItemSpot[] = [
   { id: 'bat:lab', x: 44.2, y: 0.95, z: 10.2 },
 ];
 
+/** Cockpit modules (installed at the cockpit workstation). */
+export const MODULE_SPOTS: Array<ItemSpot & { module: string }> = [
+  { id: 'mod:seat', module: 'seat', x: -22.4, y: 0, z: 36.4 },
+  { id: 'mod:wheel', module: 'wheel', x: 36.2, y: 0.95, z: 10.2 },
+  { id: 'mod:throttle', module: 'throttle', x: -42.2, y: 0, z: 6.4 },
+  { id: 'mod:switches', module: 'switches', x: 31.8, y: 0.83, z: 30.7 },
+  { id: 'mod:camera', module: 'camera', x: -48.6, y: 0, z: -13.2 },
+  { id: 'mod:fuel', module: 'fuel', x: 31.2, y: 0, z: -9.6 },
+  { id: 'mod:nav', module: 'nav', x: 22.4, y: 0, z: 40.4 },
+  { id: 'mod:guidance', module: 'guidance', x: -9.6, y: 0, z: 12.6 },
+];
+
+/** Cockpit workstation (VAB, next to where the capsule waits). */
+export const WORKSTATION = { x: -20.5, z: 19.5 };
+
 /** Notes in the facility. */
 export const FACILITY_NOTES: Array<ItemSpot & { note: string }> = [
   { id: 'note:window', note: 'window', x: 3.6, y: 0.02, z: 41.5 },
@@ -111,4 +127,6 @@ export const FACILITY_NOTES: Array<ItemSpot & { note: string }> = [
   { id: 'note:southPole', note: 'southPole', x: 9.4, y: 0.02, z: 11.6 },
   { id: 'note:artemis', note: 'artemis', x: -12.6, y: 0.02, z: 14.4 },
   { id: 'note:workbench', note: 'workbench', x: -27.5, y: 1.0, z: -7.6 },
+  { id: 'note:gravityTurn', note: 'gravityTurn', x: -20.9, y: 0.95, z: 19.0 },
+  { id: 'note:maxQ', note: 'maxQ', x: -20.1, y: 0.95, z: 20.1 },
 ];

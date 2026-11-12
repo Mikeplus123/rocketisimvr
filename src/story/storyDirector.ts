@@ -87,8 +87,8 @@ export class StoryDirector {
    * @param running the storm clock runs (playing, not in a menu)
    * @param indoors facility ambience (groans) vs. the field (wind)
    */
-  update(dt: number, running: boolean): void {
-    this.radio.update(running ? dt : 0);
+  update(dt: number, running: boolean, paused = false): void {
+    this.radio.update(paused ? 0 : dt);
     const s = this.s;
     if (!s) {
       this.ui.setTimer(null);

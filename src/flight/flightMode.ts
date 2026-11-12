@@ -30,6 +30,7 @@ import { FlightScene } from './flightScene';
 import { GROUND_DROP } from './frame';
 import { MapView } from './mapView';
 import { HANGAR_DISTANCE } from './padSite';
+import { Cockpit, type CockpitHost } from './cockpit';
 
 export type FlightState = 'idle' | 'rollout' | 'countdown' | 'flying' | 'ending' | 'debrief';
 export type FlightView = 'hangar' | 'flight' | 'map';
@@ -50,6 +51,14 @@ export interface FlightHost {
   isSandbox(): boolean;
   /** Flight is over: show the hangar again. */
   onExit(): void;
+  /** Story mode: cockpit flight. */
+  story?: {
+    cockpit: CockpitHost;
+    /** Mission control lines go to the radio (Dr. Ruiz) instead of the HUD. */
+    say(text: string, tone: 'info' | 'good' | 'warn' | 'bad'): void;
+    /** Called for every sim event (act logic). */
+    onEvent(ev: FlightEvent, sim: FlightSim): void;
+  };
 }
 
 const ROLL_HANGAR = 3.4;
@@ -94,6 +103,11 @@ export class FlightMode {
   private visualTime = 0;
   private said = new Set<string>();
   private paused = false;
+  /** Story: the player flies from the cockpit (no autopilot, no HUD). */
+  cockpit: Cockpit | null = null;
+  private storyFlight = false;
+  private holdSaid = false;
+  private igniteT = 0;
 
   constructor(private host: FlightHost) {
     this.fs = new FlightScene(host.render.renderer, host.environment);
@@ -123,10 +137,16 @@ export class FlightMode {
   }
 
   // ---------------------------------------------------------------- start
-  start(tree: RocketTree, stats: RocketStats, skipRollout = false): void {
+  start(tree: RocketTree, stats: RocketStats, skipRollout = false, story = false): void {
     this.tree = cloneTree(tree);
     this.stats = stats;
+    this.storyFlight = story && !!this.host.story;
+    if (this.storyFlight) skipRollout = true;
     this.sim = new FlightSim(this.tree, getDef);
+    this.fs.earth.setStorm(this.storyFlight ? 1 : 0);
+    this.fs.earth.setCity(this.storyFlight ? 0 : 1);
+    this.holdSaid = false;
+    this.igniteT = 0;
     const gq = CONFIG.graphics[this.host.render.currentQuality];
     this.fs.setShadows(gq.shadows, Math.min(2048, Math.max(1024, gq.shadowMap / 2)));
     this.fs.earth.setQuality(this.host.render.currentQuality);
@@ -158,6 +178,16 @@ export class FlightMode {
     this.paused = false;
     audio.flightStart();
     audio.ambientMute(true);
+    this.cockpit?.end();
+    if (this.storyFlight) {
+      this.cockpit ??= new Cockpit(this.fs, this.host.story!.cockpit);
+      const capsule = this.sim.vehicle.list.find((p) => p.def.id === 'capsule');
+      this.cockpit.begin(this.sim, capsule?.uid ?? null);
+      this.hud.setVisible(false);
+    } else if (this.fs.camera.near !== 0.2) {
+      this.fs.camera.near = 0.2;
+      this.fs.camera.updateProjectionMatrix();
+    }
     if (skipRollout) this.beginCountdown();
     else {
       this.state = 'rollout';
@@ -174,6 +204,7 @@ export class FlightMode {
 
   /** Leave the flight for good (back to the hangar). */
   exit(): void {
+    this.cockpit?.end();
     this.state = 'idle';
     this.sim = null;
     this.autopilot = null;
@@ -221,10 +252,19 @@ export class FlightMode {
       '<kbd>Shift</kbd>/<kbd>Ctrl</kbd> throttle &nbsp; <kbd>Z</kbd> full &nbsp; <kbd>X</kbd> cut &nbsp; <kbd>A</kbd>/<kbd>D</kbd> tilt &nbsp; <kbd>Space</kbd> stage &nbsp; <kbd>T</kbd> prograde &nbsp; <kbd>M</kbd> map &nbsp; <kbd>C</kbd> camera &nbsp; <kbd>[</kbd> <kbd>]</kbd> warp &nbsp; <kbd>Esc</kbd> menu',
       22,
     );
+    if (this.storyFlight) {
+      this.hud.setVisible(false);
+      this.count = COUNT_FROM;
+      return;
+    }
     this.say(`T-${this.count} - go for launch`);
   }
 
   private say(text: string, tone: 'info' | 'good' | 'warn' | 'bad' = 'info'): void {
+    if (this.storyFlight && this.host.story) {
+      this.host.story.say(text, tone);
+      return;
+    }
     this.hud.pushCallout({ text, tone });
     audio.callout(tone);
   }
@@ -256,6 +296,8 @@ export class FlightMode {
       }
       this.rollout(dt);
       if (this.t >= ROLL_TOTAL) this.beginCountdown();
+    } else if (this.state === 'countdown' && this.cockpit && this.storyFlight) {
+      if (!paused) this.storyCountdown(dt, sim, controls);
     } else if (this.state === 'countdown') {
       if (!paused) {
         this.count -= dt;
@@ -274,13 +316,19 @@ export class FlightMode {
       }
     } else if (this.state === 'flying') {
       if (!paused) {
-        if (controls) this.readControls(dt, sim, true);
-        else sim.input.pitch = 0;
-        if (this.autopilot) this.autopilot.update(dt * this.warpUsed);
-        this.guardWarp(sim);
-        const before = sim.time;
-        this.warpUsed = sim.advance(dt, CONFIG.flight.warpLevels[this.warpIndex]);
-        simDt = sim.time - before;
+        if (this.storyFlight && this.cockpit && !this.autopilot) {
+          const before = sim.time;
+          this.warpUsed = sim.advance(dt, this.cockpit.warp);
+          simDt = sim.time - before;
+        } else {
+          if (controls) this.readControls(dt, sim, true);
+          else sim.input.pitch = 0;
+          if (this.autopilot) this.autopilot.update(dt * this.warpUsed);
+          this.guardWarp(sim);
+          const before = sim.time;
+          this.warpUsed = sim.advance(dt, CONFIG.flight.warpLevels[this.warpIndex]);
+          simDt = sim.time - before;
+        }
       }
     } else if (this.state === 'ending') {
       if (!paused) {
@@ -295,7 +343,14 @@ export class FlightMode {
     // ---- scene + camera
     if (this.state !== 'rollout') fs.root.position.set(0, 0, 0);
     fs.update(sim, paused ? 0 : dt, simDt, this.visualTime);
-    if (this.state !== 'rollout') {
+    if (this.cockpit && this.storyFlight && this.state !== 'debrief') {
+      // story: the pilot's eye inside the capsule
+      const look = controls ? input.consumeLook() : { x: 0, y: 0 };
+      input.consumeWheel();
+      if (this.autopilot && this.state === 'flying' && !paused) this.autopilot.update(dt * this.warpUsed);
+      this.cockpit.update(paused ? 0 : dt, controls && !paused && !this.autopilot, input, look, this.state === 'flying');
+      this.cockpit.placeCamera(fs.camera, this.shake(sim, dt, paused) * (this.state === 'flying' ? 1 : 0.3), this.visualTime);
+    } else if (this.state !== 'rollout') {
       const look = controls && !this.map.visible ? input.consumeLook() : { x: 0, y: 0 };
       const wheel = controls ? input.consumeWheel() : 0;
       if (this.map.visible) {
@@ -305,11 +360,11 @@ export class FlightMode {
       if (this.cams.mode === 'ground' && !groundOk) this.cams.mode = 'chase';
       this.cams.update(paused ? 0 : dt, fs, look, this.map.visible ? 0 : wheel, this.shake(sim, dt, paused), sim.thrust > 0 ? sim.gForce : 0);
     }
-    this.frameSubject(this.state !== 'rollout' && this.state !== 'debrief' ? 0.085 : 0);
+    this.frameSubject(this.state !== 'rollout' && this.state !== 'debrief' && !this.storyFlight ? 0.085 : 0);
     fs.updateSky(this.visualTime, window.innerHeight);
 
     // ---- HUD, map, sound
-    if (this.state !== 'debrief') {
+    if (this.state !== 'debrief' && !this.storyFlight) {
       this.hud.update(sim, paused ? 0 : dt, {
         warp: this.warpUsed,
         warpRequest: CONFIG.flight.warpLevels[this.warpIndex],
@@ -339,6 +394,44 @@ export class FlightMode {
       return;
     }
     if (!v || !v.enabled || v.fullWidth !== w || v.fullHeight !== h || v.offsetY !== y) cam.setViewOffset(w, h, 0, y, w, h);
+  }
+
+  // --------------------------------------------------------- story countdown
+  /**
+   * Story: the countdown runs only once the engines are armed. The player
+   * presses IGNITION at T-3; the rocket is released at T-0 once the engines
+   * have spooled up. With no ignition the count holds at zero.
+   */
+  private storyCountdown(dt: number, sim: FlightSim, controls: boolean): void {
+    const c = this.cockpit!;
+    void controls;
+    if (c.countdownGo) {
+      const before = Math.ceil(this.count);
+      this.count = Math.max(0, this.count - dt);
+      const n = Math.ceil(this.count);
+      if (n < before && n > 0) audio.countTick();
+      if (n < before && n === 3 && !c.ignited) this.host.story!.say('T-3. Ignition.', 'info');
+    }
+    c.countdownLeft = this.count;
+    if (c.ignited) this.igniteT += dt;
+    const before = sim.time;
+    sim.advance(dt, 1);
+    void before;
+    if (this.count <= 0 && c.countdownGo) {
+      if (!c.ignited) {
+        if (!this.holdSaid) {
+          this.holdSaid = true;
+          this.host.story!.say('We are at zero and holding. Ignition, now.', 'warn');
+        }
+        return;
+      }
+      if (this.igniteT > 2.2) {
+        sim.release();
+        this.state = 'flying';
+        audio.countTick(true);
+        this.shakeKick = 1;
+      }
+    }
   }
 
   // -------------------------------------------------------------- rollout
@@ -522,14 +615,17 @@ export class FlightMode {
     else if (!sim.liftedOff && sim.met > 5 && (sim.onGround || sim.burning === 0)) hint = 'The rocket is not lifting off &nbsp; <kbd>Enter</kbd> end flight';
     if (hint !== this.endHint) {
       this.endHint = hint;
-      this.hud.setHint(hint);
+      if (!this.storyFlight) this.hud.setHint(hint);
     }
   }
 
   private onEvent(sim: FlightSim, ev: FlightEvent): void {
     const d = describeEvent(ev, sim);
-    for (const c of d.callouts) this.say(c.text, c.tone);
-    if (d.card && settings.learningCards && CARDS[d.card] && this.cards.take(d.card)) this.hud.showCard(CARDS[d.card]);
+    if (this.storyFlight) this.host.story?.onEvent(ev, sim);
+    else {
+      for (const c of d.callouts) this.say(c.text, c.tone);
+      if (d.card && settings.learningCards && CARDS[d.card] && this.cards.take(d.card)) this.hud.showCard(CARDS[d.card]);
+    }
     const air = Math.pow(Math.min(1, sim.airDensity / SEA_LEVEL_DENSITY), 0.4);
     switch (ev.type) {
       case 'stage-sep':
@@ -569,6 +665,14 @@ export class FlightMode {
     this.state = 'ending';
     this.endTimer = delay;
     this.map.setVisible(false);
+    if (this.storyFlight && this.cockpit) {
+      // the cabin is gone: watch from outside
+      this.cockpit.end();
+      this.storyFlight = false;
+      this.cams.mode = 'chase';
+      this.fs.camera.near = 0.2;
+      this.fs.camera.updateProjectionMatrix();
+    }
     if (this.cams.mode === 'onboard') this.cams.mode = 'chase';
     this.hud.setHint('');
   }
@@ -579,6 +683,7 @@ export class FlightMode {
     this.state = 'debrief';
     this.map.setVisible(false);
     this.hud.setVisible(false);
+    if (this.cockpit && this.storyFlight) this.cockpit.end();
     audio.flightUpdate(0, 0, 0, 0, 0);
     this.host.input.exitLock();
     this.debrief.show(analyzeFlight(sim, this.stats), sim.telemetry, sim.events, this.host.isSandbox());
@@ -645,6 +750,11 @@ export class FlightMode {
     if (yaw !== undefined) this.cams.yaw = this.cams.yawT = yaw;
     if (pitch !== undefined) this.cams.pitch = this.cams.pitchT = pitch;
     if (dist !== undefined) this.cams.dist = this.cams.distT = dist;
+  }
+
+  /** Story: the flight is a cockpit flight. */
+  get isStoryFlight(): boolean {
+    return this.storyFlight;
   }
 
   setWarp(factor: number): void {

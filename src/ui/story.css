@@ -3,7 +3,7 @@
 .story-ui.off > :not(.fade-black):not(.ending) { opacity: 0; }
 
 .subtitles {
-  position: absolute; left: 50%; bottom: 100px; transform: translateX(-50%); max-width: min(820px, 86vw);
+  position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%); max-width: min(820px, 86vw);
   text-align: center; opacity: 0; transition: opacity 0.25s;
 }
 .subtitles.show { opacity: 1; }

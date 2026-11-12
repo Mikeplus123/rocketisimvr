@@ -17,6 +17,9 @@ import { FIELD, FieldWorld } from './field/fieldWorld';
 import { FacilityStory } from './facility/facilityStory';
 import { isHeavy } from './facility/scavenge';
 import { CraneStation } from './facility/craneStation';
+import { TreeBuilder } from './building/treeBuilder';
+import { isEmpty } from './building/rocketTree';
+import type { FlightEvent, FlightSim } from './sim/flight/flightSim';
 import { settings } from './core/settings';
 import { isStory, newGameState, type GameState } from './core/state';
 import { store } from './core/store';
@@ -482,6 +485,20 @@ export class Game {
         },
         isSandbox: () => store.state.difficulty === 'sandbox',
         onExit: () => this.leaveFlight(),
+        story: {
+          cockpit: {
+            modules: () => store.state.story?.installed ?? [],
+            difficulty: () => (store.state.difficulty === 'hard' ? 'hard' : 'normal'),
+            damage: (uid) => store.state.items[uid]?.damage ?? 0,
+            call: (key) => this.story.call(key),
+            ruiz: (text) => this.story.say({ who: 'ruiz', text }),
+            self: (text) => this.story.say({ who: 'self', text }),
+            prompt: (text) => this.hud.setPrompt(text ? { text, tone: 'hover' } : { text: '', tone: 'none' }),
+            keyHelp: (html) => this.hud.setKeyHelp(html),
+          },
+          say: (text) => this.story.say({ who: 'ruiz', text }),
+          onEvent: (ev, sim) => this.storyFlightEvent(ev, sim),
+        },
       });
     }
     return this.flightMode;
@@ -495,9 +512,78 @@ export class Game {
     this.rocketView.group.position.z += dz;
   }
 
+  /** Story: can the player climb in? Explains (by radio) what is missing. */
+  private storyLaunchReady(): boolean {
+    const s = store.state.story!;
+    if (!Object.values(store.state.rocket.nodes).some((n) => n.defId === 'capsule')) {
+      this.story.call('needCapsule', true);
+      return false;
+    }
+    if (!this.facility.cockpitReady()) {
+      this.story.call('needModules', true);
+      return false;
+    }
+    if (!launchCheck(this.stats).ready) {
+      this.story.call('needReady', true);
+      return false;
+    }
+    if (!this.facility.power.powered('launch')) {
+      this.story.call('needLaunchPower', true);
+      return false;
+    }
+    void s;
+    return true;
+  }
+
+  /** Story flight events: Dr. Ruiz's calls and the act logic. */
+  private storyFlightEvent(ev: FlightEvent, sim: FlightSim): void {
+    switch (ev.type) {
+      case 'liftoff':
+        this.story.call('liftoff', true);
+        break;
+      case 'high-q':
+        this.story.call('maxQ', true);
+        break;
+      case 'maxq':
+        this.story.call('maxQPast', true);
+        break;
+      case 'fuel-out':
+        if (!sim.inOrbit && !sim.vehicle.hasNextStage) this.story.call('noFuelSuborbital', true);
+        else if (sim.vehicle.hasNextStage) this.story.call('staging');
+        break;
+      case 'booster-out':
+      case 'meco':
+        this.story.call('staging');
+        break;
+      case 'space':
+        this.story.call('space', true);
+        break;
+      case 'orbit':
+        this.story.call('orbitReached', true);
+        this.onStoryOrbit(sim);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Act 1 complete: safe in orbit (phase 6 continues with the transfer). */
+  private onStoryOrbit(sim: FlightSim): void {
+    const s = store.state.story;
+    if (!s || s.act >= 2) return;
+    s.act = 2;
+    s.flags.orbit = true;
+    void sim;
+    this.save();
+  }
+
   /** LAUNCH console: roll the rocket out to the pad (if it is allowed to fly). */
   launch(skipRollout = false): boolean {
     if (this.mode !== 'playing') return false;
+    if (store.state.story && !this.storyLaunchReady()) {
+      audio.error();
+      return false;
+    }
     const check = launchCheck(this.stats);
     if (!check.ready) {
       audio.error();
@@ -512,6 +598,22 @@ export class Game {
     this.save();
     audio.scan();
     this.mode = 'flight';
+    const story = store.state.story;
+    if (story) {
+      // climb into the capsule: the cockpit flight starts on the pad
+      story.location = 'flight';
+      storyAudio.mute(true);
+      this.story.ui.setObjective(null);
+      this.story.ui.setItems(null);
+      this.story.call('launchGo');
+      this.story.ui.setFade(1, 0);
+      window.setTimeout(() => this.story.ui.setFade(0, 1.5), 60);
+      this.hud.setVisible(true);
+      this.hud.setMiniVisible(false);
+      this.hud.setPrompt({ text: '', tone: 'none' });
+      this.flight.start(store.state.rocket, this.stats, true, true);
+      return true;
+    }
     this.hud.setVisible(false);
     this.hud.setPrompt({ text: '', tone: 'none' });
     this.flight.start(store.state.rocket, this.stats, skipRollout);
@@ -521,6 +623,12 @@ export class Game {
   /** The flight is over: the rocket stands in the hangar exactly as it was built. */
   private leaveFlight(): void {
     this.render.setView(null, null);
+    const st = store.state.story;
+    if (st) {
+      st.location = 'facility';
+      storyAudio.mute(false);
+      this.hud.setKeyHelp(null);
+    }
     this.world.doors.set(0);
     this.setRollout(0);
     this.mode = 'playing';
@@ -539,6 +647,10 @@ export class Game {
     holoTime.value = time;
     updateTweens(dt);
     f.update(dt, paused, !paused);
+    if (store.state.story) {
+      this.story.update(dt, false, paused);
+      if (f.cockpit && f.isStoryFlight) f.cockpit.renderMonitors(this.render.renderer, dt);
+    }
     if (!f.active) return true;
     const view = f.view;
     if (view === 'hangar') {
@@ -598,7 +710,7 @@ export class Game {
     if (active && !seated) this.interaction.update();
     this.assembly.update(dt, active && !seated);
     this.life.update(dt);
-    this.story.update(dt, this.mode === 'playing' && this.input.locked);
+    this.story.update(dt, this.mode === 'playing' && this.input.locked, this.mode !== 'playing');
     if (store.state.story) {
       this.flashlight.update(dt, this.render.camera, store.state.story, this.mode === 'playing');
       this.facility.update(dt, time, this.mode === 'playing' && this.input.locked);
@@ -753,7 +865,7 @@ export class Game {
     }
     if (this.inField) {
       this.fieldFrame(dt, time);
-      this.story.update(dt, this.mode === 'playing' && this.input.locked && !this.transition);
+      this.story.update(dt, this.mode === 'playing' && this.input.locked && !this.transition, this.mode !== 'playing');
       this.hud.setResumeVisible(this.mode === 'playing' && !this.input.locked);
       if (this.input.wasPressed('fps')) {
         this.showFps = !this.showFps;
@@ -937,6 +1049,51 @@ export class Game {
       powerUp: () => this.facility.debugPowerUp(),
       surge: (trip = false) => this.facility.surge(trip),
       /** Story: jump straight into the facility (skips the field). */
+      /** Story debug: a rocket built only from scavengeable parts, with the crew capsule on top. */
+      storySample: (kind: 'A' | 'B' = 'A') => {
+        if (!isEmpty(store.state.rocket)) return;
+        this.life.adoptRocket((newUid) => {
+          const b = new TreeBuilder(getDef, newUid);
+          if (kind === 'A') {
+            // kerosene first stage + 2 solid boosters, hydrogen upper stage
+            const e = b.root('engine-hammer');
+            const st = b.stackUp(e, ['tank-kero-m', 'tank-kero-m', 'sep-stack-m', 'engine-frost', 'tank-hydro-m', 'capsule']);
+            b.radial(st[0], 'fin', 4, -2.0, Math.PI / 4);
+            const seps = b.radial(st[0], 'sep-radial', 2, 0.6, Math.PI / 2);
+            seps.forEach((sp) => {
+              const [th] = b.radial(sp, 'engine-thumper', 1, 0);
+              b.stack(th, 'nose-s');
+            });
+          } else {
+            // all kerosene: Hammer + big tank, Spark upper stage
+            const e = b.root('engine-hammer');
+            const st = b.stackUp(e, ['adapter-m-l', 'tank-kero-l', 'adapter-m-l', 'sep-stack-m', 'adapter-s-m', 'engine-spark', 'tank-kero-s', 'adapter-s-m', 'capsule']);
+            b.radial(st[1], 'fin', 4, -3.0, Math.PI / 4);
+            const seps = b.radial(st[1], 'sep-radial', 3, 0.0, 0);
+            seps.forEach((sp) => {
+              const [th] = b.radial(sp, 'engine-thumper', 1, 0);
+              b.stack(th, 'nose-s');
+            });
+          }
+          return b.tree;
+        });
+      },
+      /** Story debug: cockpit modules installed and launch systems powered. */
+      storyReady: () => {
+        const s = store.state.story;
+        if (!s) return;
+        s.installed = ['seat', 'wheel', 'throttle', 'switches', 'camera', 'fuel', 'nav', 'guidance'];
+        this.facility.debugPowerUp();
+        const p = this.facility.power;
+        for (const k of Object.keys(p.switches)) p.switches[k] = false;
+        p.switches.launch = true;
+        p.switches.vabLights = true;
+      },
+      cockpit: () => this.flightMode?.cockpit ?? null,
+      cockpitSet: (field: string, value: unknown) => {
+        const c = this.flightMode?.cockpit as unknown as Record<string, unknown> | null;
+        if (c) c[field] = value;
+      },
       crane: () => this.crane,
       craneSit: () => this.crane.sit(),
       craneTo: (x: number, z: number, hy: number) => this.crane.debugMoveTo(x, z, hy),

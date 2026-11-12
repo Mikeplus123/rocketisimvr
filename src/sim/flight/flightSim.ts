@@ -186,6 +186,16 @@ export class FlightSim {
   readonly vehicle: Vehicle;
   readonly env: SimEnv;
   readonly input: FlightInput = { throttle: 1, pitch: 0, sas: 'hold', targetAng: null };
+  /** Story: multiplier on engine thrust (damage, overheating). */
+  thrustScale = 1;
+  /** Story: the guidance computer may hold prograde even with the capsule's basic avionics. */
+  progradeAllowed = false;
+  /** Story: STABILITY ASSIST. Off = no automatic hold, the rocket drifts unless steered. */
+  private assist = true;
+
+  setAssist(on: boolean): void {
+    this.assist = on;
+  }
   phase: FlightPhase = 'prelaunch';
   result: FlightResult | null = null;
 
@@ -536,6 +546,8 @@ export class FlightSim {
     const burn = this.phase === 'prelaunch'
       ? { thrust: 0, massFlow: 0, gimbalMoment: 0, burning: 0, flameouts: [] as string[], shutdowns: [] as string[], exhaustSpeed: 0 }
       : v.burn(dt, this.throttle, cmd, enginePressure);
+    // story: damaged / overheating engines push less
+    if (this.thrustScale !== 1) burn.thrust *= this.thrustScale;
     const mass = v.mass;
     const ax = Math.cos(this.ang);
     const ay = Math.sin(this.ang);
@@ -589,8 +601,11 @@ export class FlightSim {
         rateCmd = clamp(this.input.pitch, -1, 1) * F.pitchRate;
         this.holdAng = null;
         this.lastPitchInput = this.time;
-      } else if (this.input.sas === 'prograde' && v.brainLevel >= 2 && this.progradeSpeed() > 15) {
+      } else if (this.input.sas === 'prograde' && (v.brainLevel >= 2 || this.progradeAllowed) && this.progradeSpeed() > 15) {
         target = this.progradeAng;
+        this.holdAng = null;
+      } else if (!this.assist) {
+        // stability assist off: nothing holds the attitude
         this.holdAng = null;
       } else {
         // stability hold: keep the angle the rocket had when the keys were released
@@ -603,9 +618,11 @@ export class FlightSim {
         const lim = Math.min(F.pitchRate * 1.6, Math.sqrt(2 * maxAcc * Math.abs(err)) * 0.7);
         rateCmd = clamp(err * 2.2, -lim, lim);
       }
-      const want = v.inertia * 5 * (rateCmd! - (this.angVel - this.omega)) - torque;
-      ctrl = clamp(want, -authority, authority);
-      load = Math.min(1, Math.abs(want) / authority);
+      if (rateCmd !== null) {
+        const want = v.inertia * 5 * (rateCmd - (this.angVel - this.omega)) - torque;
+        ctrl = clamp(want, -authority, authority);
+        load = Math.min(1, Math.abs(want) / authority);
+      }
     }
     this.controlLoad += (load - this.controlLoad) * Math.min(1, dt * 6);
 
@@ -685,7 +702,7 @@ export class FlightSim {
       accY = (-flow.uy / flow.speed) * d;
     }
     // keep the attitude fixed against the stars, or follow the path when prograde hold is on
-    if (this.input.sas === 'prograde' && v.brainLevel >= 2) this.ang = Math.atan2(this.vy, this.vx);
+    if (this.input.sas === 'prograde' && (v.brainLevel >= 2 || this.progradeAllowed)) this.ang = Math.atan2(this.vy, this.vx);
     this.angVel = 0;
     this.holdAng = this.ang;
     this.integrate(dt, accX, accY);

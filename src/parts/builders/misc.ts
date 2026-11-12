@@ -71,6 +71,37 @@ function nose(def: PartDef, codeText: string): BuiltPart {
   return { main: b };
 }
 
+/** Crew capsule: blunt cone, dark heat shield, four trapezoid windows, docking ring. */
+export function capsule(def: PartDef): BuiltPart {
+  const b = new GeoBatch();
+  const r = def.radius;
+  const h = def.height;
+  const y0 = -h / 2;
+  const seg = segs(r);
+  const shield = 0.22;
+  const topR = r * 0.36;
+  const body: Profile = [[r, y0 + shield], [r * 0.98, y0 + shield + 0.12], [topR, y0 + h - 0.38], [topR * 0.9, y0 + h - 0.3]];
+  b.add('enamelSmooth', lathe(body, { segments: seg, sharp: 0.3 }));
+  b.add('darkMetal', lathe([[r * 0.97, y0], [r, y0 + 0.05], [r, y0 + shield]], { segments: seg, sharp: 2 }));
+  endCap(b, r * 0.97, y0, false);
+  // docking ring + tunnel on top
+  b.add('aluminum', lathe([[topR * 0.9, y0 + h - 0.3], [topR * 0.7, y0 + h - 0.12], [topR * 0.7, y0 + h]], { segments: seg, sharp: 2 }));
+  b.add('darkMetal', xform(cyl(topR * 0.55, topR * 0.55, 0.04, seg), { y: y0 + h - 0.01 }));
+  // windows: dark trapezoids on the cone (front + sides)
+  const slope = Math.atan2(r - topR, h - shield - 0.38);
+  const wy = y0 + shield + 1.45;
+  const wr = r - ((wy - y0 - shield) / (h - shield - 0.38)) * (r - topR);
+  for (const a of [-0.5, 0, 0.5]) {
+    const g = new THREE.CylinderGeometry(wr * 0.74 + 0.03, wr + 0.03, 0.55, 3, 1, true, -0.17, 0.34);
+    b.add('black', xform(g, { y: wy, ry: Math.PI / 2 + a }));
+  }
+  void slope;
+  flange(b, r, y0 + 0.035);
+  band(b, r * 0.985, y0 + shield + 0.3, 0.08, 'black');
+  label(b, 'LAST LIGHT', r * 0.9, y0 + shield + 0.62, 0.22, 0.6);
+  return { main: b };
+}
+
 export const noseS = (def: PartDef) => nose(def, 'NC-S');
 export const noseM = (def: PartDef) => nose(def, 'NC-M');
 

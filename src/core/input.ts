@@ -10,7 +10,9 @@ export type Action =
   | 'fps' | 'close' | 'flashlight'
   // flight
   | 'throttleUp' | 'throttleDown' | 'throttleFull' | 'throttleCut' | 'pitchWest' | 'pitchEast'
-  | 'stage' | 'prograde' | 'map' | 'camera' | 'warpDown' | 'warpUp' | 'autopilot';
+  | 'stage' | 'prograde' | 'map' | 'camera' | 'warpDown' | 'warpUp' | 'autopilot'
+  // cockpit (story)
+  | 'sw1' | 'sw2' | 'sw3' | 'sw4' | 'sw5' | 'sw6' | 'sw7' | 'sw8' | 'cover' | 'manualSep' | 'extCam';
 
 export const KEY_BINDINGS: Record<string, Action> = {
   KeyW: 'forward', ArrowUp: 'forward',
@@ -41,6 +43,11 @@ export const FLIGHT_BINDINGS: Record<string, Action> = {
   BracketLeft: 'warpDown', Comma: 'warpDown',
   BracketRight: 'warpUp', Period: 'warpUp',
   KeyP: 'autopilot',
+  Digit1: 'sw1', Digit2: 'sw2', Digit3: 'sw3', Digit4: 'sw4',
+  Digit5: 'sw5', Digit6: 'sw6', Digit7: 'sw7', Digit8: 'sw8',
+  KeyG: 'cover',
+  KeyH: 'manualSep',
+  KeyV: 'extCam',
 };
 
 export class Input {

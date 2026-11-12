@@ -211,6 +211,15 @@ const PARTS: PartDef[] = [
     realWorld: 'Fairings split in half and fall away once the rocket is above the atmosphere.',
   },
 
+  {
+    id: 'capsule', name: 'Crew Capsule', category: 'top', tier: 1, cost: 4000,
+    dryMass: 2400, size: 'M', height: 3.0, radius: R.M,
+    nodes: [{ id: 'bottom', side: 'bottom', size: 'M', y: -1.5 }], drag: 0.4,
+    brain: { level: 1, assists: ['Hold heading'] },
+    description: 'A one-seat crew capsule with its own basic avionics. Its cockpit is built from modules at the workstation.',
+    realWorld: 'Shaped like Apollo and Orion: a blunt cone whose broad heat shield faces the air on the way home.',
+  },
+
   // ---------------------------------------------------------------- PAYLOAD
   {
     id: 'sat-small', name: 'Small Satellite', category: 'payload', tier: 1, cost: 800,

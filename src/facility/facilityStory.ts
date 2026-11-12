@@ -21,7 +21,8 @@ import { fmtClock } from '../ui/storyUI';
 import type { World } from '../world/world';
 import { POWER_ROOM, ROOMS, ROOM_LIST, STATUS_BOARD, WORKBENCH, roomAt, type RoomDef, type RoomId } from './layout';
 import { RailCart } from './rooms';
-import { BATTERIES, FACILITY_NOTES, FUEL_CANS, PART_SPAWNS, isHeavy, rollDamage } from './scavenge';
+import { BATTERIES, FACILITY_NOTES, FUEL_CANS, MODULE_SPOTS, PART_SPAWNS, WORKSTATION, isHeavy, rollDamage } from './scavenge';
+import { MODULES, MODULE_IDS, type ModuleId } from '../flight/cockpit';
 
 export interface FacilityHost {
   story: StoryDirector;
@@ -82,6 +83,7 @@ export class FacilityStory {
     this.buildCarts();
     this.buildWorkbench();
     this.buildItems();
+    this.buildModules();
   }
 
   get difficulty(): StoryDifficulty {
@@ -256,14 +258,14 @@ export class FacilityStory {
       label: () => {
         const p = this.power;
         const fuel = `${p.fuel.toFixed(1)} L`;
-        if (this.carryId) return `[E] Pour the fuel can (+${CONFIG.story.fuelCanLitres} L)  -  tank ${fuel}`;
+        if (this.carryId?.startsWith('can:')) return `[E] Pour the fuel can (+${CONFIG.story.fuelCanLitres} L)  -  tank ${fuel}`;
         if (p.cranking > 0) return 'Cranking...';
         if (p.running) return `Generator running  -  ${fuel}`;
         return p.fuel > 0 ? `[E] Start the generator  -  ${fuel}` : 'Generator - tank empty. Find fuel cans.';
       },
       onInteract: () => {
         const p = this.power;
-        if (this.carryId) {
+        if (this.carryId?.startsWith('can:')) {
           p.addFuel(CONFIG.story.fuelCanLitres);
           this.dropCarry(true);
           audio.burst(500, 0.6, 1.2, 0.12, 0, 'lowpass');
@@ -487,7 +489,103 @@ export class FacilityStory {
     }
   }
 
-  // ------------------------------------------------------------ carrying (fuel cans)
+  // ------------------------------------------------------------ cockpit modules
+  private buildModules(): void {
+    const std = (c: number, e = 0, ec = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.3, emissive: ec, emissiveIntensity: e });
+    for (const m of MODULE_SPOTS) {
+      const g = new THREE.Group();
+      const id = m.module as ModuleId;
+      if (id === 'seat') {
+        const s = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.5), std(0x3a3d40));
+        s.position.y = 0.35;
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, 0.08), std(0x3a3d40));
+        b.position.set(0, 0.65, -0.22);
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.3, 8), std(0x222222));
+        leg.position.y = 0.15;
+        g.add(s, b, leg);
+      } else if (id === 'wheel') {
+        const t = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.015, 8, 24, Math.PI * 1.5), std(0x2b2b2b));
+        t.rotation.x = -Math.PI / 2;
+        t.position.y = 0.02;
+        g.add(t);
+      } else {
+        const screen = id === 'camera' || id === 'fuel' || id === 'nav' || id === 'guidance';
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 0.16), std(0x2a2e33));
+        box.position.y = 0.15;
+        g.add(box);
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.22), std(0x051008, screen ? 0.9 : 0.4, screen ? 0x20a050 : 0xa06020));
+        face.position.set(0, 0.15, 0.081);
+        g.add(face);
+      }
+      for (const c of g.children) c.castShadow = true;
+      const hit = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), new THREE.MeshBasicMaterial({ visible: false }));
+      hit.position.y = 0.25;
+      g.add(hit);
+      g.position.set(m.x, m.y, m.z);
+      g.rotation.y = m.x * 0.4;
+      this.group.add(g);
+      this.items.set(m.id, g);
+      this.addInteractable(g, {
+        range: 2.8,
+        label: () => (this.carryId ? 'Hands full' : `[E] Pick up: ${MODULES[id].name} (cockpit module${MODULES[id].required ? ', required' : ''})`),
+        onInteract: () => {
+          if (this.carryId || !g.visible) return;
+          this.carry(m.id, g);
+          this.h.story.call('moduleFound');
+        },
+      });
+    }
+    // the workstation: a desk with a cockpit mock-up
+    const w = WORKSTATION;
+    const desk = new THREE.Group();
+    const top = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 1.1), std(0x4a4f55));
+    top.position.y = 0.92;
+    desk.add(top);
+    for (const [dx, dz] of [[-1.1, -0.45], [1.1, -0.45], [-1.1, 0.45], [1.1, 0.45]]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.92, 0.06), std(0x222222));
+      leg.position.set(dx, 0.46, dz);
+      desk.add(leg);
+    }
+    const frame = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.04, 6, 24, Math.PI), std(0xc9a227));
+    frame.position.set(0, 0.96, 0);
+    desk.add(frame);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.5), std(0x020a06, 1.0, 0x1a7040));
+    scr.position.set(0, 1.45, -0.5);
+    desk.add(scr);
+    desk.position.set(w.x, 0, w.z);
+    this.group.add(desk);
+    this.h.world.addCollider(w.x, w.z, 2.5, 1.2, 1.0);
+    const hit = this.hitBox(2.6, 1.6, 1.4, w.x, 0.9, w.z);
+    this.addInteractable(hit, {
+      range: 3,
+      label: () => {
+        const s = this.h.story.s;
+        if (!s) return '';
+        if (this.carryId?.startsWith('mod:')) return `[E] Install the ${MODULES[this.carryId.slice(4) as ModuleId].name}`;
+        const missing = MODULE_IDS.filter((m) => MODULES[m].required && !s.installed.includes(m)).map((m) => MODULES[m].name);
+        const opt = MODULE_IDS.filter((m) => !MODULES[m].required && s.installed.includes(m)).length;
+        return missing.length ? `Cockpit workstation - missing: ${missing.join(', ')}` : `Cockpit ready  (${opt} of 4 optional monitors)`;
+      },
+      onInteract: () => {
+        const s = this.h.story.s;
+        if (!s || !this.carryId?.startsWith('mod:')) return;
+        const id = this.carryId.slice(4);
+        if (!s.installed.includes(id)) s.installed.push(id);
+        this.dropCarry(true);
+        audio.clunk(0.2);
+        this.h.story.call('moduleInstalled');
+        if (MODULE_IDS.every((m) => !MODULES[m].required || s.installed.includes(m))) this.h.story.call('cockpitReady');
+      },
+    });
+  }
+
+  /** Are all required cockpit modules installed? */
+  cockpitReady(): boolean {
+    const s = this.h.story.s;
+    return !!s && MODULE_IDS.every((m) => !MODULES[m].required || s.installed.includes(m));
+  }
+
+  // ------------------------------------------------------------ carrying (fuel cans, modules)
   private carry(id: string, obj: THREE.Object3D): void {
     this.carryId = id;
     this.carrying = obj;
@@ -495,6 +593,7 @@ export class FacilityStory {
     this.h.camera.add(obj);
     obj.position.set(0.32, -0.42, -0.62);
     obj.rotation.set(0.1, -0.4, 0);
+    if (id.startsWith('mod:')) obj.scale.setScalar(0.55);
   }
 
   get hands(): string | null {
@@ -509,6 +608,7 @@ export class FacilityStory {
     this.carrying = null;
     this.carryId = null;
     this.group.attach(obj);
+    obj.scale.setScalar(1);
     if (consumed) {
       obj.visible = false;
       this.h.story.s?.taken.push(id);
@@ -530,7 +630,7 @@ export class FacilityStory {
     const item = s.items[uid];
     if (!item) return null;
     if (item.found === false) item.found = true;
-    if (this.carryId) return { label: 'Hands full (fuel can)' };
+    if (this.carryId) return { label: 'Hands full' };
     const def = getDef(item.defId);
     const dmg = item.damage ? `  (damaged ${Math.round(item.damage * 100)} %)` : '';
     if (!isHeavy(def)) return item.damage ? { label: `${def.name}${dmg} - [E] Pick up`, act: () => this.h.life.pickUp(uid) && this.pickedUp(uid) } : null;
