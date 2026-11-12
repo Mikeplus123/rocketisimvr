@@ -69,6 +69,16 @@ export const CONFIG = {
       /** A closed orbit needs its lowest point above this altitude (m). */
       orbitPeriapsis: 140_000,
     },
+    /** The Moon: real mass / distance, circular orbit in the flight plane. */
+    moon: {
+      radius: 1_737_400,
+      mu: 4.9048695e12,
+      distance: 384_400_000,
+      /** Sidereal month (s). */
+      period: 27.321661 * 86400,
+      /** Angle of the Moon around the Earth at t = 0 (rad). */
+      phase0: 2.2,
+    },
     /** Fixed physics step (s): 50 Hz. */
     dt: 0.02,
     /** Throttle response time constant (s). */
@@ -116,7 +126,9 @@ export const CONFIG = {
       ambient: 290,
     },
     /** Time-warp factors; the sim picks the highest allowed one <= the request. */
-    warpLevels: [1, 2, 4, 10, 50, 100, 1000],
+    warpLevels: [1, 2, 4, 10, 50, 100, 1000, 10000, 50000],
+    /** Warp above 1000x only this far from Earth / the Moon (m). */
+    farWarpAltitude: 20_000_000,
     /** Seconds between telemetry samples. */
     telemetryInterval: 0.5,
     /** Debris is simulated for this long after separation (s). */
@@ -312,6 +324,19 @@ export const CONFIG = {
     batteryPickup: 0.6,
     /** Seconds of subtitle per character (min 2.4 s per line). */
     subtitleCharTime: 0.055,
+    /** Act 2: transmit the restart signal within this distance of the Moon's centre (m). */
+    transmitRange: 40_000_000,
+    /**
+     * Van Allen belts: dose rate (units per hour) by altitude band and the limit.
+     * A direct crossing after TLI costs ~3 units; lingering in the belts is fatal.
+     */
+    radiation: {
+      bands: [
+        { from: 1_000_000, to: 6_000_000, rate: 1.6 },
+        { from: 13_000_000, to: 60_000_000, rate: 0.5 },
+      ],
+      limit: 12,
+    },
   },
 
   /**

@@ -21,7 +21,7 @@ import { audio } from '../core/audio';
 import type { Input } from '../core/input';
 import { storyAudio } from '../core/storyAudio';
 import { makeCanvas } from '../parts/textures';
-import type { FlightSim } from '../sim/flight/flightSim';
+import { moonPosition, type FlightSim } from '../sim/flight/flightSim';
 import type { FlightScene } from './flightScene';
 
 export type ModuleId = 'seat' | 'wheel' | 'throttle' | 'switches' | 'camera' | 'fuel' | 'nav' | 'guidance';
@@ -39,6 +39,8 @@ export const MODULES: Record<ModuleId, { name: string; required: boolean; drain:
 export const MODULE_IDS = Object.keys(MODULES) as ModuleId[];
 
 export interface CockpitHost {
+  /** Story act (2 = trans-lunar). */
+  act(): number;
   modules(): string[];
   difficulty(): 'normal' | 'hard';
   /** Damage 0..1 of a part instance (story items). */
@@ -114,6 +116,14 @@ export class Cockpit {
   sepStuck = false;
   battery = 1;
   engineTemp = 0;
+  /** Radiation dose from the Van Allen belts (units, see CONFIG.story.radiation). */
+  dose = 0;
+  /** Current dose rate (units / hour). */
+  doseRate = 0;
+  private lastSimTime = 0;
+  private predT = 0;
+  /** Latest coasting prediction (act 2): closest approach to the Moon. */
+  prediction: ReturnType<FlightSim['predictMoon']> | null = null;
   private overT = 0;
   /** Overheat malfunction: extra heating that fades over ~40 s. */
   private heatBoost = 0;
@@ -147,6 +157,8 @@ export class Cockpit {
   private said = new Set<string>();
   /** Time warp wanted by the COAST switch. */
   warp = 1;
+  /** Set by the flight mode while the debug autopilot flies. */
+  noMalfunctions = false;
   /** The pre-launch countdown may run (engines armed). */
   get countdownGo(): boolean {
     return this.armed;
@@ -319,6 +331,11 @@ export class Cockpit {
     this.sepStuck = false;
     this.battery = 1;
     this.engineTemp = 0;
+    this.dose = 0;
+    this.doseRate = 0;
+    this.lastSimTime = sim.time;
+    this.prediction = null;
+    this.predT = 0;
     this.overT = 0;
     this.heatBoost = 0;
     this.alignT = 0;
@@ -628,6 +645,26 @@ export class Cockpit {
       }
     }
     this.alarmT = Math.max(0, this.alarmT - dt);
+    // radiation: the dose grows with the time spent inside the belts (sim time, so warp counts)
+    const simDt = Math.max(0, sim.time - this.lastSimTime);
+    this.lastSimTime = sim.time;
+    this.doseRate = 0;
+    for (const b of CONFIG.story.radiation.bands) {
+      if (sim.alt > b.from && sim.alt < b.to) {
+        const mid = (b.from + b.to) / 2;
+        const k = 1 - Math.abs(sim.alt - mid) / ((b.to - b.from) / 2);
+        this.doseRate = b.rate * (0.4 + 0.6 * k);
+      }
+    }
+    this.dose += (this.doseRate * simDt) / 3600;
+    if (this.doseRate > 0) this.once('belts', () => this.host.call('belts'));
+    if (this.dose > CONFIG.story.radiation.limit * 0.6) this.once('doseHigh', () => this.host.call('doseHigh'));
+    // act 2: refresh the lunar prediction now and then
+    this.predT -= dt;
+    if (this.host.act() >= 2 && this.predT <= 0 && sim.altCom > CONFIG.flight.earth.atmosphereTop) {
+      this.predT = 1.2;
+      this.prediction = sim.predictMoon(7);
+    }
     // engine temperature: damaged engines (or an overheat malfunction) heat up above
     // ~60 % throttle; healthy engines at full throttle stay cool. Throttling down cools.
     const dmg = Math.max(0, (1 - sim.thrustScale) / 0.3);
@@ -667,8 +704,8 @@ export class Cockpit {
     if (!flying) return;
     // Max-Q / stress lamps
     if (sim.stress > 0.85) this.alarmT = Math.max(this.alarmT, 0.3);
-    // random malfunctions
-    this.malT -= dt;
+    // random malfunctions (none while the debug autopilot flies: tests must be repeatable)
+    if (!this.noMalfunctions) this.malT -= dt;
     if (this.malT <= 0) {
       this.malT = this.nextMalfunction();
       this.malfunction(sim);
@@ -825,13 +862,13 @@ export class Cockpit {
 
   private lamp(c: CanvasRenderingContext2D, x: number, y: number, label: string, on: boolean, color = '#ff3a2a'): void {
     c.fillStyle = on ? color : '#26181a';
-    c.fillRect(x, y, 104, 30);
+    c.fillRect(x, y, 86, 30);
     c.strokeStyle = '#4a4e52';
-    c.strokeRect(x, y, 104, 30);
+    c.strokeRect(x, y, 86, 30);
     c.fillStyle = on ? '#200000' : '#5c4a4a';
-    c.font = '700 12px Consolas, monospace';
+    c.font = '700 11px Consolas, monospace';
     c.textAlign = 'center';
-    c.fillText(label, x + 52, y + 20);
+    c.fillText(label, x + 43, y + 20);
   }
 
   private drawPanel(sim: FlightSim): void {
@@ -866,8 +903,9 @@ export class Cockpit {
       ['LOW BATT', on && this.battery < 0.2],
       ['BUS TRIP', on && this.breaker],
       ['SEP FAIL', on && this.sepStuck],
+      ['RADIATION', on && this.doseRate > 0, '#ffb020'],
     ];
-    lamps.forEach(([l, s, col], i) => this.lamp(c, 16 + (i % 4) * 112, 222 + Math.floor(i / 4) * 40, l, s, col));
+    lamps.forEach(([l, s, col], i) => this.lamp(c, 16 + (i % 5) * 90, 222 + Math.floor(i / 5) * 40, l, s, col));
     // digital clock / countdown
     c.fillStyle = '#060807';
     c.fillRect(470, 222, 230, 70);
@@ -1103,6 +1141,10 @@ export class Cockpit {
   }
 
   private drawNav(sim: FlightSim): void {
+    if (this.host.act() >= 2) {
+      this.drawLunarNav(sim);
+      return;
+    }
     const m = this.mon.nav;
     const c = m.ctx;
     this.screenBase(c, 'NAVIGATION');
@@ -1147,6 +1189,61 @@ export class Cockpit {
       sim.inOrbit ? 'ORBIT' : '',
     ];
     lines.forEach((t, i) => c.fillText(t, 205, 60 + i * 20));
+    m.tex.needsUpdate = true;
+  }
+
+  /** Act 2: Earth, the Moon's orbit, the predicted coast and the closest approach. */
+  private drawLunarNav(sim: FlightSim): void {
+    const m = this.mon.nav;
+    const c = m.ctx;
+    this.screenBase(c, 'TRANS-LUNAR');
+    const D = CONFIG.flight.moon.distance;
+    const scale = 92 / D;
+    const cx = 112;
+    const cy = 124;
+    c.strokeStyle = 'rgba(110,240,160,0.25)';
+    c.beginPath();
+    c.arc(cx, cy, D * scale, 0, Math.PI * 2);
+    c.stroke();
+    c.fillStyle = '#2a6a90';
+    c.beginPath();
+    c.arc(cx, cy, 4, 0, Math.PI * 2);
+    c.fill();
+    const [mx, my] = moonPosition(sim.time);
+    c.fillStyle = '#c8c4b8';
+    c.beginPath();
+    c.arc(cx + mx * scale, cy - my * scale, 3.5, 0, Math.PI * 2);
+    c.fill();
+    const p = this.prediction;
+    if (p) {
+      c.strokeStyle = '#6ef0a0';
+      c.beginPath();
+      p.path.forEach(([x, y], i) => (i ? c.lineTo(cx + x * scale, cy - y * scale) : c.moveTo(cx + x * scale, cy - y * scale)));
+      c.stroke();
+      // where the Moon will be at the closest approach
+      c.strokeStyle = '#ffcf40';
+      c.beginPath();
+      c.arc(cx + p.moonAt[0] * scale, cy - p.moonAt[1] * scale, 6, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.fillStyle = '#ffcf40';
+    c.fillRect(cx + sim.x * scale - 2, cy - sim.y * scale - 2, 4, 4);
+    c.fillStyle = '#9ad8b0';
+    c.font = '12px Consolas, monospace';
+    const close = p ? p.minDist : Infinity;
+    const ok = close < CONFIG.story.transmitRange;
+    const lines = [
+      `ALT  ${(sim.alt / 1000).toFixed(0)} km`,
+      `MOON ${(sim.moonDistance / 1e6).toFixed(1)} Mm`,
+      `CLOSEST ${isFinite(close) ? (close / 1e6).toFixed(1) + ' Mm' : '--'}`,
+      p && isFinite(close) ? `IN ${((p.tMin - sim.time) / 3600).toFixed(0)} h` : '',
+      `DOSE ${this.dose.toFixed(1)} / ${CONFIG.story.radiation.limit}`,
+    ];
+    lines.forEach((t, i) => c.fillText(t, 212, 50 + i * 20));
+    c.fillStyle = ok ? '#6ef0a0' : '#ffcf40';
+    c.fillText(ok ? 'ON TARGET' : 'BURN PROGRADE', 212, 160);
+    c.fillStyle = '#9ad8b0';
+    c.fillText(`< ${(CONFIG.story.transmitRange / 1e6).toFixed(0)} Mm = signal`, 212, 180);
     m.tex.needsUpdate = true;
   }
 

@@ -19,7 +19,7 @@ import { isHeavy } from './facility/scavenge';
 import { CraneStation } from './facility/craneStation';
 import { TreeBuilder } from './building/treeBuilder';
 import { isEmpty } from './building/rocketTree';
-import type { FlightEvent, FlightSim } from './sim/flight/flightSim';
+import { moonPosition, type FlightEvent, type FlightSim } from './sim/flight/flightSim';
 import { settings } from './core/settings';
 import { isStory, newGameState, type GameState } from './core/state';
 import { store } from './core/store';
@@ -487,6 +487,7 @@ export class Game {
         onExit: () => this.leaveFlight(),
         story: {
           cockpit: {
+            act: () => store.state.story?.act ?? 1,
             modules: () => store.state.story?.installed ?? [],
             difficulty: () => (store.state.difficulty === 'hard' ? 'hard' : 'normal'),
             damage: (uid) => store.state.items[uid]?.damage ?? 0,
@@ -567,14 +568,127 @@ export class Game {
     }
   }
 
-  /** Act 1 complete: safe in orbit (phase 6 continues with the transfer). */
+  /** Act 1 complete: safe in orbit. The transfer planning begins (act 2). */
   private onStoryOrbit(sim: FlightSim): void {
     const s = store.state.story;
     if (!s || s.act >= 2) return;
     s.act = 2;
     s.flags.orbit = true;
     void sim;
+    window.setTimeout(() => this.story.call('act2'), 9000);
     this.save();
+  }
+
+  private storyEndT = 0;
+  private strandedT = 0;
+  private endingShown = false;
+
+  /** Per frame of a story flight: act 2 goals and the endings. */
+  private storyFlightFrame(dt: number): void {
+    const f = this.flightMode;
+    const s = store.state.story;
+    const sim = f?.sim;
+    if (!f || !s || !sim || this.endingShown) return;
+    const c = f.cockpit;
+    // good ending cinematic
+    if (f.cinematic !== null) {
+      this.storyEndT += dt;
+      if (this.storyEndT > 34) this.showGoodEnding();
+      return;
+    }
+    if (s.act < 2 || !f.isStoryFlight || sim.phase !== 'flight') return;
+    if (c?.prediction && c.prediction.minDist < CONFIG.story.transmitRange && sim.burning > 0) this.story.call('tliOnTarget');
+    if (sim.moonDistance < CONFIG.story.transmitRange * 2) this.story.call('nearMoon');
+    if (sim.moonDistance < CONFIG.story.transmitRange) {
+      // the restart signal
+      this.story.call('transmit', true);
+      s.act = 3;
+      s.flags.transmitted = true;
+      this.storyEndT = 0;
+      f.startEnding();
+      storyAudio.squelch();
+      this.ruizEndingLines();
+      this.save();
+      return;
+    }
+    // bad endings out in space
+    if (c && c.dose > CONFIG.story.radiation.limit) {
+      this.badEnding('RADIATION', 'You stayed in the Van Allen belts too long. The dose was more than a body - and the capsule electronics - can take.\n\nThe belts are made of charged particles trapped by Earth\'s magnetic field. Apollo crews crossed them in a few hours on a fast path, so their dose stayed low. Time in the belts is what kills.');
+      return;
+    }
+    const canBurn = sim.vehicle.canStillThrust();
+    const lost = !canBurn && sim.altCom > CONFIG.flight.earth.atmosphereTop && c?.prediction && c.prediction.minDist > CONFIG.story.transmitRange;
+    this.strandedT = lost ? this.strandedT + dt : 0;
+    if (this.strandedT > 10) {
+      this.badEnding('STRANDED', 'The tanks are dry and your path never comes close enough to the Moon. The capsule will circle the dark Earth for years.\n\nA trip to the Moon needs about 3.1 km/s more after reaching orbit - and the burn has to happen at the right point of the orbit, when the Moon will be waiting at the far end.');
+    }
+  }
+
+  private ruizEndingLines(): void {
+    const lines = [
+      'The signal is through. Artemis is repeating it on every channel it has.',
+      'Look at the night side... The grid controllers are waking up. Region by region.',
+      'There. The cities. We did it - you did it.',
+      'We still have a lot to rebuild. But we will see each other again. I will keep the radio on.',
+    ];
+    lines.forEach((text, i) => window.setTimeout(() => this.story.say({ who: 'ruiz', text }), 4000 + i * 7000));
+  }
+
+  private showGoodEnding(): void {
+    if (this.endingShown) return;
+    this.endingShown = true;
+    this.story.ui.setFade(1, 2.5);
+    window.setTimeout(() => {
+      this.flightMode?.exit();
+      this.input.exitLock();
+      this.mode = 'menu';
+      this.hud.setVisible(false);
+      this.story.radio.clear();
+      this.story.ui.setVisible(false);
+      this.story.ui.setFade(0, 0.8);
+      this.story.ui.showEnding('LAST LIGHT',
+        'The restart signal reached the ground stations through the Artemis relay, and the grid came back one region at a time.' + NL2 +
+        'In reality, NASA and NOAA watch the Sun every day so a storm like this is seen coming: SOHO has watched solar eruptions since 1995, ' +
+        'DSCOVR sits 1.5 million km away toward the Sun and gives about 15 to 60 minutes of warning before a storm hits Earth, ' +
+        'Parker Solar Probe flies through the Sun\'s outer atmosphere to learn how storms start, and NOAA\'s Space Weather Prediction Center ' +
+        'turns all of this into forecasts and alerts for power grids, airlines and satellite operators.' + NL2 +
+        'Thank you for playing.',
+        [
+          { text: 'Main menu', onClick: () => this.quitToMenu(false) },
+        ], 'good');
+    }, 2700);
+  }
+
+  /** A flight ended badly: explain why, retry from the launch pad (act checkpoint). */
+  private badEnding(title: string, body: string): void {
+    if (this.endingShown) return;
+    this.endingShown = true;
+    storyAudio.stinger();
+    const f = this.flightMode;
+    f?.setPaused(true);
+    this.input.exitLock();
+    this.mode = 'menu';
+    this.story.ui.showEnding(title, body, [
+      { text: 'Try again from the launch pad', desc: 'Same rocket, back on the pad (act 1 checkpoint).', onClick: () => this.retryStoryFlight() },
+      { text: 'Back to the VAB', desc: 'The rocket stands as you built it; the storm clock runs again.', onClick: () => {
+        this.story.ui.hideEnding();
+        this.endingShown = false;
+        f?.setPaused(false);
+        f?.exit();
+      } },
+      { text: 'Main menu', onClick: () => this.quitToMenu(false) },
+    ]);
+  }
+
+  private retryStoryFlight(): void {
+    const s = store.state.story;
+    if (s) s.act = Math.min(s.act, 1);
+    this.story.ui.hideEnding();
+    this.endingShown = false;
+    this.mode = 'flight';
+    this.flightMode?.setPaused(false);
+    this.flightMode?.retry();
+    void this.input.requestLock();
   }
 
   /** LAUNCH console: roll the rocket out to the pad (if it is allowed to fly). */
@@ -611,6 +725,9 @@ export class Game {
       this.hud.setVisible(true);
       this.hud.setMiniVisible(false);
       this.hud.setPrompt({ text: '', tone: 'none' });
+      this.endingShown = false;
+      this.strandedT = 0;
+      if (story.act < 1) story.act = 1;
       this.flight.start(store.state.rocket, this.stats, true, true);
       return true;
     }
@@ -650,6 +767,7 @@ export class Game {
     if (store.state.story) {
       this.story.update(dt, false, paused);
       if (f.cockpit && f.isStoryFlight) f.cockpit.renderMonitors(this.render.renderer, dt);
+      if (!paused) this.storyFlightFrame(dt);
     }
     if (!f.active) return true;
     const view = f.view;
@@ -1050,11 +1168,22 @@ export class Game {
       surge: (trip = false) => this.facility.surge(trip),
       /** Story: jump straight into the facility (skips the field). */
       /** Story debug: a rocket built only from scavengeable parts, with the crew capsule on top. */
-      storySample: (kind: 'A' | 'B' = 'A') => {
+      storySample: (kind: 'A' | 'B' | 'C' | 'F' = 'C') => {
         if (!isEmpty(store.state.rocket)) return;
         this.life.adoptRocket((newUid) => {
           const b = new TreeBuilder(getDef, newUid);
-          if (kind === 'A') {
+          if (kind === 'C' || kind === 'F') {
+            // verified to reach the Moon: kerosene L core + 3 solids, Frost upper on 2 (C) or 1 (F) LH2 tanks
+            const e = b.root('engine-hammer');
+            const upper = kind === 'C' ? ['tank-hydro-m', 'tank-hydro-m'] : ['tank-hydro-m'];
+            const st = b.stackUp(e, ['adapter-m-l', 'tank-kero-l', 'adapter-m-l', 'sep-stack-m', 'engine-frost', ...upper, 'capsule']);
+            b.radial(st[1], 'fin', 4, -3.2, Math.PI / 4);
+            const seps = b.radial(st[1], 'sep-radial', 3, 0.5, 0);
+            seps.forEach((sp) => {
+              const [th] = b.radial(sp, 'engine-thumper', 1, 0);
+              b.stack(th, 'nose-s');
+            });
+          } else if (kind === 'A') {
             // kerosene first stage + 2 solid boosters, hydrogen upper stage
             const e = b.root('engine-hammer');
             const st = b.stackUp(e, ['tank-kero-m', 'tank-kero-m', 'sep-stack-m', 'engine-frost', 'tank-hydro-m', 'capsule']);
@@ -1090,6 +1219,80 @@ export class Game {
         p.switches.vabLights = true;
       },
       cockpit: () => this.flightMode?.cockpit ?? null,
+      /**
+       * Debug TLI (never in normal play): from a parking orbit, wait for the burn
+       * point, burn prograde until the prediction meets the Moon, then cut.
+       */
+      tliAssist: () => {
+        const f = this.flightMode;
+        const sim = f?.sim;
+        const c = f?.cockpit;
+        if (!sim || !c) return 'no flight';
+        const st = store.state.story;
+        if (st && st.act < 2) st.act = 2;
+        const E = CONFIG.flight.earth;
+        const dt = 1 / 60;
+        sim.progradeAllowed = true;
+        sim.input.sas = 'prograde';
+        // circularize first if the ascent left a low periapsis: coast to apoapsis, burn prograde
+        let circ = 0;
+        if (sim.orbit.periAlt < E.orbitPeriapsis + 5000) {
+          let gw = 0;
+          while (gw++ < 200000 && !(sim.orbit.timeToApo < 8 || sim.vVert < 0)) sim.advance(dt, sim.orbit.timeToApo > 120 ? 50 : 4);
+          sim.input.throttle = 1;
+          sim.vehicle.ignite({ liquid: true, solid: false });
+          for (let i = 0; i < 60 * 300 && sim.orbit.periAlt < E.orbitPeriapsis + 15000; i++) {
+            sim.advance(dt, 1);
+            circ += dt;
+            if (sim.burning === 0 && sim.vehicle.hasNextStage) sim.stage();
+            if (!sim.vehicle.canStillThrust()) break;
+          }
+          sim.input.throttle = 0;
+          for (let i = 0; i < 60; i++) sim.advance(dt, 1);
+        }
+        const r0 = Math.hypot(sim.x, sim.y);
+        const a = (r0 + CONFIG.flight.moon.distance) / 2;
+        const tT = Math.PI * Math.sqrt(a ** 3 / E.mu);
+        let guard = 0;
+        // wait for the burn point (coast at 50x)
+        while (guard++ < 200000) {
+          const [mx, my] = moonPosition(sim.time + tT);
+          const want = Math.atan2(my, mx) + Math.PI;
+          const th = Math.atan2(sim.y, sim.x);
+          const err = Math.atan2(Math.sin(want - th), Math.cos(want - th));
+          if (Math.abs(err) < 0.02) break;
+          sim.advance(dt, err > 0.2 ? 50 : 4);
+        }
+        // burn prograde until on target
+        sim.progradeAllowed = true;
+        sim.input.sas = 'prograde';
+        sim.input.throttle = 1;
+        sim.vehicle.ignite({ liquid: true, solid: false });
+        let t = 0;
+        for (let i = 0; i < 60 * 600; i++) {
+          sim.advance(dt, 1);
+          t += dt;
+          if (sim.burning === 0 && sim.vehicle.hasNextStage) sim.stage();
+          // main burn, cut a little short (the throttle needs ~0.3 s to close)
+          if (sim.orbit.apoAlt > CONFIG.flight.moon.distance * 0.7 || !sim.orbit.bound) break;
+          if (!sim.vehicle.canStillThrust()) break;
+        }
+        sim.input.throttle = 0;
+        for (let i = 0; i < 90; i++) sim.advance(dt, 1);
+        // trim: short low-throttle pulses until the prediction meets the Moon (a mid-course correction)
+        let best = sim.predictMoon(7).minDist;
+        for (let pulse = 0; pulse < 400 && best > CONFIG.story.transmitRange * 0.6; pulse++) {
+          sim.input.throttle = 0.08;
+          for (let i = 0; i < 12; i++) sim.advance(dt, 1);
+          sim.input.throttle = 0;
+          for (let i = 0; i < 40; i++) sim.advance(dt, 1);
+          t += 52 * dt;
+          if (sim.orbit.apoAlt > CONFIG.flight.moon.distance * 1.25 || !sim.orbit.bound) break;
+          best = Math.min(best, sim.predictMoon(7).minDist);
+        }
+        sim.input.throttle = 0;
+        return { circularize: Math.round(circ), orbit: sim.inOrbit || circ === 0, burn: Math.round(t), closest: Math.round(sim.predictMoon(7).minDist / 1000), fuelLeft: sim.vehicle.canStillThrust() };
+      },
       cockpitSet: (field: string, value: unknown) => {
         const c = this.flightMode?.cockpit as unknown as Record<string, unknown> | null;
         if (c) c[field] = value;

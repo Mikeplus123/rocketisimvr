@@ -13,7 +13,7 @@ import { CONFIG } from '../config';
 import type { FlightSim } from '../sim/flight/flightSim';
 
 /** Sun direction in the inertial frame (x, y in the flight plane, z = north). Morning launch. */
-const SUN_INERTIAL = new THREE.Vector3(-0.42, 0.82, -0.39).normalize();
+export const SUN_INERTIAL = new THREE.Vector3(-0.42, 0.82, -0.39).normalize();
 
 /** The visible ground lies this far below the launch platform deck (m). */
 export const GROUND_DROP = 8;

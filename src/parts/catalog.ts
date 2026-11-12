@@ -213,7 +213,7 @@ const PARTS: PartDef[] = [
 
   {
     id: 'capsule', name: 'Crew Capsule', category: 'top', tier: 1, cost: 4000,
-    dryMass: 2400, size: 'M', height: 3.0, radius: R.M,
+    dryMass: 1300, size: 'M', height: 3.0, radius: R.M,
     nodes: [{ id: 'bottom', side: 'bottom', size: 'M', y: -1.5 }], drag: 0.4,
     brain: { level: 1, assists: ['Hold heading'] },
     description: 'A one-seat crew capsule with its own basic avionics. Its cockpit is built from modules at the workstation.',

@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { GeoBatch, box, cyl, xform } from '../parts/geo';
 import { boxAt, type BoxCollider } from '../world/colliders';
+import { LIB } from '../world/materials';
 import { paintAspect, tileUV, worldMaterial } from '../world/worldMaterials';
 import { DOOR_W, POWER_ROOM, ROOM_LIST, VAB_HALF_W, WORKBENCH, type RoomDef, type RoomId } from './layout';
 
@@ -28,14 +29,14 @@ function mat(key: string): THREE.Material {
   switch (key) {
     case 'emergency': m = std({ color: 0x200000, emissive: 0xff1a0a, emissiveIntensity: 2.6, roughness: 0.6 }); break;
     case 'exitSign': m = std({ color: 0x002000, emissive: 0x30ff70, emissiveIntensity: 1.8, roughness: 0.6 }); break;
-    case 'labWhite': m = std({ color: 0xc9cdd0, roughness: 0.6, metalness: 0.05 }); break;
-    case 'bunkerWall': m = std({ color: 0x6d6f6c, roughness: 0.95 }); break;
-    case 'genYellow': m = std({ color: 0xb8902a, roughness: 0.6, metalness: 0.3 }); break;
-    case 'genDark': m = std({ color: 0x24282c, roughness: 0.6, metalness: 0.4 }); break;
-    case 'rail': m = std({ color: 0x7a8088, roughness: 0.35, metalness: 0.8 }); break;
-    case 'panelGrey': m = std({ color: 0x5c646b, roughness: 0.5, metalness: 0.4 }); break;
-    case 'dewar': m = std({ color: 0xb4bcc4, roughness: 0.3, metalness: 0.7 }); break;
-    case 'redCan': m = std({ color: 0x9a1f14, roughness: 0.5, metalness: 0.3 }); break;
+    case 'labWhite': m = LIB().enamelGrime; break;
+    case 'bunkerWall': m = LIB().concrete; break;
+    case 'genYellow': m = LIB().safetyYellow; break;
+    case 'genDark': m = LIB().graphite; break;
+    case 'rail': m = LIB().brushedSteel; break;
+    case 'panelGrey': m = LIB().paintGray; break;
+    case 'dewar': m = LIB().brushedSteel; break;
+    case 'redCan': m = LIB().emergencyRed; break;
     default: return worldMaterial(key);
   }
   local[key] = m;

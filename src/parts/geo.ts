@@ -5,6 +5,7 @@
  *    a detailed part costs only a handful of draw calls.
  */
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export interface Xf {
@@ -169,8 +170,22 @@ export function cyl(rTop: number, rBot: number, h: number, seg = 24, open = fals
   return new THREE.CylinderGeometry(rTop, rBot, h, seg, 1, open);
 }
 
-export function box(w: number, h: number, d: number): THREE.BufferGeometry {
+/** Plain sharp box (thin plates, lattice members, anything too small to show a bevel). */
+export function rawBox(w: number, h: number, d: number): THREE.BufferGeometry {
   return new THREE.BoxGeometry(w, h, d);
+}
+
+/** Box with a small bevel on every edge (docs/STYLE.md: no plain boxes). UVs run 0..1 per face. */
+export function bevelBox(w: number, h: number, d: number, bevel?: number): THREE.BufferGeometry {
+  const m = Math.min(w, h, d);
+  const r = bevel ?? Math.min(0.04, Math.max(0.008, m * 0.12));
+  if (m < 0.15 || r <= 0) return new THREE.BoxGeometry(w, h, d);
+  return new RoundedBoxGeometry(w, h, d, 1, r);
+}
+
+/** The standard box of every procedural model: bevelled when it is big enough to show. */
+export function box(w: number, h: number, d: number): THREE.BufferGeometry {
+  return bevelBox(w, h, d);
 }
 
 /** Horizontal ring (torus lying flat). */

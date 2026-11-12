@@ -27,7 +27,7 @@ import { CAM_LABEL, FlightCameras, type CamMode } from './cameras';
 import { DebriefUI } from './debriefUI';
 import { FlightHud } from './flightHud';
 import { FlightScene } from './flightScene';
-import { GROUND_DROP } from './frame';
+import { GROUND_DROP, SUN_INERTIAL } from './frame';
 import { MapView } from './mapView';
 import { HANGAR_DISTANCE } from './padSite';
 import { Cockpit, type CockpitHost } from './cockpit';
@@ -138,6 +138,8 @@ export class FlightMode {
 
   // ---------------------------------------------------------------- start
   start(tree: RocketTree, stats: RocketStats, skipRollout = false, story = false): void {
+    this.cinematic = null;
+    this.fs.earth.sunOverride = null;
     this.tree = cloneTree(tree);
     this.stats = stats;
     this.storyFlight = story && !!this.host.story;
@@ -205,6 +207,8 @@ export class FlightMode {
   /** Leave the flight for good (back to the hangar). */
   exit(): void {
     this.cockpit?.end();
+    this.cinematic = null;
+    this.fs.earth.sunOverride = null;
     this.state = 'idle';
     this.sim = null;
     this.autopilot = null;
@@ -318,7 +322,7 @@ export class FlightMode {
       if (!paused) {
         if (this.storyFlight && this.cockpit && !this.autopilot) {
           const before = sim.time;
-          this.warpUsed = sim.advance(dt, this.cockpit.warp);
+          this.warpUsed = sim.advance(dt, this.cinematic !== null ? 1 : this.cockpit.warp);
           simDt = sim.time - before;
         } else {
           if (controls) this.readControls(dt, sim, true);
@@ -343,11 +347,16 @@ export class FlightMode {
     // ---- scene + camera
     if (this.state !== 'rollout') fs.root.position.set(0, 0, 0);
     fs.update(sim, paused ? 0 : dt, simDt, this.visualTime);
-    if (this.cockpit && this.storyFlight && this.state !== 'debrief') {
+    fs.updateMoon(sim);
+    if (this.cinematic !== null) {
+      if (!paused) this.cinematic += dt;
+      this.endingShot(this.cinematic);
+    } else if (this.cockpit && this.storyFlight && this.state !== 'debrief') {
       // story: the pilot's eye inside the capsule
       const look = controls ? input.consumeLook() : { x: 0, y: 0 };
       input.consumeWheel();
       if (this.autopilot && this.state === 'flying' && !paused) this.autopilot.update(dt * this.warpUsed);
+      this.cockpit.noMalfunctions = !!this.autopilot;
       this.cockpit.update(paused ? 0 : dt, controls && !paused && !this.autopilot, input, look, this.state === 'flying');
       this.cockpit.placeCamera(fs.camera, this.shake(sim, dt, paused) * (this.state === 'flying' ? 1 : 0.3), this.visualTime);
     } else if (this.state !== 'rollout') {
@@ -750,6 +759,58 @@ export class FlightMode {
     if (yaw !== undefined) this.cams.yaw = this.cams.yawT = yaw;
     if (pitch !== undefined) this.cams.pitch = this.cams.pitchT = pitch;
     if (dist !== undefined) this.cams.dist = this.cams.distT = dist;
+  }
+
+  /** Good ending: time since the restart signal was sent (null = not playing). */
+  cinematic: number | null = null;
+
+  /** The restart signal: leave the cockpit for the cinematic shot of the night side. */
+  private endingPlaced = false;
+
+  startEnding(): void {
+    this.cinematic = 0;
+    this.endingPlaced = false;
+    if (this.cockpit) {
+      this.cockpit.coast = false;
+      this.cockpit.warp = 1;
+    }
+    this.cockpit?.end();
+    this.fs.camera.near = 50;
+    this.fs.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * The camera hangs above Earth's night side and drifts slowly while the grid
+   * comes back, region by region (a sweep in longitude).
+   */
+  private endingShot(t: number): void {
+    const fs = this.fs;
+    const R = CONFIG.flight.earth.radius;
+    // the flight is over: the view moves to a high orbit above Earth's night side
+    const sim = this.sim!;
+    if (!this.endingPlaced) {
+      this.endingPlaced = true;
+      const a = Math.atan2(-SUN_INERTIAL.y, -SUN_INERTIAL.x) + 0.35;
+      const r = R * 3.4;
+      const v = Math.sqrt(CONFIG.flight.earth.mu / r);
+      sim.setState(r * Math.cos(a), r * Math.sin(a), -v * Math.sin(a), v * Math.cos(a));
+      sim.input.throttle = 0;
+    }
+    const earth = fs.frame.toLocal(0, 0, 0, _a);
+    const dist = earth.length();
+    fs.camera.position.set(0, 0, 0);
+    fs.camera.up.set(0, 0, 1);
+    fs.camera.lookAt(earth.x + R * 0.25 * Math.sin(t * 0.05), earth.y, earth.z);
+    const ang = THREE.MathUtils.radToDeg(2 * Math.asin(Math.min(1, R / dist)));
+    const fov = ang * (1.35 - Math.min(1, t / 24) * 0.25);
+    if (Math.abs(fs.camera.fov - fov) > 0.001) {
+      fs.camera.fov = fov;
+      fs.camera.updateProjectionMatrix();
+    }
+    void _b;
+    const k = Math.min(1, Math.max(0, (t - 5) / 24));
+    fs.earth.setCity(1, k * k * (3 - 2 * k) * Math.PI * 2.05);
+    fs.earth.setStorm(1 - 0.6 * k);
   }
 
   /** Story: the flight is a cockpit flight. */

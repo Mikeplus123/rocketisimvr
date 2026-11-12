@@ -7,7 +7,7 @@ export default async ({ g, ev, shot, page }) => {
   await page.waitForTimeout(1400);
   await g('step', 0.3);
   await g('storyReady');
-  await g('storySample', process.env.DESIGN || 'A');
+  await g('storySample', process.env.DESIGN || 'C');
   await g('step', 0.5);
   console.log('stats', JSON.stringify(await ev(() => { const s = window.__game.stats(); return { dv: Math.round(s.totalDeltaV), twr: +s.twr.toFixed(2), stable: s.stable, warn: s.warnings.map((w) => w.id) }; })));
   console.log('launch', await g('launch', true));
@@ -51,5 +51,25 @@ export default async ({ g, ev, shot, page }) => {
   await g('cockpitSet', 'pitch', -0.55);
   await g('step', 0.3);
   await shot('k06-window-night-down');
+  // act 2: trans-lunar injection (debug assist), then coast to the Moon
+  console.log('tli', JSON.stringify(await g('tliAssist')));
+  await g('cockpitSet', 'breaker', false);
+  await g('step', 1);
+  await shot('k07-after-tli');
+  await g('cockpitSet', 'coast', true);
+  for (let i = 0; i < 80; i++) {
+    await g('step', 2);
+    const st = await ev(() => { const f = window.__game.flight(); return { cin: f.cinematic, moon: Math.round(f.sim.moonDistance / 1e6), dose: +f.cockpit.dose.toFixed(2), act: window.__game.story().act }; });
+    if (i % 8 === 0) console.log('coast', JSON.stringify(st));
+    if (st.cin !== null) { console.log('transmit!', JSON.stringify(st)); break; }
+  }
+  await g('step', 8);
+  await shot('k08-ending-dark');
+  await g('step', 16);
+  await shot('k09-ending-lights');
+  await page.waitForTimeout(500);
+  await g('step', 12);
+  await page.waitForTimeout(3500);
+  await shot('k10-epilogue');
   console.log(JSON.stringify(await g('fps')));
 };

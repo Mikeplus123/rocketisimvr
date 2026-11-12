@@ -98,6 +98,16 @@ export const SCRIPT: Record<string, RadioLine[]> = {
   lowBattery: [R("Capsule battery is low. Switch off the monitors you don't need.")],
   space: [R("You're in space. The sky is black. Now speed - sideways speed. Keep the nose near the horizon.")],
   orbitReached: [R("Periapsis above one hundred forty kilometres. You're in orbit. You are safe from the wave up there.")],
+  // act 2: trans-lunar injection
+  act2: [
+    R("Listen. The Artemis base is above the lunar south pole. You need to be close to the Moon - inside forty thousand kilometres - to reach it."),
+    R("From orbit, one long burn prograde: trans-lunar injection. Burn when the Moon is a bit more than a third of a lap ahead of you. The navigation screen shows where you will meet it."),
+  ],
+  tliOnTarget: [R("That's it - you're on a path to the Moon. Cut the engine. Now we wait. Use COAST.")],
+  belts: [R("You're in the Van Allen belts - trapped radiation. Don't linger. Apollo crossed them in hours, not days.")],
+  doseHigh: [R("Your dose is getting high. Get out of the belts - burn or coast, but don't stay there.")],
+  nearMoon: [R("The Moon fills your window. Get ready to transmit.")],
+  transmit: [R("Artemis base acknowledges! Restart signal is going out... now.")],
   noFuelSuborbital: [R("Out of fuel and still falling back... I'm sorry.")],
 
   // advisor (the stats board), spoken by Dr. Ruiz

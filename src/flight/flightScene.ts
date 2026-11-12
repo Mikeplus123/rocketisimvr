@@ -4,6 +4,7 @@
  * and lights. Reads the simulation, never changes it.
  */
 import * as THREE from 'three';
+import { moonPosition } from '../sim/flight/flightSim';
 import { CONFIG } from '../config';
 import { RocketView } from '../building/rocketView';
 import { createPartView, type PartView } from '../parts/partFactory';
@@ -138,7 +139,8 @@ export class FlightScene {
     const control = v.structure.control ? v.parts[v.structure.control] : v.list[0];
     this.mountY = control ? control.y : 0;
     this.mountR = control ? control.def.radius : 1;
-    this.site = buildPadSite(v.length, v.maxR);
+    const cap = v.list.find((p) => p.def.id === 'capsule');
+    this.site = buildPadSite(v.length, v.maxR, cap ? { y: cap.y - v.minY - 0.95, r: cap.def.radius * 0.86 } : undefined);
     this.scene.add(this.site.group);
     this.site.group.add(this.air.mesh);
     this.exploded = false;
@@ -358,12 +360,12 @@ export class FlightScene {
     const G = -GROUND_DROP;
     while (this.groundAcc >= 1) {
       this.groundAcc -= 1;
-      const side = Math.random() < 0.5 ? -1 : 1;
+      // the deflector throws the exhaust east, down the flame trench
       const out = rnd(18, 55) * (0.5 + k);
       const g = rnd(0.82, 1.0);
       this.air.emit({
-        x: rnd(-4, 4), y: G + rnd(1, 4), z: side * rnd(6, 12),
-        vx: rnd(-7, 7), vy: rnd(2, 9), vz: side * out,
+        x: rnd(8, 20), y: G + rnd(1, 4), z: rnd(-5, 5),
+        vx: out, vy: rnd(2, 9), vz: rnd(-7, 7),
         life: rnd(7, 13), size0: rnd(5, 9), size1: rnd(34, 62),
         r0: 1.0, g0: 0.86, b0: 0.7, r1: g, g1: g, b1: g * 1.02,
         alpha: 0.62, fadeIn: 0.06, drag: 0.55, rise: 1.4,
@@ -519,6 +521,64 @@ export class FlightScene {
   /** Bright flash for audio / camera shake decisions: number of live glow particles. */
   get fireCount(): number {
     return this.fire.count;
+  }
+
+  /** The Moon (story act 2): a lit sphere at its real distance. */
+  private moon: THREE.Mesh | null = null;
+
+  private ensureMoon(): THREE.Mesh {
+    if (this.moon) return this.moon;
+    const size = 512;
+    const c = document.createElement('canvas');
+    c.width = size * 2;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#8a8884';
+    ctx.fillRect(0, 0, size * 2, size);
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    // maria (dark plains) and craters
+    for (let i = 0; i < 14; i++) {
+      ctx.fillStyle = 'rgba(60,60,62,0.45)';
+      ctx.beginPath();
+      ctx.ellipse(rnd() * size * 2, size * (0.25 + rnd() * 0.5), 40 + rnd() * 120, 30 + rnd() * 70, rnd() * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 420; i++) {
+      const x = rnd() * size * 2;
+      const y = rnd() * size;
+      const r = 2 + rnd() ** 3 * 26;
+      ctx.fillStyle = 'rgba(40,40,40,0.35)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(200,198,190,0.35)';
+      ctx.lineWidth = 1 + r * 0.12;
+      ctx.beginPath();
+      ctx.arc(x - r * 0.15, y - r * 0.15, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const m = new THREE.Mesh(
+      new THREE.SphereGeometry(CONFIG.flight.moon.radius, 64, 32),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 }),
+    );
+    m.frustumCulled = false;
+    this.scene.add(m);
+    this.moon = m;
+    return m;
+  }
+
+  /** Places the Moon for this frame (inertial position -> local frame). */
+  updateMoon(sim: FlightSim): void {
+    const moon = this.ensureMoon();
+    const [mx, my] = moonPosition(sim.time);
+    this.frame.toLocal(mx, my, 0, moon.position);
+    if (this.camera.far < 1e9) {
+      this.camera.far = 1.2e9;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   /** The 3D group of one part of the current rocket (null once it is gone). */

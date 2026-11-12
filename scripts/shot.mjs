@@ -36,7 +36,7 @@ const shot = async (name) => {
   console.log('saved', name);
 };
 try {
-  await page.goto(`http://localhost:${PORT}/?debug`);
+  await page.goto(`http://localhost:${PORT}/?${process.env.Q ?? 'debug'}`);
   await page.waitForFunction(() => window.__game, null, { timeout: 60000 });
   await scenario({ g, ev, shot, page });
 } finally {

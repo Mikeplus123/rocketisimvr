@@ -1,45 +1,46 @@
 /** Materials used by the hangar and its props (in addition to the part library). */
 import * as THREE from 'three';
-import { CONFIG } from '../config';
 import { concreteTextures, corrugatedTextures, hazardTexture, textTexture } from '../parts/textures';
 import { resolveMaterial } from '../parts/materials';
+import { LIB } from './materials';
 
 let lib: Record<string, THREE.Material> | null = null;
 
 function build(): Record<string, THREE.Material> {
-  const C = CONFIG.colors;
   const concrete = concreteTextures();
   const corr = corrugatedTextures();
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const hazardFloor = hazardTexture();
+  const L = LIB();
   return {
+    ...L,
     floor: std({ color: 0xb4b8bc, map: concrete.map, normalMap: concrete.normalMap, roughnessMap: concrete.roughnessMap, roughness: 1.0, metalness: 0.0, normalScale: new THREE.Vector2(0.5, 0.5), envMapIntensity: 0.35 }),
-    apron: std({ color: 0xa9a59c, map: concrete.map, normalMap: concrete.normalMap, roughness: 0.9, metalness: 0 }),
+    apron: L.concrete,
     wall: std({ color: 0xeef1f3, map: corr.map, normalMap: corr.normalMap, roughness: 0.7, metalness: 0.05, normalScale: new THREE.Vector2(0.55, 0.55) }),
-    wallBase: std({ color: 0x5f7486, roughness: 0.6, metalness: 0.2 }),
+    wallBase: L.graphite,
     roof: std({ color: 0xd4d9dd, map: corr.map, normalMap: corr.normalMap, roughness: 0.7, metalness: 0.05, normalScale: new THREE.Vector2(0.5, 0.5) }),
-    beam: std({ color: 0xdde2e6, roughness: 0.5, metalness: 0.4 }),
-    beamDark: std({ color: 0x55606b, roughness: 0.5, metalness: 0.6 }),
-    towerSteel: std({ color: 0xb5412c, roughness: 0.55, metalness: 0.45 }),
-    craneYellow: std({ color: C.safetyYellow, roughness: 0.5, metalness: 0.35 }),
-    grating: std({ color: 0x4a5058, roughness: 0.6, metalness: 0.7 }),
+    beam: L.paintGray,
+    beamDark: L.graphite,
+    towerSteel: L.paintGray,
+    craneYellow: L.safetyYellow,
+    grating: L.darkMetal,
     hazardFloor: std({ color: 0xffffff, map: hazardFloor, roughness: 0.7, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     lineYellow: std({ color: 0xe9b20a, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     lineWhite: std({ color: 0xe8ebee, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
-    lineBlue: std({ color: 0x3f7fb5, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    lineBlue: std({ color: 0x2f8fc0, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     window: std({ color: 0x9fc4e8, emissive: 0xcfe6ff, emissiveIntensity: 1.25, roughness: 0.2, metalness: 0 }),
-    crateWood: std({ color: 0xb08a5a, roughness: 0.85, metalness: 0 }),
-    crateBlue: std({ color: 0x2f5f8a, roughness: 0.55, metalness: 0.3 }),
-    crateGrey: std({ color: 0x8b939b, roughness: 0.55, metalness: 0.4 }),
-    rubber: std({ color: 0x1a1b1d, roughness: 0.9, metalness: 0 }),
-    cone: std({ color: 0xf26a1b, roughness: 0.6, metalness: 0 }),
-    padConcrete: std({ color: 0x8f949a, roughness: 0.8, metalness: 0.05 }),
+    crateWood: L.grayGrime,
+    crateBlue: L.trimGraphite,
+    crateGrey: L.paintGray,
+    rubber: L.rubber,
+    cone: L.safetyOrange,
+    padConcrete: L.concrete,
     sand: std({ color: 0xb7ab8a, roughness: 1, metalness: 0 }),
     grass: std({ color: 0x6f8a55, roughness: 1, metalness: 0 }),
     water: std({ color: 0x4f86b0, roughness: 0.25, metalness: 0.2 }),
-    distantWhite: std({ color: 0xeeeeea, roughness: 0.7 }),
-    distantGrey: std({ color: 0x8d949b, roughness: 0.8 }),
-    distantOrange: std({ color: 0xc8642a, roughness: 0.9 }),
+    distantWhite: L.enamelGrime,
+    distantGrey: L.paintGray,
+    distantOrange: L.safetyOrange,
     trees: std({ color: 0x3f5a3a, roughness: 1 }),
   };
 }

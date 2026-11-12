@@ -93,6 +93,8 @@ export interface SimEnv {
   rotation: boolean;
   /** false = no gravity (tests). */
   gravity: boolean;
+  /** false = no Moon (tests). */
+  moon: boolean;
   /** Overrides the ambient pressure seen by the engines (Pa). */
   enginePressure?: (sim: FlightSim) => number;
 }
@@ -296,7 +298,7 @@ export class FlightSim {
   private omega: number;
 
   constructor(tree: RocketTree, getDef: DefLookup, env: Partial<SimEnv> = {}) {
-    this.env = { atmosphere: true, rotation: true, gravity: true, ...env };
+    this.env = { atmosphere: true, rotation: true, gravity: true, moon: true, ...env };
     this.vehicle = new Vehicle(tree, getDef);
     this.omega = this.env.rotation ? CONFIG.flight.earth.rotationRate : 0;
     this.placeOnPad();
@@ -424,6 +426,7 @@ export class FlightSim {
     else if (this.burning > 0 || this.onGround || (this.input.throttle > 0 && this.vehicle.burnableNow())) cap = 4;
     else if (this.altCom < F.earth.spaceAlt) cap = 4;
     else if (this.altCom < F.earth.atmosphereTop) cap = 50;
+    else if (this.altCom < F.farWarpAltitude || (this.env.moon && this.moonDistance < CONFIG.flight.moon.radius + F.farWarpAltitude * 0.5)) cap = Math.min(cap, 1000);
     let best = 1;
     for (const l of F.warpLevels) if (l <= request && l <= cap) best = l;
     return best;
@@ -454,7 +457,11 @@ export class FlightSim {
     while (left > 1e-9 && !this.isOver()) {
       // re-check every sub-step: the rocket may dip into the air or come close to its highest point
       if (this.allowedWarp(warp) < warp) break;
-      const h = Math.min(left, this.altCom < CONFIG.flight.earth.atmosphereTop + 5000 ? 0.2 : 2);
+      // adaptive coast step: small near a body, large out in deep space
+      const near = this.env.moon ? Math.min(Math.hypot(this.x, this.y), this.moonDistance) : Math.hypot(this.x, this.y);
+      const sp = Math.hypot(this.vx, this.vy) + 1;
+      const hMax = this.altCom < CONFIG.flight.earth.atmosphereTop + 5000 ? 0.2 : Math.min(60, Math.max(2, (0.002 * near) / sp));
+      const h = Math.min(left, hMax);
       this.coast(h);
       left -= h;
     }
@@ -470,7 +477,92 @@ export class FlightSim {
     if (!this.env.gravity) return [0, 0];
     const r2 = x * x + y * y;
     const k = -CONFIG.flight.earth.mu / (r2 * Math.sqrt(r2));
-    return [x * k, y * k];
+    let gx = x * k;
+    let gy = y * k;
+    if (this.env.moon) {
+      // the Moon pulls the craft, and the Earth (our frame) towards it: use the difference
+      const [mx, my] = moonPosition(this.time);
+      const dx = mx - x;
+      const dy = my - y;
+      const d2 = dx * dx + dy * dy;
+      const mu = CONFIG.flight.moon.mu;
+      const kd = mu / (d2 * Math.sqrt(d2));
+      const rm2 = mx * mx + my * my;
+      const km = mu / (rm2 * Math.sqrt(rm2));
+      gx += dx * kd - mx * km;
+      gy += dy * kd - my * km;
+    }
+    return [gx, gy];
+  }
+
+  /** Distance from the craft to the Moon's centre (m). */
+  get moonDistance(): number {
+    const [mx, my] = moonPosition(this.time);
+    return Math.hypot(mx - this.x, my - this.y);
+  }
+
+  /**
+   * Coasting prediction under Earth + Moon gravity: closest approach to the
+   * Moon in the next `days`, and points of the path (every ~2 h) for the map.
+   */
+  predictMoon(days = 6): { minDist: number; tMin: number; path: Array<[number, number]>; moonAt: [number, number] } {
+    let x = this.x;
+    let y = this.y;
+    let vx = this.vx;
+    let vy = this.vy;
+    let t = this.time;
+    const end = t + days * 86400;
+    let minDist = Infinity;
+    let tMin = 0;
+    const path: Array<[number, number]> = [[x, y]];
+    let lastPt = t;
+    const acc = (px: number, py: number, tt: number): [number, number] => {
+      const r2 = px * px + py * py;
+      const k = -CONFIG.flight.earth.mu / (r2 * Math.sqrt(r2));
+      const [mx, my] = moonPosition(tt);
+      const dx = mx - px;
+      const dy = my - py;
+      const d2 = dx * dx + dy * dy;
+      const mu = CONFIG.flight.moon.mu;
+      const kd = mu / (d2 * Math.sqrt(d2));
+      const rm2 = mx * mx + my * my;
+      const km = mu / (rm2 * Math.sqrt(rm2));
+      return [px * k + dx * kd - mx * km, py * k + dy * kd - my * km];
+    };
+    let guard = 0;
+    while (t < end && guard++ < 6000) {
+      const r = Math.hypot(x, y);
+      const [mx, my] = moonPosition(t);
+      const dm = Math.hypot(mx - x, my - y);
+      if (dm < minDist) {
+        minDist = dm;
+        tMin = t;
+      }
+      if (r < CONFIG.flight.earth.radius || dm < CONFIG.flight.moon.radius) break;
+      const v = Math.hypot(vx, vy) + 1;
+      const h = Math.min(1800, Math.max(5, (0.01 * Math.min(r, dm)) / v));
+      // RK4
+      const a1 = acc(x, y, t);
+      const a2 = acc(x + (vx * h) / 2, y + (vy * h) / 2, t + h / 2);
+      const v2x = vx + (a1[0] * h) / 2;
+      const v2y = vy + (a1[1] * h) / 2;
+      const a3 = acc(x + (v2x * h) / 2, y + (v2y * h) / 2, t + h / 2);
+      const v3x = vx + (a2[0] * h) / 2;
+      const v3y = vy + (a2[1] * h) / 2;
+      const a4 = acc(x + v3x * h, y + v3y * h, t + h);
+      const v4x = vx + a3[0] * h;
+      const v4y = vy + a3[1] * h;
+      x += (h / 6) * (vx + 2 * v2x + 2 * v3x + v4x);
+      y += (h / 6) * (vy + 2 * v2y + 2 * v3y + v4y);
+      vx += (h / 6) * (a1[0] + 2 * a2[0] + 2 * a3[0] + a4[0]);
+      vy += (h / 6) * (a1[1] + 2 * a2[1] + 2 * a3[1] + a4[1]);
+      t += h;
+      if (t - lastPt > 7200) {
+        lastPt = t;
+        path.push([x, y]);
+      }
+    }
+    return { minDist, tMin, path, moonAt: moonPosition(tMin) };
   }
 
   /** Classic RK4 for position + velocity under gravity plus a constant extra acceleration. */
@@ -1055,4 +1147,11 @@ export class FlightSim {
   /** Angle wrap helper for callers. */
   static wrap = wrap;
   static TWO_PI = TWO_PI;
+}
+
+/** The Moon's position (m) in the inertial flight frame at sim time t (s). */
+export function moonPosition(t: number): [number, number] {
+  const M = CONFIG.flight.moon;
+  const a = M.phase0 + (2 * Math.PI * t) / M.period;
+  return [Math.cos(a) * M.distance, Math.sin(a) * M.distance];
 }

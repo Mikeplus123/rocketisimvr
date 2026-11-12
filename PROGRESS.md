@@ -16,6 +16,22 @@ The game is being pivoted into a story-driven survival / horror rocket game. The
 | 5 Cockpit + first-person flight | DONE (core) |
 | 6 Acts + endings | next |
 
+### Session "kit / launch / cockpit" – checklist
+- [x] Part 1 – one model kit: style guide, material library, trim sheet, kit models, `?gallery`
+- [ ] Part 2 – launch sequence: rollout cutscene, boarding, countdown, ignition, ascent, plume
+- [ ] Part 3 – cockpit: camera feeds fixed, rebuilt capsule interior, three displays, screen shader
+
+**Part 1 (done).** `docs/STYLE.md` = the rules. `src/world/materials.ts` = THE material library
+(`LIB()`, ~15 base materials + grime / trim variants, one trim-sheet canvas, `conformModel()` for
+future .glb files); `worldMaterial()` and the part `materials()` are now aliases into it, so the
+hangar, facility, field, pad and rocket parts share one palette. `box()` in `parts/geo.ts` bevels
+every box (>= 15 cm) everywhere. `src/kit/`: `kit.ts` (Kit builder, `trimBox`), `props.ts` (24
+facility + 7 field models), `gallery.ts` (`/?gallery`; shot: `Q=gallery GPU=1 node scripts/shot.mjs
+scripts/scenes/gallery.mjs`). `flight/padSite.ts` rebuilt with the kit: fixed tower north of the
+rocket (elevator, levels), crew arm, umbilicals, clamps, deluge, trench now runs EAST, VAB with doors.
+In game so far: pad site, field cars. Not yet placed in rooms: the other kit props (they are in the
+gallery; existing rooms got the palette + bevels only). No `public/assets` textures / .glb exist yet.
+
 ### Phase 1 (done)
 - Main menu: **Story** (Continue / New Normal / New Hard) and **Sandbox** (Continue / New),
   Settings (+ Head bob intensity), Controls. Title "LAST LIGHT".

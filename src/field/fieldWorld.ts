@@ -19,6 +19,7 @@ import { InteractionSystem, type Interactable } from '../player/interaction';
 import type { WalkWorld } from '../player/controller';
 import { boxAt, resolveBox, resolveCircle, type BoxCollider, type CircleCollider } from '../world/colliders';
 import { paintAspect, worldMaterial } from '../world/worldMaterials';
+import { car } from '../kit/props';
 import { buildAuroraSky, NIGHT_HORIZON, type AuroraSky } from './aurora';
 import type { StoryDirector } from '../story/storyDirector';
 
@@ -148,35 +149,6 @@ function fm(key: string): THREE.Material {
 // ------------------------------------------------------------ props
 function flat(w: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry {
   return xform(new THREE.PlaneGeometry(w, d), { rx: -Math.PI / 2, x, y, z });
-}
-
-/** A sedan. Origin on the ground centre, nose towards -Z. */
-function car(paint: string, doorOpen: number): THREE.Group {
-  const b = new GeoBatch();
-  b.add(paint, box(1.8, 0.62, 4.4), { y: 0.62 });
-  b.add(paint, box(1.7, 0.08, 1.2), { y: 0.95, z: -1.45, rx: 0.05 });
-  b.add(paint, box(1.66, 0.62, 2.1), { y: 1.22, z: 0.25 });
-  b.add('glass', box(1.6, 0.5, 0.06), { y: 1.2, z: -0.86, rx: -0.6 });
-  b.add('glass', box(1.6, 0.46, 0.06), { y: 1.22, z: 1.36, rx: 0.55 });
-  for (const sx of [-1, 1]) b.add('glass', box(0.04, 0.42, 1.9), { x: sx * 0.84, y: 1.26, z: 0.25 });
-  b.add('interior', box(1.5, 0.5, 2.0), { y: 0.95, z: 0.25 });
-  b.add('interior', box(1.5, 0.2, 0.4), { y: 1.0, z: -0.65 });
-  for (const sx of [-1, 1]) for (const sz of [-1.35, 1.35]) b.add('tyre', cyl(0.34, 0.34, 0.24, 14), { x: sx * 0.84, y: 0.34, z: sz, rz: Math.PI / 2 });
-  b.add('chrome', box(1.7, 0.12, 0.08), { y: 0.5, z: -2.22 });
-  b.add('chrome', box(1.7, 0.12, 0.08), { y: 0.5, z: 2.22 });
-  for (const sx of [-0.6, 0.6]) b.add('darkMetal', box(0.34, 0.12, 0.04), { x: sx, y: 0.74, z: -2.21 });
-  const g = b.build(fm, true);
-  // the passenger door (+X side), hinged at its front edge
-  if (doorOpen > 0) {
-    const d = new GeoBatch();
-    d.add(paint, box(0.07, 0.6, 1.05), { y: 0.68, z: 0.52 });
-    d.add('glass', box(0.04, 0.4, 0.9), { y: 1.2, z: 0.5 });
-    const door = d.build(fm, true);
-    door.position.set(0.9, 0, -0.55);
-    door.rotation.y = doorOpen;
-    g.add(door);
-  }
-  return g;
 }
 
 function van(): THREE.Group {
@@ -375,13 +347,13 @@ export class FieldWorld implements WalkWorld {
   private buildVehicles(): void {
     const sc = this.scene;
     // the car the player woke up next to: passenger door open
-    const c1 = car('carRed', 1.05);
+    const c1 = car('grayGrime', 1.05, true);
     c1.position.set(5.1, 0, 8.2);
     c1.rotation.y = 0.18;
     sc.add(c1);
     this.colliders.push(this.carBox(5.1, 8.2, 0.18));
     // abandoned on the road
-    const c2 = car('carGrey', 0.7);
+    const c2 = car('graphite', 0.7, false);
     c2.position.set(-1.6, 0, -12);
     c2.rotation.y = -0.45;
     sc.add(c2);
@@ -398,7 +370,7 @@ export class FieldWorld implements WalkWorld {
       hz.add('hazard', box(0.22, 0.12, 0.05), { x: sx, y: 0.95, z: 2.63 });
     }
     v.add(hz.build(fm, false));
-    const c3 = car('carWhite', 0);
+    const c3 = car('enamelGrime', 0, false);
     c3.position.set(-7.4, -0.25, -96);
     c3.rotation.set(0.12, 0.9, 0.06);
     sc.add(c3);

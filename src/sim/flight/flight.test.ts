@@ -156,7 +156,8 @@ describe('vertical launch in vacuum', () => {
 
 describe('circular orbit', () => {
   it('stays circular over several orbits at 50 Hz', () => {
-    const sim = new FlightSim(smallRocket(), getDef);
+    // pure two-body check of the integrator (the Moon would perturb it slightly)
+    const sim = new FlightSim(smallRocket(), getDef, { moon: false });
     const r = E.radius + 300_000;
     const v = Math.sqrt(E.mu / r);
     sim.setState(0, r, -v, 0);

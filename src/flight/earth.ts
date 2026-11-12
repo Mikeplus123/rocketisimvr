@@ -319,6 +319,9 @@ const SKY_FRAG = /* glsl */ `
         // the restart signal: the grid comes back region by region (a sweep in longitude)
         float on = uCity * smoothstep(uCitySweep - 0.06, uCitySweep - 0.12, lonE);
         lit += land * (1.0 - day) * city * vec3(1.0, 0.72, 0.36) * 0.5 * on;
+        // from far away cities blur into glowing regions
+        float region = smoothstep(0.5, 0.8, vnoise(pk / 220.0 + 50.0)) * smoothstep(0.35, 0.7, vnoise(pk / 60.0 + 4.0));
+        lit += land * (1.0 - day) * region * (1.0 - w2) * vec3(1.0, 0.7, 0.32) * 0.35 * on;
         // the storm: scattered fires instead of cities
         if (uStorm > 0.0) {
           float fire = step(0.78, vnoise(pk / 45.0 + 7.0)) * smoothstep(0.5, 0.85, vnoise(pk / 6.0 + 3.0)) * w1;
@@ -450,6 +453,9 @@ export class EarthSky {
   readonly surface: THREE.WebGLCubeRenderTarget;
   readonly clouds: THREE.WebGLCubeRenderTarget;
   private uniforms: Record<string, THREE.IUniform>;
+  /** Ending shot: light the Earth from this direction instead of the real sun (local frame). */
+  sunOverride: THREE.Vector3 | null = null;
+
   /** Story look: 0 = normal Earth, 1 = the storm (muted, dark night side, fires, polar aurora). */
   setStorm(k: number): void {
     this.uniforms.uStorm.value = k;
@@ -543,7 +549,7 @@ export class EarthSky {
     u.uCAtm.value = (alt - top) * (r + Rv + top);
     const cloud = u.uCloudAlt.value as number;
     u.uCCloud.value = (alt - cloud) * (r + Rv + cloud);
-    (u.uSun.value as THREE.Vector3).copy(frame.sun);
+    (u.uSun.value as THREE.Vector3).copy(this.sunOverride ?? frame.sun);
     (u.uToEarth.value as THREE.Matrix3).copy(frame.toEarth);
     (u.uToInertial.value as THREE.Matrix3).copy(frame.toInertial);
     // the visible ground under the pad: straight below the deck
