@@ -13,8 +13,12 @@ import { setupLighting, type Lighting } from './lighting';
 import { buildMount } from './mount';
 import { buildProps } from './props';
 import { buildTerminal } from './terminal';
+import { SurfaceProbe } from './surfaces';
+import type { WalkWorld } from '../player/controller';
+import type { Surface } from '../core/storyAudio';
 
-export class World {
+export class World implements WalkWorld {
+  readonly surfaces = new SurfaceProbe();
   readonly crane: Crane;
   readonly elevator: Elevator;
   readonly lighting: Lighting;
@@ -70,6 +74,21 @@ export class World {
 
   groundAt(x: number, z: number, feetY: number): number {
     return this.elevator.groundAt(x, z, feetY);
+  }
+
+  rideDy(p: THREE.Vector3, onPlatform: boolean): number {
+    const el = this.elevator;
+    if (onPlatform || (el.lastDy !== 0 && el.inside(p.x, p.z) && Math.abs(p.y - (el.deckY() - el.lastDy)) < 0.05)) return el.lastDy;
+    return 0;
+  }
+
+  onPlatform(p: THREE.Vector3): boolean {
+    return this.elevator.standsOn(p.x, p.z, p.y);
+  }
+
+  surfaceAt(p: THREE.Vector3): Surface {
+    if (this.elevator.inside(p.x, p.z) && p.y > 0.05) return 'metal';
+    return this.surfaces.at(p, 'concrete');
   }
 
   /** Keeps the player inside the hangar and out of solid objects. */

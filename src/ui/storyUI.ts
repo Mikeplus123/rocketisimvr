@@ -24,8 +24,6 @@ export class StoryUI {
   private fade: HTMLDivElement;
   private ending: HTMLDivElement;
   private items: HTMLDivElement;
-  private stamina: HTMLDivElement;
-  private staminaFill: HTMLDivElement;
   private objective: HTMLDivElement;
   private lastTimer = '';
   private lastItems = '';
@@ -39,10 +37,8 @@ export class StoryUI {
     this.fade = el('div', 'fade-black');
     this.ending = el('div', 'overlay ending hidden');
     this.items = el('div', 'story-items hidden');
-    this.stamina = el('div', 'stamina', '<div class="fill"></div>');
-    this.staminaFill = this.stamina.querySelector('.fill') as HTMLDivElement;
     this.objective = el('div', 'objective hidden');
-    this.root.append(this.timer, this.items, this.objective, this.stamina, this.note, this.fade, this.ending);
+    this.root.append(this.timer, this.items, this.objective, this.note, this.fade, this.ending);
     parent.append(this.root);
   }
 
@@ -78,16 +74,6 @@ export class StoryUI {
       void this.objective.offsetWidth;
       this.objective.classList.add('pulse');
     }
-  }
-
-  /**
-   * Stamina line: `k` 0..1 = how much is left, `alpha` 0..1 = visibility.
-   * Shrinks from both sides toward the centre; soft orange below 25 %.
-   */
-  setStamina(k: number, alpha: number, low: boolean): void {
-    this.stamina.style.opacity = alpha.toFixed(3);
-    this.staminaFill.style.transform = `scaleX(${Math.max(0, Math.min(1, k)).toFixed(4)})`;
-    this.stamina.classList.toggle('low', low);
   }
 
   showNote(id: string): void {

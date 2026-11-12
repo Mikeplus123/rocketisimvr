@@ -136,8 +136,62 @@ export const CONFIG = {
     baseFov: 68,
     sprintFovBoost: 6,
     fovLerp: 6,
-    bobAmplitude: 0.028,
-    bobFrequency: 1.75,
+    /**
+     * Movement feel (phase 1.5). Bob is driven by distance walked, not time.
+     * Too strong? lower bob* / sway* / roll* (or the Head bob slider in Settings);
+     * too weak? raise them. Angles are in degrees.
+     */
+    feel: {
+      /** Metres per step when walking / sprinting (sets the step rhythm). */
+      stepWalk: 0.75,
+      stepSprint: 1.05,
+      /** Vertical dip per step (m). */
+      bobWalk: 0.035,
+      bobSprint: 0.06,
+      /** Sideways sway, once per two steps (m). */
+      swayWalk: 0.02,
+      swaySprint: 0.035,
+      /** Roll with the sway (deg). */
+      rollWalk: 0.4,
+      rollSprint: 0.8,
+      /** 0 = plain sine, 1 = sharp cusp at foot-down. */
+      footSharpness: 0.6,
+      /** How fast the bob fades in with speed (1/s). */
+      bobFadeIn: 7,
+      /** Time for the camera to settle back to centre after stopping (s). */
+      settleTime: 0.3,
+      /** Roll into a strafe (deg). */
+      strafeRollWalk: 1.5,
+      strafeRollSprint: 2.5,
+      /** Smoothing rate of all tilts (1/s). */
+      tiltRate: 6,
+      /** Forward pitch dip per m/s^2 of forward acceleration (deg) and its limit. */
+      pitchDip: 0.11,
+      pitchDipMax: 0.8,
+      /** Extra lean when turning fast while sprinting (deg per rad/s) and its limit. */
+      turnLean: 0.6,
+      turnLeanMax: 2.0,
+      /** How much of the bob a held part follows (0 = none, 1 = all of it). */
+      heldBobFollow: 0.45,
+    },
+    stamina: {
+      /** Seconds of continuous sprint from full. */
+      sprintSeconds: 6,
+      /** Regeneration starts this long after sprinting stops (s). */
+      regenDelay: 1,
+      /** Empty -> full while standing still (s); walking regenerates at `regenWalk` of that rate. */
+      regenSeconds: 4,
+      regenWalk: 0.55,
+      /** After running empty, sprint is locked until stamina is back to this level. */
+      resumeAt: 0.25,
+      /** Sprint speed eases out over the last part of the stamina (fraction). */
+      easeOut: 0.15,
+      /** Low-stamina colour + breathing threshold. */
+      low: 0.25,
+      breathFrom: 0.4,
+      /** The UI line fades out this long after stamina is full again (s). */
+      hideDelay: 0.8,
+    },
     maxPitch: 1.5,
     mouseSensitivity: 0.0022,
     smoothingRate: 22,

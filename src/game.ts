@@ -512,6 +512,8 @@ export class Game {
     }
 
     // HUD
+    const st = this.player.staminaUi();
+    this.hud.setStamina(st.k, this.mode === 'playing' ? st.alpha : 0, st.low);
     this.hud.setPrompt(active ? this.assembly.prompt : { text: '', tone: 'none' });
     const held = this.assembly.heldDef();
     this.hud.setSymmetry(held && (held.radialAttach || this.assembly.symmetry > 1) ? this.assembly.symmetry : null);

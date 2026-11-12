@@ -22,7 +22,11 @@ export class Hud {
   private toast: HTMLDivElement;
   private fps: HTMLDivElement;
   private resume: HTMLDivElement;
+  private stamina: HTMLDivElement;
+  private staminaFill: HTMLDivElement;
   private toastTimer = 0;
+  private mini!: HTMLDivElement;
+  private lastStamina = '';
   private lastPrompt = '';
   private hintTimer: number | undefined;
 
@@ -60,7 +64,10 @@ export class Hud {
     this.fps = el('div', 'fps panel hidden');
     this.resume = el('div', 'resume hidden', 'CLICK TO RESUME');
 
-    this.root.append(this.cross, this.creditBox, mini, this.sym, this.hint, this.toast, this.fps, this.resume);
+    this.stamina = el('div', 'stamina', '<div class="fill"></div>');
+    this.staminaFill = this.stamina.querySelector('.fill') as HTMLDivElement;
+    this.root.append(this.cross, this.creditBox, mini, this.sym, this.hint, this.toast, this.fps, this.resume, this.stamina);
+    this.mini = mini;
     parent.append(this.root);
 
     bus.on('credits-changed', () => this.updateCredits(true));
@@ -74,6 +81,24 @@ export class Hud {
     this.hint.innerHTML = story
       ? '<kbd>WASD</kbd> move &nbsp; <kbd>Shift</kbd> sprint &nbsp; <kbd>E</kbd> use / pick up &nbsp; <kbd>F</kbd> flashlight &nbsp; <kbd>Esc</kbd> menu'
       : '<kbd>WASD</kbd> move &nbsp; <kbd>E</kbd> use / pick up / drop &nbsp; <kbd>Click</kbd> attach / press button &nbsp; <kbd>R</kbd> detach &nbsp; <kbd>Wheel</kbd> rotate &nbsp; <kbd>Q</kbd> symmetry &nbsp; <kbd>Esc</kbd> menu';
+  }
+
+  /**
+   * Stamina line: `k` 0..1 = how much is left, `alpha` 0..1 = visibility.
+   * Shrinks from both sides toward the centre; soft orange when low.
+   */
+  setStamina(k: number, alpha: number, low: boolean): void {
+    const key = `${k.toFixed(3)}|${alpha.toFixed(2)}|${low}`;
+    if (key === this.lastStamina) return;
+    this.lastStamina = key;
+    this.stamina.style.opacity = alpha.toFixed(2);
+    this.staminaFill.style.transform = `scaleX(${Math.max(0, Math.min(1, k)).toFixed(3)})`;
+    this.stamina.classList.toggle('low', low);
+  }
+
+  /** The mini stats panel (hidden in the dark story areas until the board is powered). */
+  setMiniVisible(v: boolean): void {
+    this.mini.classList.toggle('hidden', !v);
   }
 
   setVisible(v: boolean): void {
