@@ -11,6 +11,7 @@ export class AudioSystem {
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private ambientStarted = false;
+  private ambientOut: GainNode | null = null;
   private elevatorGain: GainNode | null = null;
   private elevatorOsc: OscillatorNode | null = null;
 
@@ -175,6 +176,7 @@ export class AudioSystem {
     const out = this.ctx.createGain();
     out.gain.value = level;
     out.connect(this.master);
+    this.ambientOut = out;
 
     for (const [freq, g] of [[55, 0.5], [110.4, 0.16], [164.2, 0.05]] as const) {
       const osc = this.ctx.createOscillator();
@@ -224,6 +226,182 @@ export class AudioSystem {
     const t = this.ctx.currentTime;
     this.elevatorGain.gain.setTargetAtTime(Math.pow(l, 0.7) * 0.075, t, 0.12);
     this.elevatorOsc.frequency.setTargetAtTime(48 + l * 22, t, 0.15);
+  }
+
+  /** The hangar hum is silent while the rocket is out flying. */
+  ambientMute(muted: boolean): void {
+    if (this.ambientOut && this.ctx) this.ambientOut.gain.setTargetAtTime(muted ? 0 : CONFIG.audio.ambientLevel, this.ctx.currentTime, 0.3);
+  }
+
+  // ----------------------------------------------------------------- flight
+  private flight: {
+    roar: GainNode; roarLp: BiquadFilterNode; crackle: GainNode; rumble: GainNode; wind: GainNode; windBp: BiquadFilterNode;
+    sources: AudioScheduledSourceNode[]; out: GainNode;
+  } | null = null;
+
+  /** Starts the (silent) engine / wind loops; `flightUpdate` drives their levels. */
+  flightStart(): void {
+    if (!this.ctx || !this.master || !this.noise || this.flight) return;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 1;
+    out.connect(this.master);
+    const sources: AudioScheduledSourceNode[] = [];
+    const noiseSrc = (offset: number) => {
+      const s = ctx.createBufferSource();
+      s.buffer = this.noise;
+      s.loop = true;
+      s.start(0, offset);
+      sources.push(s);
+      return s;
+    };
+    // deep roar: low-passed noise
+    const roarLp = ctx.createBiquadFilter();
+    roarLp.type = 'lowpass';
+    roarLp.frequency.value = 200;
+    roarLp.Q.value = 0.4;
+    const roar = ctx.createGain();
+    roar.gain.value = 0;
+    noiseSrc(0).connect(roarLp).connect(roar).connect(out);
+    // crackle: mid noise chopped by a random stepped envelope (the tearing sound near the pad)
+    const len = Math.floor(ctx.sampleRate * 3);
+    const env = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = env.getChannelData(0);
+    let level = 0;
+    let hold = 0;
+    for (let i = 0; i < len; i++) {
+      if (hold-- <= 0) {
+        level = Math.random() < 0.55 ? Math.random() ** 2.2 : 0;
+        hold = Math.floor(ctx.sampleRate * (0.004 + Math.random() * 0.02));
+      }
+      d[i] = (Math.random() * 2 - 1) * level;
+    }
+    const cs = ctx.createBufferSource();
+    cs.buffer = env;
+    cs.loop = true;
+    cs.start();
+    sources.push(cs);
+    const cbp = ctx.createBiquadFilter();
+    cbp.type = 'bandpass';
+    cbp.frequency.value = 900;
+    cbp.Q.value = 0.5;
+    const crackle = ctx.createGain();
+    crackle.gain.value = 0;
+    cs.connect(cbp).connect(crackle).connect(out);
+    // cabin rumble: what travels through the structure, even in vacuum
+    const rlp = ctx.createBiquadFilter();
+    rlp.type = 'lowpass';
+    rlp.frequency.value = 70;
+    const rumble = ctx.createGain();
+    rumble.gain.value = 0;
+    noiseSrc(0.7).connect(rlp).connect(rumble).connect(out);
+    // air rushing past
+    const windBp = ctx.createBiquadFilter();
+    windBp.type = 'bandpass';
+    windBp.frequency.value = 700;
+    windBp.Q.value = 0.6;
+    const wind = ctx.createGain();
+    wind.gain.value = 0;
+    noiseSrc(1.3).connect(windBp).connect(wind).connect(out);
+    this.flight = { roar, roarLp, crackle, rumble, wind, windBp, sources, out };
+  }
+
+  /**
+   * @param power engine output 0..1 (thrust relative to the biggest this rocket had)
+   * @param air   how much air carries sound, 0 (vacuum) .. 1 (sea level)
+   * @param near  0..1: how close to the ground / pad (crackle)
+   * @param q     dynamic pressure 0..1 (wind noise)
+   * @param size  0..1 engine size (bigger = deeper)
+   */
+  flightUpdate(power: number, air: number, near: number, q: number, size: number): void {
+    const f = this.flight;
+    if (!f || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const p = Math.max(0, Math.min(1, power));
+    const loud = 0.25 + 0.75 * size;
+    f.roar.gain.setTargetAtTime(Math.pow(p, 0.7) * air * 0.85 * loud, t, 0.08);
+    f.roarLp.frequency.setTargetAtTime(90 + (420 - 200 * size) * (0.3 + 0.7 * air) * (0.4 + 0.6 * p), t, 0.1);
+    f.crackle.gain.setTargetAtTime(Math.pow(p, 0.8) * air * air * near * 0.5 * loud, t, 0.08);
+    f.rumble.gain.setTargetAtTime(Math.pow(p, 0.6) * 0.5 * loud, t, 0.1);
+    f.wind.gain.setTargetAtTime(Math.min(1, q) * 0.22, t, 0.15);
+    f.windBp.frequency.setTargetAtTime(500 + 1100 * Math.min(1, q), t, 0.2);
+  }
+
+  /** Fade everything out (pause) or back in. */
+  flightMute(muted: boolean): void {
+    if (this.flight && this.ctx) this.flight.out.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.08);
+  }
+
+  flightStop(): void {
+    const f = this.flight;
+    if (!f || !this.ctx) return;
+    this.flight = null;
+    f.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
+    window.setTimeout(() => {
+      f.sources.forEach((s) => {
+        try {
+          s.stop();
+        } catch {
+          /* already stopped */
+        }
+      });
+      f.out.disconnect();
+    }, 500);
+  }
+
+  /** Soft mission-control beep before a callout. */
+  callout(tone: 'info' | 'good' | 'warn' | 'bad' = 'info'): void {
+    if (tone === 'bad') {
+      this.tone('square', 520, 500, 0.12, 0.05);
+      this.tone('square', 390, 380, 0.2, 0.05, 0.14);
+    } else if (tone === 'warn') {
+      this.tone('sine', 760, 760, 0.09, 0.07);
+      this.tone('sine', 760, 760, 0.09, 0.07, 0.14);
+    } else if (tone === 'good') {
+      this.tone('sine', 660, 660, 0.1, 0.07);
+      this.tone('sine', 990, 990, 0.18, 0.07, 0.1);
+    } else {
+      this.tone('sine', 880, 880, 0.07, 0.06);
+    }
+  }
+
+  /** Countdown tick (last = lift-off). */
+  countTick(last = false): void {
+    this.tone('sine', last ? 1320 : 880, last ? 1320 : 880, last ? 0.5 : 0.08, 0.08);
+  }
+
+  /** Explosive bolts letting go of a stage. */
+  bang(size = 0.5, air = 1): void {
+    const a = 0.25 + 0.75 * air;
+    this.burst(1800, 0.7, 0.07, 0.5 * a);
+    this.tone('sine', 150 - size * 60, 38, 0.35, 0.6 * (0.4 + 0.6 * a));
+    this.burst(260, 0.8, 0.3, 0.3 * a, 0.02, 'lowpass');
+  }
+
+  /** The airframe groaning under load. */
+  creak(level = 0.5): void {
+    const f = 140 + Math.random() * 260;
+    this.tone('sawtooth', f, f * (0.7 + Math.random() * 0.5), 0.18 + Math.random() * 0.25, 0.035 * (0.5 + level));
+    this.burst(f * 6, 6, 0.08, 0.03 * (0.5 + level), 0.03);
+  }
+
+  /** Master-caution style warning tone (stress / heat). */
+  warning(high = false): void {
+    this.tone('square', high ? 1040 : 820, high ? 1040 : 820, 0.11, 0.035);
+    this.tone('square', high ? 780 : 620, high ? 780 : 620, 0.11, 0.035, 0.14);
+  }
+
+  explosion(air = 1): void {
+    const a = 0.3 + 0.7 * air;
+    this.burst(180, 0.5, 1.6, 0.9 * a, 0, 'lowpass');
+    this.burst(900, 0.6, 0.5, 0.5 * a);
+    this.tone('sine', 90, 24, 1.2, 0.8 * a);
+  }
+
+  /** Heavy machinery: hangar doors, the crawler. */
+  rumbleShort(dur = 2): void {
+    this.burst(120, 0.6, dur, 0.16, 0, 'lowpass');
+    this.tone('sawtooth', 48, 42, dur, 0.04);
   }
 
   /** Soft clunk of the lift brakes engaging. */

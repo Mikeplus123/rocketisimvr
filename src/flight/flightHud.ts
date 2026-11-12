@@ -47,6 +47,8 @@ export interface HudExtras {
   advanced: boolean;
   prograde: boolean;
   autopilot: boolean;
+  /** Seconds shown on the clock (negative during the countdown). */
+  clock: number;
 }
 
 export class FlightHud {
@@ -128,7 +130,8 @@ export class FlightHud {
       </div>
       <div class="f-flash" data-k="flash"></div>
       <div class="f-caption" data-k="caption"></div>
-      <div class="f-hint panel" data-k="hint"></div>`;
+      <div class="f-hint panel" data-k="hint"></div>
+      <div class="fps panel hidden" data-k="fps"></div>`;
     parent.append(this.root);
     const q = (k: string) => this.root.querySelector(`[data-k="${k}"]`) as HTMLElement;
     this.clock = q('clock');
@@ -185,6 +188,12 @@ export class FlightHud {
     this.hint.classList.toggle('hidden', !html);
     this.hint.classList.remove('fade');
     if (fadeAfter > 0) window.setTimeout(() => this.hint.classList.add('fade'), fadeAfter * 1000);
+  }
+
+  setFps(text: string | null): void {
+    const n = this.root.querySelector('[data-k="fps"]') as HTMLElement;
+    n.classList.toggle('hidden', text === null);
+    if (text !== null) n.textContent = text;
   }
 
   setCaption(text: string): void {
@@ -255,7 +264,7 @@ export class FlightHud {
       this.cardTimer = 11;
     }
 
-    setText(this.clock, fmtClock(sim.phase === 'flight' || sim.phase === 'ended' ? sim.met : 0));
+    setText(this.clock, fmtClock(x.clock));
     setText(this.warp, x.warp > 1 ? `${x.warp}x` : x.warpRequest > 1 ? `1x (max here)` : '1x');
     this.warp.classList.toggle('on', x.warp > 1);
     setText(this.cam, x.autopilot ? `${x.camera} · AUTOPILOT` : x.camera);
@@ -460,6 +469,7 @@ export class FlightHud {
     if (x.advanced && sim.phase === 'flight' && sim.liftedOff && !sim.inOrbit) {
       const o = sim.orbit;
       if (sim.alt < 900) guide = 'GUIDANCE: straight up until 1 km';
+      else if (sim.guidance() > 89) guide = 'GUIDANCE: straight up';
       else if (o.apoAlt < 150_000 || sim.altCom < 30_000) guide = `GUIDANCE: tilt to ${Math.round(sim.guidance())}° (green arc)`;
       else if (sim.vVert > 0 && o.timeToApo > 25 && sim.altCom > E.spaceAlt) guide = `GUIDANCE: cut engines [X], coast - apoapsis in ${Math.round(o.timeToApo)} s`;
       else guide = 'GUIDANCE: nose on the horizon, full throttle until periapsis > 140 km';
@@ -485,7 +495,8 @@ export class FlightHud {
     const rot = Math.PI / 2 - sim.theta;
     const cr = Math.cos(rot);
     const sr = Math.sin(rot);
-    const tx = (x: number, y: number) => cx + (x * cr - y * sr) * k;
+    // mirrored: east (the direction of flight) runs to the right, like in the 3D view and the map
+    const tx = (x: number, y: number) => cx - (x * cr - y * sr) * k;
     const ty = (x: number, y: number) => cy - (x * sr + y * cr) * k;
     // Earth + air
     c.fillStyle = 'rgba(30, 90, 150, 0.9)';

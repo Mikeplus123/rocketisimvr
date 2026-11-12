@@ -89,15 +89,6 @@ export function buildEnvironment(): THREE.Group {
   }
   b.add('distantGrey', xform(box(1.0, 26, 1.0), { x: -24, y: 124, z: pz }));
   for (const y of [40, 66, 88]) b.add('distantGrey', xform(box(20, 2, 3), { x: -12, y, z: pz }));
-  // a rocket waiting on the pad
-  b.add('distantOrange', xform(cyl(4.2, 4.2, 62, 20), { y: 9 + 33, z: pz }));
-  b.add('distantWhite', xform(cyl(2.6, 4.2, 9, 20), { y: 9 + 68.5, z: pz }));
-  b.add('distantWhite', xform(cyl(2.6, 2.6, 14, 20), { y: 9 + 80, z: pz }));
-  b.add('distantWhite', xform(new THREE.ConeGeometry(2.6, 9, 20), { y: 9 + 91.5, z: pz }));
-  for (const sx of [-1, 1]) {
-    b.add('distantWhite', xform(cyl(1.9, 1.9, 50, 14), { x: sx * 6.2, y: 9 + 26, z: pz }));
-    b.add('distantWhite', xform(new THREE.ConeGeometry(1.9, 6, 14), { x: sx * 6.2, y: 9 + 54, z: pz }));
-  }
   // lightning masts
   for (const [dx, dz] of [[-70, -60], [70, -60], [0, 80]]) {
     b.add('distantGrey', xform(cyl(0.7, 1.6, 150, 8), { x: dx, y: 75, z: pz + dz }));

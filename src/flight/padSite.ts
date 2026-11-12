@@ -87,7 +87,7 @@ export function buildPadSite(rocketHeight: number, rocketRadius: number): PadSit
   for (const z of [-6.5, 6.5]) s.add('padConcrete', xform(box(2.2, GROUND_DROP - 3, 2.2), { x: -9.6, y: G + (GROUND_DROP - 3) / 2, z }));
   // lightning masts with catenary wires
   const mastH = Math.max(80, rocketHeight + 55);
-  const masts: Array<[number, number]> = [[-62, -58], [66, -52], [4, 78]];
+  const masts: Array<[number, number]> = [[-62, -58], [66, -52], [-58, 74]];
   for (const [x, z] of masts) {
     s.add('distantGrey', xform(cyl(0.5, 1.5, mastH, 10), { x, y: G + mastH / 2, z }));
     s.add('distantWhite', xform(cyl(0.12, 0.3, 14, 6), { x, y: G + mastH + 7, z }));

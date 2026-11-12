@@ -59,12 +59,13 @@ export class FlightScene {
   private fire = new ParticleSystem(320, true);
   private sun = new THREE.DirectionalLight(0xfff4e2, 3.0);
   private hemi = new THREE.HemisphereLight(0xbfd9ff, 0x8a8370, 1.4);
-  private padGlow = new THREE.PointLight(0xffb060, 0, 900, 1.2);
+  private padGlow = new THREE.PointLight(0xffb060, 0, 320, 1.6);
   private emitAcc = new Map<string, number>();
   private groundAcc = 0;
   private ventAcc = 0;
   private glowAcc = 0;
   private shadows = true;
+  private frameNo = 0;
   rocketLength = 10;
   rocketRadius = 1;
   /** Layout height of the control part (onboard camera mount). */
@@ -104,8 +105,13 @@ export class FlightScene {
     this.scene.add(this.local.mesh, this.fire.mesh);
   }
 
-  setShadows(on: boolean): void {
+  setShadows(on: boolean, mapSize = 2048): void {
     this.shadows = on;
+    if (this.sun.shadow.mapSize.x !== mapSize) {
+      this.sun.shadow.mapSize.set(mapSize, mapSize);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
   }
 
   // ---------------------------------------------------------------- build
@@ -145,7 +151,7 @@ export class FlightScene {
     const v = sim.vehicle;
     const r = Math.sqrt(v.refArea / Math.PI) || 1;
     const len = Math.max(4, r * 5);
-    this.cone.place(r * 1.6, v.maxY - Math.min(v.length * 0.3, len * 0.9) - len / 2, len);
+    this.cone.place(r * 1.25, v.maxY - Math.min(v.length * 0.22, len * 0.7) - len / 2, len);
   }
 
   private clear(): void {
@@ -232,17 +238,20 @@ export class FlightScene {
     const horizon = THREE.MathUtils.smoothstep(frame.sun.y, -0.05, 0.25);
     const lowAir = Math.exp(-sim.altCom / 9000);
     // warm and soft at the ground, hard white in space, dark in Earth's shadow
-    this.sun.intensity = 3.1 * frame.sunlight * (lowAir * horizon + (1 - lowAir));
+    this.sun.intensity = (2.0 + 0.7 * (1 - lowAir)) * frame.sunlight * (lowAir * horizon + (1 - lowAir));
     this.sun.color.setRGB(1, 0.955 - 0.03 * lowAir, 0.88 - 0.06 * lowAir);
     this.sun.castShadow = this.shadows && sim.altCom < 4000 && !this.gone;
+    // the shadow pass draws the whole rocket again: every other frame is plenty
+    this.sun.shadow.autoUpdate = false;
+    if (this.frameNo++ % 2 === 0) this.sun.shadow.needsUpdate = true;
     const sky = this.earth.skyBrightness;
-    this.hemi.intensity = 0.16 + 1.5 * sky + 0.28 * (1 - lowAir) * day;
+    this.hemi.intensity = 0.14 + 0.95 * sky + 0.28 * (1 - lowAir) * day;
     this.hemi.color.setRGB(0.75, 0.85, 1.0);
     // from space the "ground" light is the blue-white Earth below
     this.hemi.groundColor.setRGB(0.54 - 0.26 * (1 - lowAir), 0.51 - 0.1 * (1 - lowAir), 0.44 + 0.3 * (1 - lowAir));
-    this.scene.environmentIntensity = 0.16 + 0.42 * sky;
+    this.scene.environmentIntensity = 0.16 + 0.3 * sky;
     const glow = sim.alt < 1500 && !this.gone ? Math.min(1, thrustLight / 1.5e6) * (1 - sim.alt / 1500) : 0;
-    this.padGlow.intensity = glow * 220000 * (0.85 + 0.15 * Math.sin(visualTime * 47));
+    this.padGlow.intensity = glow * 9000 * (0.85 + 0.15 * Math.sin(visualTime * 47));
     this.root.localToWorld(this.padGlow.position.set(0, sim.vehicle.minY - sim.vehicle.comY - 6, 0));
   }
 
@@ -461,15 +470,15 @@ export class FlightScene {
       if (onGround) out.y = Math.abs(out.y) + rnd(4, 18);
       this.fragments.push({ obj: g, vel: out, spin: new THREE.Vector3(rnd(-3, 3), rnd(-3, 3), rnd(-3, 3)) });
     }
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < 46; i++) {
       const d = new THREE.Vector3(rnd(-1, 1), rnd(onGround ? 0 : -1, 1), rnd(-1, 1)).normalize();
       const sp = rnd(6, 42);
       const at = d.clone().multiplyScalar(rnd(0, size * 0.5));
       at.y += rnd(-size * 0.4, size * 0.4);
       this.fire.emit({
         x: at.x, y: at.y, z: at.z, vx: d.x * sp, vy: d.y * sp + 4, vz: d.z * sp,
-        life: rnd(0.7, 1.9), size0: size * 0.5, size1: size * rnd(1.4, 2.6),
-        r0: 5, g0: 3.2, b0: 1.4, r1: 1.4, g1: 0.35, b1: 0.08, alpha: 0.95, fadeIn: 0.03, drag: 1.6,
+        life: rnd(0.6, 1.7), size0: size * 0.3, size1: size * rnd(0.8, 1.5),
+        r0: 1.9, g0: 1.0, b0: 0.35, r1: 0.9, g1: 0.2, b1: 0.04, alpha: 0.5, fadeIn: 0.03, drag: 1.6,
       });
     }
     const dense = sim.airDensity / SEA_LEVEL_DENSITY > 0.002;
@@ -479,8 +488,8 @@ export class FlightScene {
       const g = rnd(0.12, 0.3);
       this.local.emit({
         x: d.x * size * 0.3, y: d.y * size * 0.3, z: d.z * size * 0.3, vx: d.x * sp, vy: d.y * sp + 3, vz: d.z * sp,
-        life: rnd(2.5, 6), size0: size * 0.6, size1: size * rnd(2.2, 4),
-        r0: 0.9, g0: 0.5, b0: 0.2, r1: g, g1: g, b1: g, alpha: 0.75, fadeIn: 0.12, drag: 0.9, rise: 1.5,
+        life: rnd(2.5, 6), size0: size * 0.4, size1: size * rnd(1.4, 2.6),
+        r0: 0.8, g0: 0.42, b0: 0.16, r1: g, g1: g, b1: g, alpha: 0.7, fadeIn: 0.12, drag: 0.9, rise: 1.5,
       });
     }
     this.cone.update(1, 0, 0, 0, 0);

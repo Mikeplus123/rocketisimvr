@@ -216,7 +216,7 @@ export function analyzeFlight(sim: FlightSim, hangar: RocketStats): Debrief {
     { label: 'Max stress', value: pct(Math.min(9.99, s.maxStress)), tone: maxQTone },
     { label: 'Max heat', value: pct(Math.min(9.99, s.maxHeat)), tone: s.maxHeat >= 1 ? 'bad' : s.maxHeat > 0.75 ? 'warn' : 'good' },
     { label: 'Max acceleration', value: `${s.maxG.toFixed(1)} g` },
-    { label: 'Delta-v used / available', value: `${ms(s.dvUsed)} / ${ms(hangar.totalDeltaV)}` },
+    { label: 'Delta-v used / total', value: `${ms(s.dvUsed)} / ${ms(hangar.totalDeltaV)}` },
     { label: 'Lost to gravity', value: ms(s.gravityLoss), tone: s.gravityLoss > 1900 ? 'warn' : undefined },
     { label: 'Lost to air drag', value: ms(s.dragLoss) },
     { label: 'Lost to steering', value: ms(s.steeringLoss), tone: s.steeringLoss > 900 ? 'warn' : undefined },

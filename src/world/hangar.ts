@@ -270,9 +270,50 @@ export class Crane {
   }
 }
 
+/** Two sliding door leaves outside the door frame. They stand partly open while building. */
+export class HangarDoors {
+  readonly group = new THREE.Group();
+  private leaves: THREE.Group[] = [];
+  /** 0 = building position (gap of CONFIG.world.doorGap), 1 = fully open. */
+  open = 0;
+
+  constructor() {
+    const half = H.doorWidth / 2;
+    for (const sx of [-1, 1]) {
+      const b = new GeoBatch();
+      b.add('wall', tileUV(xform(box(half, H.doorHeight, 0.5), { y: H.doorHeight / 2 }), half / 4, H.doorHeight / 4));
+      b.add('wallBase', xform(box(half + 0.04, 2.2, 0.56), { y: 1.1 }));
+      b.add('yellow', xform(box(half + 0.04, 0.14, 0.58), { y: 2.3 }));
+      for (let i = 0; i <= 4; i++) b.add('beamDark', xform(box(0.5, H.doorHeight, 0.62), { x: -half / 2 + (half * i) / 4, y: H.doorHeight / 2 }));
+      for (const y of [0.3, H.doorHeight / 3, (H.doorHeight * 2) / 3, H.doorHeight - 0.3]) b.add('beamDark', xform(box(half, 0.5, 0.62), { y }));
+      b.add('hazard', tileUV(xform(box(0.5, H.doorHeight, 0.66), { x: (-sx * half) / 2, y: H.doorHeight / 2 }), 1, 30));
+      const leaf = b.build(worldMaterial, false);
+      leaf.traverse((o) => (o.receiveShadow = true));
+      leaf.position.z = L + 1.15;
+      this.leaves.push(leaf);
+      this.group.add(leaf);
+    }
+    // top rail the leaves hang from, reaching past the building on both sides
+    const rail = new GeoBatch();
+    rail.add('beamDark', xform(box(H.doorWidth * 2 + 4, 0.9, 0.9), { y: H.doorHeight + 0.2, z: L + 1.15 }));
+    for (const sx of [-1, 1]) rail.add('beam', xform(box(0.8, H.doorHeight + 0.6, 0.8), { x: sx * (H.doorWidth + 1.6), y: (H.doorHeight + 0.6) / 2, z: L + 1.15 }));
+    this.group.add(rail.build(worldMaterial, false));
+    this.set(0);
+  }
+
+  set(open: number): void {
+    this.open = Math.min(1, Math.max(0, open));
+    const half = H.doorWidth / 2;
+    const gap = CONFIG.world.doorGap + (H.doorWidth - CONFIG.world.doorGap) * this.open;
+    this.leaves[0].position.x = -(gap / 2 + half / 2);
+    this.leaves[1].position.x = gap / 2 + half / 2;
+  }
+}
+
 export interface Hangar {
   group: THREE.Group;
   crane: Crane;
+  doors: HangarDoors;
 }
 
 export function buildHangar(): Hangar {
@@ -303,7 +344,9 @@ export function buildHangar(): Hangar {
 
   const crane = new Crane();
   group.add(crane.group);
-  return { group, crane };
+  const doors = new HangarDoors();
+  group.add(doors.group);
+  return { group, crane, doors };
 }
 
 export const HANGAR_BOUNDS = { W, L, HT };

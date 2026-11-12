@@ -7,7 +7,8 @@ import type { InteractionSystem } from '../player/interaction';
 import { boxAt, resolveBox, resolveCircle, type BoxCollider, type CircleCollider } from './colliders';
 import { Elevator } from './elevator';
 import { buildEnvironment } from './environment';
-import { buildHangar, type Crane } from './hangar';
+import { buildHangar, type Crane, type HangarDoors } from './hangar';
+import { LaunchConsole } from './launchConsole';
 import { setupLighting, type Lighting } from './lighting';
 import { buildMount } from './mount';
 import { buildProps } from './props';
@@ -17,20 +18,28 @@ export class World {
   readonly crane: Crane;
   readonly elevator: Elevator;
   readonly lighting: Lighting;
+  readonly doors: HangarDoors;
+  readonly mount: THREE.Group;
+  readonly launchConsole: LaunchConsole;
   private colliders: BoxCollider[] = [];
   private solidCache: Solid[] | null = null;
   /** Extra round obstacles (loose parts) near the given feet height. */
   circles: (feetY: number) => CircleCollider[] = () => [];
 
-  constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, interaction: InteractionSystem, onOpenShop: () => void) {
+  constructor(
+    scene: THREE.Scene, renderer: THREE.WebGLRenderer, interaction: InteractionSystem,
+    onOpenShop: () => void, onLaunch: () => void,
+  ) {
     this.lighting = setupLighting(scene, renderer);
     scene.add(buildEnvironment());
 
     const hangar = buildHangar();
     this.crane = hangar.crane;
+    this.doors = hangar.doors;
     scene.add(hangar.group);
 
-    scene.add(buildMount());
+    this.mount = buildMount();
+    scene.add(this.mount);
     const m = CONFIG.world.mount;
     this.colliders.push(boxAt(m.x, m.z, m.size + 0.2, m.size + 0.2, m.height));
 
@@ -47,6 +56,12 @@ export class World {
     interaction.add(terminal.interactable);
     const t = CONFIG.world.terminal;
     this.colliders.push(boxAt(t.x, t.z, 1.5, 1.3, 1.6));
+
+    this.launchConsole = new LaunchConsole(onLaunch);
+    scene.add(this.launchConsole.group);
+    interaction.add(this.launchConsole.interactable);
+    const lc = CONFIG.world.launchConsole;
+    this.colliders.push(boxAt(lc.x, lc.z, 1.5, 1.3, 1.6));
   }
 
   applyQuality(q: Quality): void {
@@ -87,7 +102,7 @@ export class World {
       for (const c of this.circles(feetY)) resolveCircle(p, r, c);
     }
     p.x = Math.min(H.halfWidth - 0.7, Math.max(-H.halfWidth + 0.7, p.x));
-    const inDoor = Math.abs(p.x) < H.doorWidth / 2 - 0.9;
+    const inDoor = Math.abs(p.x) < CONFIG.world.doorGap / 2 - 0.9;
     p.z = Math.min(inDoor ? H.halfLength + 5 : H.halfLength - 0.7, Math.max(-H.halfLength + 0.7, p.z));
   }
 

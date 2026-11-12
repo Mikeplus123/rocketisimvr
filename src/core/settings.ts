@@ -9,6 +9,8 @@ export interface Settings {
   mouseSmoothing: boolean;
   /** 0 .. 1 */
   volume: number;
+  /** First-time learning cards in flight. */
+  learningCards: boolean;
 }
 
 const KEY = 'rocketsim.settings.v1';
@@ -18,6 +20,7 @@ const DEFAULTS: Settings = {
   sensitivity: 1,
   mouseSmoothing: true,
   volume: CONFIG.audio.masterVolume,
+  learningCards: true,
 };
 
 function load(): Settings {

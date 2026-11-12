@@ -1,4 +1,5 @@
 import './ui/styles.css';
+import './ui/flight.css';
 import { Game } from './game';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;

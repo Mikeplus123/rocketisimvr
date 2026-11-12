@@ -23,14 +23,15 @@ export class FlightCameras {
   yaw = 0.42;
   pitch = 0.1;
   dist = 60;
-  private yawT = 0.42;
-  private pitchT = 0.1;
-  private distT = 60;
+  yawT = 0.42;
+  pitchT = 0.1;
+  distT = 60;
   private fov = 55;
   private lag = new THREE.Vector3();
   /** Ground camera position in the pad frame. */
   readonly groundPos = new THREE.Vector3(70, -GROUND_DROP + 1.7, 250);
   private time = 0;
+  private lastMode: CamMode | null = null;
 
   /** Sensible chase distance for a rocket of this size. */
   fit(length: number): void {
@@ -84,9 +85,11 @@ export class FlightCameras {
       shakeScale = THREE.MathUtils.clamp(this.dist / 80, 0.35, 2.5);
     } else if (this.mode === 'onboard') {
       // on the south side of the body, looking down the rocket; "up" = the side facing space
+      // bolted to the side that faces space once the rocket has leaned over, looking back down
+      // the body: the stage runs along the bottom of the picture with the Earth behind it
       const r = fs.mountR;
-      fs.bodyPoint(0.15 * r, fs.mountY + 0.6, r + 0.42, _p);
-      fs.bodyPoint(0.55 * r, fs.mountY - Math.max(9, len * 0.7), r * 0.2, _t);
+      fs.bodyPoint(-(r + 0.7), fs.mountY + 0.4, 0, _p);
+      fs.bodyPoint(-(r + 3.2), fs.mountY - 12, 0, _t);
       _up.set(-1, 0, 0).transformDirection(fs.body.matrixWorld);
       cam.position.copy(_p);
       cam.up.copy(_up);
@@ -108,6 +111,11 @@ export class FlightCameras {
       shakeScale = Math.max(0.08, fov / 55) * 0.6;
     }
 
+    // a new camera starts with its own lens instead of zooming over from the last one
+    if (this.lastMode !== this.mode) {
+      this.lastMode = this.mode;
+      this.fov = fov;
+    }
     this.fov += (fov - this.fov) * (1 - Math.exp(-(this.mode === 'ground' ? 3 : 8) * dt));
     if (Math.abs(cam.fov - this.fov) > 0.005) {
       cam.fov = this.fov;

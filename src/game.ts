@@ -25,6 +25,9 @@ import { renderPartIcons } from './parts/icons';
 import { warmUpParts } from './parts/partFactory';
 import { PlayerController } from './player/controller';
 import { InteractionSystem } from './player/interaction';
+import { FlightMode } from './flight/flightMode';
+import type { CamMode } from './flight/cameras';
+import { launchCheck } from './sim/launchCheck';
 import { computeStats, emptyStats, type RocketStats } from './sim/stats';
 import { Hud } from './ui/hud';
 import { Menus } from './ui/menus';
@@ -32,7 +35,7 @@ import { ShopUI } from './ui/shopUI';
 import { WallDisplay } from './ui/wallDisplay';
 import { World } from './world/world';
 
-export type Mode = 'menu' | 'playing' | 'shop' | 'paused';
+export type Mode = 'menu' | 'playing' | 'shop' | 'paused' | 'flight';
 
 export class Game {
   mode: Mode = 'menu';
@@ -61,6 +64,9 @@ export class Game {
   private quality = settings.quality;
   private timeScale = 1;
   private auditTimer = 0;
+  /** Created on the first launch (it generates the Earth textures). */
+  private flightMode: FlightMode | null = null;
+  private pausedFrom: 'playing' | 'flight' = 'playing';
   private readonly debug = new URLSearchParams(location.search).has('debug');
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
@@ -70,7 +76,7 @@ export class Game {
     const { scene, camera, renderer } = this.render;
 
     this.interaction = new InteractionSystem(camera);
-    this.world = new World(scene, renderer, this.interaction, () => this.openShop());
+    this.world = new World(scene, renderer, this.interaction, () => this.openShop(), () => this.launch());
     this.world.circles = (feetY) => this.life.playerObstacles(feetY);
     this.views = new PartViews(scene);
     this.interaction.partTargets = () => this.views.pickTargets();
@@ -100,6 +106,18 @@ export class Game {
       onContinue: () => this.continueGame(),
       onResume: () => this.resume(),
       onQuit: () => this.quitToMenu(),
+      onRestartFlight: () => {
+        this.resume();
+        this.flightMode?.retry();
+      },
+      onEndFlight: () => {
+        this.resume();
+        this.flightMode?.endFlight();
+      },
+      onReturnToHangar: () => {
+        this.resume();
+        this.flightMode?.exit();
+      },
     });
 
     this.render.onQualityChange((q) => this.world.applyQuality(q));
@@ -138,11 +156,13 @@ export class Game {
       }
     });
     this.input.onLockChange((locked) => {
-      if (!locked && this.mode === 'playing') this.pause();
+      if (locked) return;
+      if (this.mode === 'playing') this.pause();
+      else if (this.mode === 'flight' && this.flightMode?.wantsLock) this.pause();
     });
     canvas.addEventListener('click', () => {
       audio.ensure();
-      if (this.mode === 'playing' && !this.input.locked) void this.input.requestLock();
+      if ((this.mode === 'playing' || (this.mode === 'flight' && this.flightMode?.wantsLock)) && !this.input.locked) void this.input.requestLock();
     });
     window.addEventListener('keydown', (e) => {
       audio.ensure();
@@ -152,6 +172,7 @@ export class Game {
         if (!this.menus.back()) this.resume();
       } else if (this.mode === 'menu') this.menus.back();
       else if (this.mode === 'playing') this.pause();
+      else if (this.mode === 'flight' && this.flightMode?.wantsLock) this.pause();
     });
     window.addEventListener('beforeunload', () => {
       if (this.mode !== 'menu') this.save();
@@ -162,6 +183,7 @@ export class Game {
     this.stats = computeStats(store.state.rocket, getDef);
     this.wall.render(this.stats);
     this.hud.setStats(this.stats);
+    this.world.launchConsole.set(launchCheck(this.stats));
   }
 
   // ------------------------------------------------------------- state
@@ -246,7 +268,16 @@ export class Game {
   }
 
   pause(): void {
+    if (this.mode === 'flight') {
+      this.pausedFrom = 'flight';
+      this.mode = 'paused';
+      this.input.exitLock();
+      this.flightMode?.setPaused(true);
+      this.menus.showPause('flight');
+      return;
+    }
     if (this.mode !== 'playing') return;
+    this.pausedFrom = 'playing';
     this.mode = 'paused';
     this.input.exitLock();
     this.menus.showPause();
@@ -256,8 +287,93 @@ export class Game {
   resume(): void {
     if (this.mode !== 'paused') return;
     this.menus.hide();
-    this.mode = 'playing';
+    this.mode = this.pausedFrom;
+    if (this.mode === 'flight') this.flightMode?.setPaused(false);
     void this.input.requestLock();
+  }
+
+  // -------------------------------------------------------------- flight
+  private get flight(): FlightMode {
+    if (!this.flightMode) {
+      this.flightMode = new FlightMode({
+        render: this.render,
+        input: this.input,
+        ui: this.hud.root.parentElement as HTMLElement,
+        environment: this.world.lighting.environment,
+        debug: this.debug,
+        hangar: {
+          camera: this.render.camera,
+          setDoors: (k) => this.world.doors.set(k),
+          setRollout: (dz) => this.setRollout(dz),
+        },
+        isSandbox: () => store.state.difficulty === 'sandbox',
+        onExit: () => this.leaveFlight(),
+      });
+    }
+    return this.flightMode;
+  }
+
+  /** Rollout cinematic, first shot: the mount carries the rocket towards the doors. */
+  private setRollout(dz: number): void {
+    const m = CONFIG.world.mount;
+    this.world.mount.position.z = m.z + dz;
+    this.rocketView.group.position.copy(this.rocketView.origin);
+    this.rocketView.group.position.z += dz;
+  }
+
+  /** LAUNCH console: roll the rocket out to the pad (if it is allowed to fly). */
+  launch(skipRollout = false): boolean {
+    if (this.mode !== 'playing') return false;
+    const check = launchCheck(this.stats);
+    if (!check.ready) {
+      audio.error();
+      bus.emit('toast', { text: `Not ready for launch: ${check.blocking[0]}`, kind: 'bad' });
+      return false;
+    }
+    if (this.assembly.heldDef()) {
+      audio.error();
+      bus.emit('toast', { text: 'Put the part down first (E)', kind: 'bad' });
+      return false;
+    }
+    this.save();
+    audio.scan();
+    this.mode = 'flight';
+    this.hud.setVisible(false);
+    this.hud.setPrompt({ text: '', tone: 'none' });
+    this.flight.start(store.state.rocket, this.stats, skipRollout);
+    return true;
+  }
+
+  /** The flight is over: the rocket stands in the hangar exactly as it was built. */
+  private leaveFlight(): void {
+    this.render.setView(null, null);
+    this.world.doors.set(0);
+    this.setRollout(0);
+    this.mode = 'playing';
+    this.menus.hide();
+    this.hud.setVisible(true);
+    this.hud.showHint();
+    const sp = CONFIG.world.launchConsole;
+    this.player.setPose(sp.x + 1.2, sp.z + 3.2, 0.5);
+    void this.input.requestLock();
+  }
+
+  /** One frame of flight mode (also while its pause menu is open). Returns false when nothing 3D needs drawing. */
+  private flightFrame(dt: number, time: number): boolean {
+    const f = this.flightMode!;
+    const paused = this.mode === 'paused';
+    holoTime.value = time;
+    updateTweens(dt);
+    f.update(dt, paused, !paused);
+    if (!f.active) return true;
+    const view = f.view;
+    if (view === 'hangar') {
+      this.world.update(dt, time);
+      this.render.setView(null, null);
+    } else {
+      this.render.setView(f.fs.scene, f.fs.camera);
+    }
+    return view !== 'map';
   }
 
   quitToMenu(): void {
@@ -304,8 +420,33 @@ export class Game {
     return active;
   }
 
+  private get inFlight(): boolean {
+    return !!this.flightMode?.active && (this.mode === 'flight' || (this.mode === 'paused' && this.pausedFrom === 'flight'));
+  }
+
   private tick(rawDt: number, time: number): void {
     const dt = rawDt * this.timeScale;
+    if (this.inFlight) {
+      const draw = this.flightFrame(dt, time);
+      if (this.input.wasPressed('fps')) {
+        this.showFps = !this.showFps;
+        this.flightMode!.hud.setFps(null);
+      }
+      if (this.showFps) {
+        this.fpsTimer -= rawDt;
+        if (this.fpsTimer <= 0) {
+          this.fpsTimer = 0.25;
+          const info = this.render.renderer.info.render;
+          this.flightMode!.hud.setFps(
+            `${this.loop.fps.toFixed(0)} FPS   ${this.loop.frameMs.toFixed(1)} ms   worst ${this.loop.worstMs.toFixed(0)} ms\n` +
+            `${info.calls} draws   ${(info.triangles / 1000).toFixed(0)}k tris   ${this.render.currentQuality}`,
+          );
+        }
+      }
+      if (draw) this.render.render(dt);
+      this.input.endFrame();
+      return;
+    }
     const active = this.simulate(dt, time);
 
     if (this.mode === 'shop' && this.input.wasPressed('close')) this.closeShop();
@@ -379,6 +520,40 @@ export class Game {
       store,
       start: (d: Difficulty = 'sandbox') => this.startNew(d),
       sample: (kind: 'small' | 'orbital' = 'orbital') => this.assembly.buildSample(kind),
+      // ---- flight (milestone 2A)
+      launch: (skipRollout = false) => this.launch(skipRollout),
+      flight: () => this.flightMode,
+      flightSkip: () => this.flightMode?.skipRollout(),
+      flightLiftoff: () => this.flightMode?.liftoffNow(),
+      flightAutopilot: (on = true) => this.flightMode?.setAutopilot(on),
+      flightCam: (mode: CamMode, yaw?: number, pitch?: number, dist?: number) => this.flightMode?.setCamera(mode, yaw, pitch, dist),
+      flightWarp: (n: number) => this.flightMode?.setWarp(n),
+      flightMap: (on: boolean) => this.flightMode?.map.setVisible(on),
+      flightEnd: () => this.flightMode?.endFlight(),
+      flightExit: () => this.flightMode?.exit(),
+      /** Put the rocket straight into a circular orbit at this altitude (m). */
+      flightOrbit: (alt = 200_000) => {
+        const f = this.flightMode;
+        if (!f?.sim) return;
+        f.liftoffNow();
+        const sim = f.sim;
+        const r = CONFIG.flight.earth.radius + alt;
+        const v = Math.sqrt(CONFIG.flight.earth.mu / r);
+        const th = sim.theta - 0.6;
+        sim.input.throttle = 0;
+        sim.setState(r * Math.cos(th), r * Math.sin(th), -v * Math.sin(th), v * Math.cos(th));
+      },
+      /** Numbers for tests: where the flight is right now. */
+      flightState: () => {
+        const f = this.flightMode;
+        const s = f?.sim;
+        if (!f || !s) return null;
+        return {
+          state: f.state, phase: s.phase, met: s.met, alt: s.alt, speed: s.surfaceSpeed, orbital: s.orbitalSpeed, q: s.q, mach: s.mach,
+          stress: s.stress, heat: s.heat, pitch: s.pitchDeg, throttle: s.throttle, inOrbit: s.inOrbit, apo: s.orbit.apoAlt, peri: s.orbit.periAlt,
+          stages: s.stats.stagesFired, result: s.result, autopilot: f.autopilot?.phase ?? null, debris: s.debris.length, warp: s.allowedWarp(1000),
+        };
+      },
       pose: (x: number, z: number, yaw: number, pitch = 0, y = 0) => this.player.setPose(x, z, yaw, pitch, y),
       lift: (h: number) => {
         this.world.elevator.height = h;
@@ -402,7 +577,8 @@ export class Game {
       /** Advance the simulation by fixed 1/60 s steps (slow software renderers in CI). */
       step: (seconds: number) => {
         for (let t = 0; t < seconds - 1e-6; t += 1 / 60) {
-          this.simulate(1 / 60, this.loop.time + t);
+          if (this.inFlight) this.flightFrame(1 / 60, this.loop.time + t);
+          else this.simulate(1 / 60, this.loop.time + t);
           this.input.endFrame();
         }
       },

@@ -197,6 +197,9 @@ export const CONFIG = {
     mount: { x: 0, z: -14, size: 8.5, height: 1.1 },
     spawn: { x: 1.5, z: 33, yaw: 0 },
     terminal: { x: 7.5, z: 9, yaw: -0.35 },
+    launchConsole: { x: -7.5, z: 9, yaw: 0.35 },
+    /** Width of the door gap while building (m); the doors open fully for the rollout. */
+    doorGap: 28,
     wallDisplay: { width: 31, height: 15.5, y: 17.5 },
     tower: { x: -11.2, z: -14, width: 4, depth: 6 },
     elevator: { x: -6.9, z: -14, width: 4.6, depth: 5.4 },

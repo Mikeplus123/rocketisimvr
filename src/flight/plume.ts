@@ -209,7 +209,8 @@ const CONE_FRAG = /* glsl */ `
   void main() {
     float facing = abs(dot(normalize(vN), normalize(vV)));
     // a disc of cloud: sharp leading edge, feathered trailing edge
-    float band = smoothstep(0.0, 0.12, vT) * (1.0 - smoothstep(0.25, 1.0, vT));
+    // vT = 1 at the front (narrow) end: sharp there, thinning out towards the back
+    float band = (1.0 - smoothstep(0.86, 1.0, vT)) * smoothstep(0.0, 0.8, vT);
     float wisps = 0.55 + 0.45 * n2(vec2(vAng * 5.0, vT * 6.0 - uTime * 5.0));
     float a = band * wisps * (0.35 + 0.65 * pow(1.0 - facing, 1.4)) * uAmount;
     gl_FragColor = vec4(vec3(0.96, 0.97, 1.0) * 1.15, a * 0.85);
@@ -224,7 +225,7 @@ export class VaporCone {
 
   constructor() {
     // unit shape: a flared skirt 1 long; scaled to the rocket in place()
-    const geo = new THREE.CylinderGeometry(1, 2.6, 1, 40, 8, true);
+    const geo = new THREE.CylinderGeometry(1, 2.9, 1, 40, 8, true);
     this.mesh = new THREE.Mesh(geo, patchLogDepth(new THREE.ShaderMaterial({
       uniforms: this.u,
       vertexShader: CONE_VERT,

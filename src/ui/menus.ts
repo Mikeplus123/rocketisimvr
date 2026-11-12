@@ -11,15 +11,33 @@ export interface MenuCallbacks {
   onContinue(): void;
   onResume(): void;
   onQuit(): void;
+  onRestartFlight(): void;
+  onEndFlight(): void;
+  onReturnToHangar(): void;
 }
 
 type Page = 'home' | 'mode' | 'settings' | 'controls';
+
+const FLIGHT_CONTROLS: Array<[string, string]> = [
+  ['Throttle up / down (smooth)', 'Shift / Ctrl'],
+  ['Full throttle / cut engines', 'Z / X'],
+  ['Tilt west / east', 'A / D'],
+  ['Stage (drop the empty stage)', 'Space'],
+  ['Prograde hold (Advanced computer)', 'T'],
+  ['Map view', 'M'],
+  ['Cycle camera', 'C'],
+  ['Orbit the chase camera / zoom', 'Mouse / wheel'],
+  ['Time warp slower / faster', '[ / ]'],
+  ['End flight (when offered)', 'Enter'],
+  ['Skip the rollout', 'Space'],
+  ['Pause menu', 'Esc'],
+];
 
 const CONTROLS: Array<[string, string]> = [
   ['Look', 'Mouse'],
   ['Move', 'W A S D'],
   ['Sprint', 'Shift'],
-  ['Use terminal / pick up / drop', 'E'],
+  ['Use terminal / launch console / pick up / drop', 'E'],
   ['Attach held part', 'Left click'],
   ['Detach part from rocket', 'R'],
   ['Cycle symmetry (1x - 4x)', 'Q'],
@@ -35,12 +53,13 @@ export class Menus {
   private root: HTMLDivElement;
   private col: HTMLDivElement;
   private mode: 'main' | 'pause' = 'main';
+  private inFlight = false;
   private page: Page = 'home';
 
   constructor(parent: HTMLElement, private cb: MenuCallbacks) {
     this.root = el('div', 'overlay menu hidden');
     this.col = el('div', 'col');
-    this.root.append(this.col, el('div', 'foot', 'NASA SPACE APPS CHALLENGE 2026  ·  SPACE MISSION DESIGN GAME  ·  MILESTONE 1: THE HANGAR'));
+    this.root.append(this.col, el('div', 'foot', 'NASA SPACE APPS CHALLENGE 2026  ·  SPACE MISSION DESIGN GAME  ·  MILESTONE 2A: LAUNCH AND FLIGHT'));
     parent.append(this.root);
     this.root.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('button')) audio.click();
@@ -52,12 +71,14 @@ export class Menus {
   }
 
   showMain(): void {
+    this.inFlight = false;
     this.mode = 'main';
     this.go('home');
     this.root.className = 'overlay menu';
   }
 
-  showPause(): void {
+  showPause(context: 'hangar' | 'flight' = 'hangar'): void {
+    this.inFlight = context === 'flight';
     this.mode = 'pause';
     this.go('home');
     this.root.className = 'overlay menu pause';
@@ -88,7 +109,7 @@ export class Menus {
     if (page === 'home') {
       c.append(
         el('div', 'title', this.mode === 'main' ? 'ROCKET<b>SIM</b>' : 'PAUSED'),
-        el('div', 'subtitle', this.mode === 'main' ? 'MISSION DESIGN HANGAR' : 'ASSEMBLY BAY 2'),
+        el('div', 'subtitle', this.mode === 'main' ? 'MISSION DESIGN HANGAR' : this.inFlight ? 'FLIGHT IN PROGRESS' : 'ASSEMBLY BAY 2'),
         el('div', 'rule'),
       );
       if (this.mode === 'main') {
@@ -98,12 +119,19 @@ export class Menus {
         );
       } else {
         c.append(this.button('Resume', () => this.cb.onResume()));
+        if (this.inFlight) {
+          c.append(
+            this.button('Restart flight', () => this.cb.onRestartFlight(), 'Same rocket, back on the pad.'),
+            this.button('End flight', () => this.cb.onEndFlight(), 'Stop here and see the debrief.'),
+            this.button('Return to hangar', () => this.cb.onReturnToHangar(), 'The rocket comes back as you built it.'),
+          );
+        }
       }
       c.append(
         this.button('Settings', () => this.go('settings')),
         this.button('Controls', () => this.go('controls')),
       );
-      if (this.mode === 'pause') c.append(this.button('Save & Quit to Menu', () => this.cb.onQuit()));
+      if (this.mode === 'pause' && !this.inFlight) c.append(this.button('Save & Quit to Menu', () => this.cb.onQuit()));
     } else if (page === 'mode') {
       c.append(el('div', 'section-title', 'NEW GAME  /  CHOOSE MODE'));
       c.append(
@@ -145,11 +173,28 @@ export class Menus {
       sm.append(smSeg);
       c.append(sm);
       c.append(this.slider('Volume', 0, 1, 0.01, settings.volume, (v) => updateSettings({ volume: v }), (v) => `${Math.round(v * 100)}%`));
+      const lc = el('div', 'field', '<label><span>Learning cards in flight</span></label>');
+      const lcSeg = el('div', 'seg');
+      for (const on of [true, false]) {
+        const b = this.button(on ? 'On' : 'Off', () => {
+          updateSettings({ learningCards: on });
+          this.go('settings');
+        });
+        if (settings.learningCards === on) b.classList.add('active');
+        lcSeg.append(b);
+      }
+      lc.append(lcSeg);
+      c.append(lc);
       c.append(this.button('Back', () => this.go('home')));
     } else {
       c.append(el('div', 'section-title', 'CONTROLS'));
       const list = el('div', 'controls');
-      for (const [what, key] of CONTROLS) list.append(el('div', '', `<span>${what}</span><kbd>${key}</kbd>`));
+      const rows = this.inFlight ? FLIGHT_CONTROLS : CONTROLS;
+      for (const [what, key] of rows) list.append(el('div', '', `<span>${what}</span><kbd>${key}</kbd>`));
+      if (!this.inFlight) {
+        list.append(el('div', 'sub', 'IN FLIGHT'));
+        for (const [what, key] of FLIGHT_CONTROLS) list.append(el('div', '', `<span>${what}</span><kbd>${key}</kbd>`));
+      }
       c.append(list, this.button('Back', () => this.go('home')));
     }
   }

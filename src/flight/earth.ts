@@ -76,11 +76,11 @@ const BAKE_SURFACE = /* glsl */ `
     float rough = fbm(d * 9.0 + 40.0);
     vec3 forest = vec3(0.07, 0.17, 0.06);
     vec3 jungle = vec3(0.05, 0.19, 0.05);
-    vec3 grass = vec3(0.22, 0.30, 0.10);
-    vec3 desert = vec3(0.62, 0.48, 0.28);
+    vec3 grass = vec3(0.17, 0.24, 0.08);
+    vec3 desert = vec3(0.50, 0.39, 0.23);
     vec3 rock = vec3(0.30, 0.26, 0.21);
     vec3 tundra = vec3(0.32, 0.33, 0.25);
-    vec3 ice = vec3(0.92, 0.95, 0.98);
+    vec3 ice = vec3(0.74, 0.77, 0.80);
     // dry belts around 25 degrees, wet tropics and temperate zones
     float dry = smoothstep(0.52, 0.36, moist + 0.22 * abs(sin(lat * 3.4)) - 0.11 + smoothstep(8.0, 30.0, alat) * 0.0);
     dry *= smoothstep(8.0, 20.0, alat) * (1.0 - smoothstep(34.0, 46.0, alat));
@@ -93,7 +93,7 @@ const BAKE_SURFACE = /* glsl */ `
     col = mix(col, ice, smoothstep(0.70, 0.76, h) * smoothstep(20.0, 50.0, alat + 20.0));
     col = mix(col, ice, smoothstep(66.0, 74.0, alat + (rough - 0.5) * 16.0));
     // coastal plain around the launch site: scrub and sand
-    col = mix(col, vec3(0.20, 0.26, 0.11), w * 0.8);
+    col = mix(col, vec3(0.13, 0.18, 0.07), w * 0.8);
     gl_FragColor = vec4(col, clamp(h, 0.0, 1.0));
   }
 `;
@@ -155,7 +155,9 @@ const SKY_FRAG = /* glsl */ `
   const float BETA_M = 5.0e-6;
   const float H_R = 8000.0;
   const float H_M = 1200.0;
-  const float SUN_I = 22.0;
+  const float SUN_I = 9.0;
+  // sun-lit surfaces: radiance = albedo * SURF
+  const float SURF = 1.9;
 
   // relative air mass towards the sun for a zenith cosine
   float airMass(float mu) {
@@ -200,14 +202,23 @@ const SKY_FRAG = /* glsl */ `
     float odR = 0.0;
     float odM = 0.0;
     if (t1 > t0) {
-      const int N = 10;
-      float ds = (t1 - t0) / float(N);
+      const int N = SKY_SAMPLES;
+      float span = t1 - t0;
+      // inside the air most of the light comes from close by: sample densely near the camera
+      float inside = uCAtm < 0.0 ? 1.0 : 0.0;
       for (int i = 0; i < N; i++) {
-        float s = t0 + (float(i) + 0.5) * ds;
+        float u0 = float(i) / float(N);
+        float u1 = float(i + 1) / float(N);
+        float a0 = mix(u0, u0 * u0, inside);
+        float a1 = mix(u1, u1 * u1, inside);
+        float ds = (a1 - a0) * span;
+        float s = t0 + 0.5 * (a0 + a1) * span;
         float rr = sqrt(uCamR * uCamR + s * s + 2.0 * uCamR * s * mu);
         float alt = max(0.0, uCamAlt + s * (s + 2.0 * uCamR * mu) / (rr + uCamR));
-        float dR = exp(-alt / H_R) * ds;
-        float dM = exp(-alt / H_M) * ds;
+        float eR = exp(-alt / H_R);
+        float eM = exp(-alt / H_M);
+        float dR = eR * ds;
+        float dM = eM * ds;
         odR += dR;
         odM += dM;
         vec3 up = (uCamUp * uCamR + dir * s) / rr;
@@ -216,7 +227,8 @@ const SKY_FRAG = /* glsl */ `
         float dip = sqrt(2.0 * alt / 6371000.0);
         float lit = smoothstep(-dip - 0.06, -dip + 0.04, muS);
         float am = airMass(muS + dip);
-        vec3 T = exp(-BETA_R * (odR + H_R * exp(-alt / H_R) * am) - BETA_M * 1.1 * (odM + H_M * exp(-alt / H_M) * am));
+        // light scattered more than once fills the blue back in: soften the sun's own dimming
+        vec3 T = exp(-BETA_R * (odR + 0.4 * H_R * eR * am) - BETA_M * 1.1 * (odM + 0.6 * H_M * eM * am));
         sumR += dR * T * lit;
         sumM += dM * T * lit;
       }
@@ -276,16 +288,16 @@ const SKY_FRAG = /* glsl */ `
         float g1 = vnoise(vec3(gp / 220.0, 1.0));
         float g2 = vnoise(vec3(gp / 31.0, 5.0));
         float g3 = vnoise(vec3(gp / 4.0, 9.0)) * (1.0 - smoothstep(60.0, 400.0, tGround));
-        vec3 scrub = mix(vec3(0.16, 0.22, 0.08), vec3(0.34, 0.33, 0.17), smoothstep(0.35, 0.7, g1 + g2 * 0.4));
+        vec3 scrub = mix(vec3(0.09, 0.15, 0.05), vec3(0.24, 0.23, 0.12), smoothstep(0.35, 0.7, g1 + g2 * 0.4));
         scrub *= 0.82 + 0.3 * g2 + 0.25 * g3;
         landCol = mix(landCol, scrub, near * siteW);
       }
       // beaches
-      landCol = mix(landCol, vec3(0.74, 0.68, 0.50), (1.0 - smoothstep(0.0, 0.0022 + aa, h - 0.5)) * 0.85);
+      landCol = mix(landCol, vec3(0.56, 0.51, 0.37), (1.0 - smoothstep(0.0, 0.0022 + aa, h - 0.5)) * 0.85);
 
       // sea: darker with depth, a bright glint under the sun
       float deep = clamp((0.5 - h) * 9.0, 0.0, 1.0);
-      vec3 seaCol = mix(vec3(0.03, 0.20, 0.26), vec3(0.008, 0.035, 0.11), pow(deep, 0.6));
+      vec3 seaCol = mix(vec3(0.02, 0.15, 0.20), vec3(0.006, 0.028, 0.09), pow(deep, 0.6));
       vec3 hv = normalize(uSun - dir);
       float rough = 0.012 + 0.03 * n4 * w4;
       float spec = pow(max(dot(n, hv), 0.0), 1.0 / rough) * 1.6;
@@ -295,21 +307,26 @@ const SKY_FRAG = /* glsl */ `
       float day = smoothstep(-0.08, 0.12, dot(n, uSun));
       vec3 sunT = exp(-(BETA_R * H_R + BETA_M * H_M) * airMass(ndl));
       vec3 albedo = mix(seaCol, landCol, land);
-      vec3 lit = albedo * (ndl * sunT * 2.7 + vec3(0.10, 0.14, 0.2) * day);
-      lit += (1.0 - land) * (spec * sunT * 3.0 + fres * vec3(0.25, 0.4, 0.6) * day * 0.35);
+      vec3 lit = albedo * (ndl * sunT * SURF + vec3(0.14, 0.2, 0.3) * day);
+      lit += (1.0 - land) * (spec * sunT * 2.2 + fres * vec3(0.2, 0.32, 0.5) * day * 0.3);
       // city lights on the night side
-      float city = step(0.83, vnoise(pk / 26.0 + 50.0)) * smoothstep(0.55, 0.9, vnoise(pk / 5.0 + 60.0)) * w2;
-      lit += land * (1.0 - day) * city * vec3(1.0, 0.72, 0.36) * 0.5;
+      if (day < 0.98 && land > 0.01) {
+        float city = step(0.83, vnoise(pk / 26.0 + 50.0)) * smoothstep(0.55, 0.9, vnoise(pk / 5.0 + 60.0)) * w2;
+        lit += land * (1.0 - day) * city * vec3(1.0, 0.72, 0.36) * 0.5;
+      }
 
       // clouds seen from above
       if (uCCloud > 0.0 && tCloud > 0.0) {
         vec3 nc = normalize(uCamUp * uCamR + dir * tCloud);
         float ca = cloudAt(uToEarth * nc, fp);
         float cl = max(dot(nc, uSun), 0.0);
-        vec3 cloudCol = vec3(0.92, 0.94, 0.97) * (cl * sunT * 2.7 + vec3(0.12, 0.15, 0.2) * day);
-        lit = mix(lit * (1.0 - 0.35 * ca), cloudCol, ca * 0.92);
+        vec3 cloudCol = vec3(0.62, 0.64, 0.67) * (cl * sunT * SURF + vec3(0.2, 0.26, 0.34) * day);
+        lit = mix(lit * (1.0 - 0.35 * ca), cloudCol, ca * 0.9);
       }
-      col = lit * Tv + inscatter;
+      // at the limb the ground is seen through a very long path of air: without this the
+      // surviving light is pure red and draws a pink line along the horizon
+      vec3 Tg = mix(Tv, vec3(dot(Tv, vec3(0.3333))), 0.65);
+      col = lit * Tg + inscatter;
       float w = tGround * dot(dir, uCamFwd);
       depth = clamp(log2(max(1.0e-6, 1.0 + w)) * uLogFC * 0.5, 0.0, 0.9999999);
     } else {
@@ -320,7 +337,10 @@ const SKY_FRAG = /* glsl */ `
       float hh = hash3(id);
       float star = step(0.9935, hh) * smoothstep(0.38, 0.0, length(fract(gcell) - 0.5)) * (0.35 + 0.65 * fract(hh * 173.3));
       float skyLum = dot(inscatter, vec3(0.3, 0.5, 0.2));
-      col = vec3(star) * mix(vec3(1.0, 0.9, 0.8), vec3(0.8, 0.9, 1.0), fract(hh * 51.7)) * 1.6 * (1.0 - smoothstep(0.0, 0.06, skyLum));
+      // by day the eye (and camera) only picks out stars well above the air
+      float sunUp = smoothstep(-0.1, 0.1, dot(uCamUp, uSun));
+      float starVis = (1.0 - smoothstep(0.0, 0.05, skyLum)) * mix(1.0, smoothstep(45000.0, 120000.0, uCamAlt), sunUp);
+      col = vec3(star) * mix(vec3(1.0, 0.9, 0.8), vec3(0.8, 0.9, 1.0), fract(hh * 51.7)) * 1.6 * starVis;
       float sdot = max(cosT, 0.0);
       col += (smoothstep(0.99996, 0.99999, sdot) * 60.0 + pow(sdot, 2500.0) * 6.0 + pow(sdot, 90.0) * 0.12) * vec3(1.0, 0.95, 0.86);
       col = col * Tv + inscatter;
@@ -330,15 +350,49 @@ const SKY_FRAG = /* glsl */ `
         float fpc = max(0.002, tCloud * uPixel / 1000.0);
         float ca = cloudAt(uToEarth * nc, fpc) * (1.0 - smoothstep(60000.0, 220000.0, tCloud));
         float cl = max(dot(nc, uSun), 0.0);
-        vec3 cloudCol = vec3(0.95, 0.96, 0.98) * (0.55 + 0.9 * cl);
+        vec3 cloudCol = vec3(0.9, 0.92, 0.95) * (0.42 + 0.6 * cl);
         float haze = exp(-tCloud / 90000.0);
-        col = mix(col, mix(inscatter + vec3(0.6, 0.65, 0.7) * (0.3 + cl), cloudCol, haze), ca * 0.9);
+        col = mix(col, mix(inscatter + vec3(0.4, 0.44, 0.5) * (0.3 + cl), cloudCol, haze), ca * 0.85);
       }
     }
     gl_FragColor = vec4(col, 1.0);
     gl_FragDepth = depth;
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+  }
+`;
+
+const POLAR_FRAG = /* glsl */ `
+  uniform samplerCube uSurface;
+  uniform samplerCube uClouds;
+  varying vec2 vUv;
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r2 = dot(p, p);
+    if (r2 > 1.0) {
+      gl_FragColor = vec4(0.0);
+      return;
+    }
+    // looking at the southern half from below the south pole (east runs clockwise on the map)
+    vec3 d = vec3(p.x, p.y, -sqrt(1.0 - r2));
+    vec4 base = textureCube(uSurface, d);
+    float land = smoothstep(0.495, 0.505, base.a);
+    float deep = clamp((0.5 - base.a) * 9.0, 0.0, 1.0);
+    vec3 sea = mix(vec3(0.05, 0.26, 0.36), vec3(0.02, 0.07, 0.2), pow(deep, 0.6));
+    vec3 col = mix(sea, base.rgb * 1.9, land);
+    float c = smoothstep(0.2, 0.7, textureCube(uClouds, d).r);
+    col = mix(col, vec3(0.92), c * 0.3);
+    // soft shading towards the limb
+    col *= 0.55 + 0.45 * sqrt(1.0 - r2);
+    gl_FragColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
+  }
+`;
+
+const POLAR_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
   }
 `;
 
@@ -402,6 +456,7 @@ export class EarthSky {
       new THREE.IcosahedronGeometry(1, 2),
       new THREE.ShaderMaterial({
         uniforms: this.uniforms,
+        defines: { SKY_SAMPLES: 6 },
         vertexShader: SKY_VERT,
         fragmentShader: SKY_FRAG,
         side: THREE.BackSide,
@@ -415,6 +470,16 @@ export class EarthSky {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -100;
     this.mesh.name = 'earth-sky';
+  }
+
+  /** Air samples per pixel: the main cost of the sky on weak GPUs. */
+  setQuality(q: 'low' | 'medium' | 'high'): void {
+    const mat = this.mesh.material as THREE.ShaderMaterial;
+    const n = q === 'low' ? 5 : q === 'medium' ? 6 : 10;
+    if (mat.defines!.SKY_SAMPLES !== n) {
+      mat.defines!.SKY_SAMPLES = n;
+      mat.needsUpdate = true;
+    }
   }
 
   /**
@@ -459,6 +524,44 @@ export class EarthSky {
     const density = Math.exp(-alt / 9000);
     const sunUp = THREE.MathUtils.smoothstep(frame.sun.y, -0.12, 0.2);
     this.skyBrightness = density * sunUp;
+  }
+
+  /**
+   * A flat picture of the Earth for the map view: the planet seen from far
+   * below the south pole, so that east (the launch direction) runs clockwise.
+   * Picture axes: right = towards the launch pad, up = east at the pad.
+   */
+  polarImage(renderer: THREE.WebGLRenderer, size = 768): HTMLCanvasElement {
+    const target = new THREE.WebGLRenderTarget(size, size, { type: THREE.UnsignedByteType, colorSpace: THREE.NoColorSpace, depthBuffer: false });
+    const scene = new THREE.Scene();
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uSurface: { value: this.surface.texture }, uClouds: { value: this.clouds.texture } },
+      vertexShader: POLAR_VERT, fragmentShader: POLAR_FRAG, depthTest: false, depthWrite: false, toneMapped: false,
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+    quad.frustumCulled = false;
+    scene.add(quad);
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const prev = renderer.getRenderTarget();
+    const prevTone = renderer.toneMapping;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setRenderTarget(target);
+    renderer.render(scene, cam);
+    const px = new Uint8Array(size * size * 4);
+    renderer.readRenderTargetPixels(target, 0, 0, size, size, px);
+    renderer.setRenderTarget(prev);
+    renderer.toneMapping = prevTone;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const img = ctx.createImageData(size, size);
+    // WebGL rows run bottom-up
+    for (let y = 0; y < size; y++) img.data.set(px.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
+    ctx.putImageData(img, 0, 0);
+    target.dispose();
+    quad.geometry.dispose();
+    mat.dispose();
+    return canvas;
   }
 
   dispose(): void {
