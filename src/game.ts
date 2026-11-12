@@ -12,6 +12,8 @@ import { RenderSystem } from './core/renderer';
 import { clearSave, loadGame, saveGame, slotOf, type SaveSlot } from './core/save';
 import { storyAudio } from './core/storyAudio';
 import { StoryDirector } from './story/storyDirector';
+import { Flashlight } from './story/flashlight';
+import { FIELD, FieldWorld } from './field/fieldWorld';
 import { settings } from './core/settings';
 import { isStory, newGameState, type GameState } from './core/state';
 import { store } from './core/store';
@@ -60,6 +62,13 @@ export class Game {
   readonly wall: WallDisplay;
   readonly loop: Loop;
   readonly story: StoryDirector;
+  readonly flashlight = new Flashlight();
+  /** Act 0 field scene (created when the story first needs it). */
+  private field: FieldWorld | null = null;
+  /** Wake-up camera sequence timer (< 0 = not playing). */
+  private wakeT = -1;
+  /** Fading between the field and the facility: input blocked. */
+  private transition = false;
   private showFps = false;
   private fpsTimer = 0;
   private saveTimer = 0;
@@ -232,15 +241,71 @@ export class Game {
   startNew(difficulty: Difficulty): void {
     const state = newGameState(difficulty);
     clearSave(slotOf(state));
-    if (state.story) {
-      // Phase 1: the story starts in the facility (the field arrives in phase 2)
-      state.story.location = 'facility';
-      state.story.flags.radio = true;
-    }
     this.installState(state);
     this.enterPlay();
-    if (state.story) this.story.call('radioFound');
+    if (state.story) {
+      // Act 0: wake up in the field
+      this.placeStoryPlayer();
+      this.wakeT = 0;
+      this.story.ui.setFade(1, 0);
+      window.setTimeout(() => this.story.ui.setFade(0, 2.5), 50);
+      this.story.call('wake', true);
+    }
     this.save();
+  }
+
+  /** Puts the player where the story says (saved pose, field spawn or facility door). */
+  private placeStoryPlayer(): void {
+    const s = store.state.story;
+    if (!s) return;
+    if (s.location === 'field') {
+      const f = this.ensureField();
+      f.sync(s);
+      this.flashlight.attach(f.scene);
+      if (s.pose) this.player.setPose(s.pose.x, s.pose.z, s.pose.yaw, 0, s.pose.y);
+      else this.player.setPose(FIELD.spawn.x, FIELD.spawn.z, FIELD.spawn.yaw);
+    } else {
+      this.render.setView(null, null);
+      this.flashlight.attach(this.render.scene);
+      if (s.pose) this.player.setPose(s.pose.x, s.pose.z, s.pose.yaw, 0, s.pose.y);
+    }
+    this.flashlight.on = !!s.flags.flashlight && s.flashlight > 0;
+  }
+
+  private ensureField(): FieldWorld {
+    if (!this.field) {
+      this.field = new FieldWorld(this.render.camera, {
+        story: this.story,
+        onFlashlight: () => {
+          this.flashlight.on = true;
+        },
+        onEnterFacility: () => this.enterFacility(),
+      });
+    }
+    return this.field;
+  }
+
+  /** Through the gate: short fade into the facility. */
+  private enterFacility(): void {
+    const s = store.state.story;
+    if (!s || this.transition) return;
+    this.transition = true;
+    this.story.ui.setFade(1, 0.9);
+    window.setTimeout(() => {
+      s.location = 'facility';
+      s.pose = undefined;
+      this.render.setView(null, null);
+      this.flashlight.attach(this.render.scene);
+      const sp = CONFIG.world.spawn;
+      this.player.setPose(sp.x, sp.z, sp.yaw);
+      audio.ambientMute(false);
+      storyAudio.setWind(0.25);
+      storyAudio.setBuzz(0);
+      this.story.ui.setFade(0, 1.4);
+      this.story.call('facilityEnter');
+      this.transition = false;
+      this.save();
+    }, 1100);
   }
 
   /** The storm wave arrived before launch: bad ending, retry from the act checkpoint. */
@@ -273,6 +338,7 @@ export class Game {
       // drop anything that refers to parts this build does not know
       for (const item of Object.values(saved.items)) getDef(item.defId);
       this.installState(saved);
+      if (saved.story) this.placeStoryPlayer();
     } catch {
       this.installState(newGameState('sandbox'));
       bus.emit('toast', { text: 'Save file was incompatible - started a new sandbox', kind: 'bad' });
@@ -283,6 +349,7 @@ export class Game {
   /** Writes the state to localStorage. A held part is saved where it is (it drops on load). */
   save(): void {
     const s = store.state;
+    if (s.story) s.story.pose = { x: this.player.position.x, y: this.player.position.y, z: this.player.position.z, yaw: this.player.yaw };
     s.liftHeight = this.world.elevator.height;
     const held = this.life.heldUid;
     if (held && s.items[held]) {
@@ -307,6 +374,7 @@ export class Game {
     this.shop.close();
     const story = isStory(store.state);
     this.hud.setStory(story);
+    this.hud.setMiniVisible(!story);
     this.hud.setVisible(true);
     this.hud.showHint();
     this.story.begin();
@@ -475,6 +543,68 @@ export class Game {
     return active;
   }
 
+  private get inField(): boolean {
+    return this.mode !== 'menu' && store.state.story?.location === 'field';
+  }
+
+  /** One frame of Act 0 (the field). */
+  private fieldFrame(dt: number, time: number): void {
+    const f = this.ensureField();
+    const s = store.state.story!;
+    const playing = this.mode === 'playing' && this.input.locked;
+    const WAKE = 5;
+    const waking = this.wakeT >= 0 && this.wakeT < WAKE;
+    const noteOpen = this.story.ui.noteOpen;
+    const active = playing && !noteOpen && !waking && !this.transition;
+    audio.ambientMute(true);
+    this.player.update(dt, this.input, f, active);
+    if (waking && playing) {
+      this.wakeT += dt;
+      // lying in the grass looking at the sky, then getting up
+      const k = Math.min(1, Math.max(0, (this.wakeT - 1.6) / 2.6));
+      const e = k * k * (3 - 2 * k);
+      const cam = this.render.camera;
+      cam.position.y = this.player.position.y + 0.3 + (CONFIG.player.eyeHeight - 0.3) * e;
+      cam.rotation.set(1.15 * (1 - e) + this.player.pitch * e, this.player.yaw, 0.45 * (1 - e), 'YXZ');
+    }
+    if (active) {
+      f.interaction.update();
+      const it = f.interaction.focus?.interactable;
+      this.hud.setPrompt(it ? { text: it.label(), tone: 'hover' } : { text: '', tone: 'none' });
+      if (it?.onInteract && this.input.wasPressed('interact')) {
+        audio.click();
+        it.onInteract();
+      }
+      if (this.input.wasPressed('flashlight')) this.flashlight.toggle(s);
+    } else {
+      this.hud.setPrompt({ text: '', tone: 'none' });
+      if (noteOpen && this.input.wasPressed('interact')) this.story.ui.hideNote();
+    }
+    f.update(dt, time, this.player.position, playing && !this.transition);
+    this.flashlight.update(dt, this.render.camera, s, playing);
+    this.story.ui.setObjective(f.objective(s));
+    this.storyHud();
+    this.render.setView(f.scene, this.render.camera);
+    this.render.camera.updateMatrixWorld();
+  }
+
+  /** Item strip (flashlight battery, radio, keycard) and the stamina line. */
+  private storyHud(): void {
+    const s = store.state.story;
+    if (!s) return;
+    const parts: string[] = [];
+    if (s.flags.flashlight) {
+      const pct = Math.round(s.flashlight * 100);
+      parts.push(`<span>LIGHT${this.flashlight.on ? '' : ' OFF'}<span class="bat${pct < 25 ? ' low' : ''}"><i style="width:${Math.max(0, pct - 4)}%"></i></span></span>`);
+    }
+    if (s.flags.radio) parts.push('<span>RADIO</span>');
+    if (s.flags.keycard) parts.push('<span>KEYCARD</span>');
+    this.story.ui.setItems(parts.length ? parts.join('') : null);
+    if (s.flashlight < 0.15 && s.flags.flashlight) this.story.call('batteryLow');
+    const st = this.player.staminaUi();
+    this.hud.setStamina(st.k, this.mode === 'playing' ? st.alpha : 0, st.low);
+  }
+
   private get inFlight(): boolean {
     return !!this.flightMode?.active && (this.mode === 'flight' || (this.mode === 'paused' && this.pausedFrom === 'flight'));
   }
@@ -502,8 +632,27 @@ export class Game {
       this.input.endFrame();
       return;
     }
+    if (this.inField) {
+      this.fieldFrame(dt, time);
+      this.story.update(dt, this.mode === 'playing' && this.input.locked && !this.transition);
+      this.hud.setResumeVisible(this.mode === 'playing' && !this.input.locked);
+      if (this.input.wasPressed('fps')) {
+        this.showFps = !this.showFps;
+        if (!this.showFps) this.hud.setFps(null);
+      }
+      if (this.showFps) this.fpsOverlay(rawDt);
+      this.render.render(dt);
+      this.input.endFrame();
+      return;
+    }
     const active = this.simulate(dt, time);
     this.story.update(dt, this.mode === 'playing' && this.input.locked);
+    if (store.state.story) {
+      this.flashlight.update(dt, this.render.camera, store.state.story, this.mode === 'playing');
+      this.storyHud();
+      if (active && this.input.wasPressed('flashlight') && !this.player.seat) this.flashlight.toggle(store.state.story);
+      if (this.story.ui.noteOpen && this.input.wasPressed('interact')) this.story.ui.hideNote();
+    }
 
     if (this.mode === 'shop' && this.input.wasPressed('close')) this.closeShop();
     if (this.input.wasPressed('fps')) {
@@ -555,6 +704,18 @@ export class Game {
       this.saveTimer = 0;
       if (this.dirty && this.mode !== 'menu') this.save();
     }
+  }
+
+  /** F3 overlay outside the hangar (frame times, draws). */
+  private fpsOverlay(rawDt: number): void {
+    this.fpsTimer -= rawDt;
+    if (this.fpsTimer > 0) return;
+    this.fpsTimer = 0.25;
+    const info = this.render.renderer.info.render;
+    this.hud.setFps(
+      `${this.loop.fps.toFixed(0)} FPS   ${this.loop.frameMs.toFixed(1)} ms   worst ${this.loop.worstMs.toFixed(0)} ms` + String.fromCharCode(10) +
+      `${info.calls} draws   ${(info.triangles / 1000).toFixed(0)}k tris   ${this.render.currentQuality}`,
+    );
   }
 
   /** Slow camera fly-through behind the main menu. */
@@ -637,12 +798,24 @@ export class Game {
       step: (seconds: number) => {
         for (let t = 0; t < seconds - 1e-6; t += 1 / 60) {
           if (this.inFlight) this.flightFrame(1 / 60, this.loop.time + t);
-          else this.simulate(1 / 60, this.loop.time + t);
+          else if (this.inField) {
+            this.fieldFrame(1 / 60, this.loop.time + t);
+            this.story.update(1 / 60, this.mode === 'playing');
+          } else this.simulate(1 / 60, this.loop.time + t);
           this.input.endFrame();
         }
       },
       skip: (seconds: number) => api.step(seconds),
       stats: () => this.stats,
+      /** Story debug (dev only): state, flags, skip the wake-up. */
+      story: () => store.state.story,
+      storyFlag: (name: string, v = true) => this.story.setFlag(name, v),
+      skipWake: () => {
+        this.wakeT = 99;
+      },
+      flashlightOn: (on = true) => {
+        this.flashlight.on = on;
+      },
       fps: () => ({ fps: this.loop.fps, ms: this.loop.frameMs, worst: this.loop.worstMs, calls: this.render.renderer.info.render.calls, tris: this.render.renderer.info.render.triangles }),
     };
     (window as unknown as { __game: typeof api }).__game = api;

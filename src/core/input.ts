@@ -7,7 +7,7 @@
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'sprint'
   | 'interact' | 'detach' | 'symmetry' | 'primary'
-  | 'fps' | 'close'
+  | 'fps' | 'close' | 'flashlight'
   // flight
   | 'throttleUp' | 'throttleDown' | 'throttleFull' | 'throttleCut' | 'pitchWest' | 'pitchEast'
   | 'stage' | 'prograde' | 'map' | 'camera' | 'warpDown' | 'warpUp' | 'autopilot';
@@ -23,6 +23,7 @@ export const KEY_BINDINGS: Record<string, Action> = {
   KeyQ: 'symmetry',
   F3: 'fps',
   Tab: 'close',
+  KeyF: 'flashlight',
 };
 
 /** Flight controls. A key can drive a hangar action and a flight action: each mode asks for its own. */

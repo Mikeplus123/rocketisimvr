@@ -1,0 +1,868 @@
+/**
+ * Act 0 - the field. A small handcrafted, foggy field at dusk under the
+ * storm's aurora: the dead car the player wakes next to, a road with
+ * abandoned vehicles, fallen power lines that still spark, a crashed
+ * satellite fragment and the facility gate. The facility lights glow in the
+ * distance and pull the player along the road.
+ *
+ * Coordinates: the road runs along Z; the facility is towards -Z (yaw 0).
+ * Own scene, drawn with the shared camera. Lights: dim hemisphere + aurora
+ * fill (no shadows), the flashlight (the only shadow caster), a spark flash
+ * and the gate lamp (no shadows).
+ */
+import * as THREE from 'three';
+import { storyAudio, type Surface } from '../core/storyAudio';
+import type { StoryState } from '../core/state';
+import { GeoBatch, box, cyl, pipe, xform } from '../parts/geo';
+import { makeCanvas, rng, solarTexture } from '../parts/textures';
+import { InteractionSystem, type Interactable } from '../player/interaction';
+import type { WalkWorld } from '../player/controller';
+import { boxAt, resolveBox, resolveCircle, type BoxCollider, type CircleCollider } from '../world/colliders';
+import { paintAspect, worldMaterial } from '../world/worldMaterials';
+import { buildAuroraSky, NIGHT_HORIZON, type AuroraSky } from './aurora';
+import type { StoryDirector } from '../story/storyDirector';
+
+export const FIELD = {
+  spawn: { x: 8.6, z: 10.4, yaw: 0.35 },
+  bounds: { minX: -52, maxX: 52, minZ: -148.6, maxZ: 46 },
+  gateZ: -150,
+  gateHalf: 4.6,
+  /** Walking past this (through the open gate) enters the facility. */
+  enterZ: -154,
+  liveWire: new THREE.Vector3(-1.6, 0.05, -34.5),
+};
+
+// ------------------------------------------------------------ materials
+let mats: Record<string, THREE.Material> | null = null;
+
+function tex(draw: (c: CanvasRenderingContext2D, s: number) => void, size = 512, repeat = 1): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(size, size);
+  draw(ctx, size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeat, repeat);
+  t.anisotropy = 8;
+  return t;
+}
+
+function speckle(c: CanvasRenderingContext2D, s: number, base: string, colors: string[], n: number, seed: number, size = 3): void {
+  const r = rng(seed);
+  c.fillStyle = base;
+  c.fillRect(0, 0, s, s);
+  for (let i = 0; i < n; i++) {
+    c.fillStyle = colors[Math.floor(r() * colors.length)];
+    c.globalAlpha = 0.25 + r() * 0.5;
+    const w = 1 + r() * size;
+    c.fillRect(r() * s, r() * s, w, w * (0.6 + r()));
+  }
+  c.globalAlpha = 1;
+}
+
+function fieldMats(): Record<string, THREE.Material> {
+  if (mats) return mats;
+  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
+  const grass = tex((c, s) => speckle(c, s, '#2c3226', ['#3b4330', '#23281d', '#4a4a35', '#1c2017', '#55503a'], 9000, 3, 4), 512);
+  grass.repeat.set(60, 60);
+  const asphalt = tex((c, s) => {
+    speckle(c, s, '#2b2c2e', ['#38393b', '#202123', '#454547', '#1a1a1b'], 14000, 9, 2);
+    const r = rng(4);
+    c.strokeStyle = 'rgba(10,10,10,0.6)';
+    c.lineWidth = 1.5;
+    for (let i = 0; i < 9; i++) {
+      c.beginPath();
+      let x = r() * s;
+      let y = r() * s;
+      c.moveTo(x, y);
+      for (let k = 0; k < 8; k++) {
+        x += (r() - 0.5) * 50;
+        y += r() * 40;
+        c.lineTo(x, y);
+      }
+      c.stroke();
+    }
+  }, 512);
+  asphalt.repeat.set(1, 26);
+  const gravel = tex((c, s) => speckle(c, s, '#4a4740', ['#615c52', '#36332e', '#77716a', '#2a2824'], 16000, 5, 3), 256);
+  gravel.repeat.set(1, 70);
+  const fence = tex((c, s) => {
+    c.clearRect(0, 0, s, s);
+    c.strokeStyle = 'rgba(160,165,170,1)';
+    c.lineWidth = 3;
+    for (let i = -s; i < s * 2; i += 32) {
+      c.beginPath();
+      c.moveTo(i, 0);
+      c.lineTo(i + s, s);
+      c.moveTo(i + s, 0);
+      c.lineTo(i, s);
+      c.stroke();
+    }
+  }, 256);
+  fence.repeat.set(1, 1);
+  mats = {
+    grass: std({ map: grass, color: 0x9aa088, roughness: 1, metalness: 0 }),
+    asphalt: std({ map: asphalt, color: 0xa0a0a0, roughness: 0.92, metalness: 0 }),
+    gravel: std({ map: gravel, color: 0xa8a8a8, roughness: 1, metalness: 0 }),
+    paintLine: std({ color: 0x8c8a78, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    carRed: std({ color: 0x6a302a, roughness: 0.5, metalness: 0.15 }),
+    carGrey: std({ color: 0x5f6368, roughness: 0.5, metalness: 0.15 }),
+    carWhite: std({ color: 0x9a9c98, roughness: 0.55, metalness: 0.1 }),
+    glass: std({ color: 0x0b0e12, roughness: 0.15, metalness: 0.2 }),
+    tyre: std({ color: 0x111112, roughness: 0.95 }),
+    chrome: std({ color: 0x8b8f94, roughness: 0.35, metalness: 0.3 }),
+    interior: std({ color: 0x1c1b1a, roughness: 0.95 }),
+    wood: std({ color: 0x3d3227, roughness: 0.95 }),
+    insulator: std({ color: 0x5b6a62, roughness: 0.4 }),
+    wire: std({ color: 0x0c0c0c, roughness: 0.6, metalness: 0.4 }),
+    metal: std({ color: 0x6f7378, roughness: 0.55, metalness: 0.25 }),
+    darkMetal: std({ color: 0x2c2f33, roughness: 0.6, metalness: 0.2 }),
+    fence: std({ map: fence, color: 0xffffff, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.2 }),
+    concrete: std({ color: 0x5d5e5c, roughness: 0.95 }),
+    booth: std({ color: 0x6a6d68, roughness: 0.8, metalness: 0.1 }),
+    gold: std({ color: 0xa07a30, roughness: 0.35, metalness: 0.35 }),
+    solar: std({ map: solarTexture(), color: 0x7a8aa8, roughness: 0.25, metalness: 0.2 }),
+    scorch: std({ color: 0x0d0c0b, roughness: 1, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
+    ember: std({ color: 0x220800, emissive: 0xff4a10, emissiveIntensity: 2.2, roughness: 1 }),
+    lampHead: std({ color: 0x302010, emissive: 0xffa040, emissiveIntensity: 6, roughness: 1 }),
+    ledRed: std({ color: 0x300000, emissive: 0xff2010, emissiveIntensity: 5 }),
+    ledGreen: std({ color: 0x003000, emissive: 0x30ff60, emissiveIntensity: 5 }),
+    hazard: std({ color: 0x302000, emissive: 0xffa020, emissiveIntensity: 0 }),
+    keycard: std({ color: 0xd8dde2, roughness: 0.4, metalness: 0.1, emissive: 0x203040, emissiveIntensity: 0.4 }),
+    radio: std({ color: 0x1d2024, roughness: 0.6, metalness: 0.3 }),
+    paper: std({ color: 0xb8b2a2, roughness: 0.9, emissive: 0x181610, emissiveIntensity: 0.6 }),
+    battery: std({ color: 0x2a2a2a, roughness: 0.5, metalness: 0.4, emissive: 0x402800, emissiveIntensity: 0.6 }),
+    flashBody: std({ color: 0x1a1a1a, roughness: 0.4, metalness: 0.6 }),
+    flashLens: std({ color: 0xffffff, emissive: 0xfff0d0, emissiveIntensity: 3 }),
+    tree: std({ color: 0x1a1714, roughness: 1 }),
+    tuft: std({ color: 0x3a4229, roughness: 1, side: THREE.DoubleSide }),
+    vabWall: new THREE.MeshBasicMaterial({ color: 0x020304, fog: false }),
+  };
+  return mats;
+}
+
+function fm(key: string): THREE.Material {
+  const m = fieldMats();
+  return m[key] ?? worldMaterial(key);
+}
+
+// ------------------------------------------------------------ props
+function flat(w: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry {
+  return xform(new THREE.PlaneGeometry(w, d), { rx: -Math.PI / 2, x, y, z });
+}
+
+/** A sedan. Origin on the ground centre, nose towards -Z. */
+function car(paint: string, doorOpen: number): THREE.Group {
+  const b = new GeoBatch();
+  b.add(paint, box(1.8, 0.62, 4.4), { y: 0.62 });
+  b.add(paint, box(1.7, 0.08, 1.2), { y: 0.95, z: -1.45, rx: 0.05 });
+  b.add(paint, box(1.66, 0.62, 2.1), { y: 1.22, z: 0.25 });
+  b.add('glass', box(1.6, 0.5, 0.06), { y: 1.2, z: -0.86, rx: -0.6 });
+  b.add('glass', box(1.6, 0.46, 0.06), { y: 1.22, z: 1.36, rx: 0.55 });
+  for (const sx of [-1, 1]) b.add('glass', box(0.04, 0.42, 1.9), { x: sx * 0.84, y: 1.26, z: 0.25 });
+  b.add('interior', box(1.5, 0.5, 2.0), { y: 0.95, z: 0.25 });
+  b.add('interior', box(1.5, 0.2, 0.4), { y: 1.0, z: -0.65 });
+  for (const sx of [-1, 1]) for (const sz of [-1.35, 1.35]) b.add('tyre', cyl(0.34, 0.34, 0.24, 14), { x: sx * 0.84, y: 0.34, z: sz, rz: Math.PI / 2 });
+  b.add('chrome', box(1.7, 0.12, 0.08), { y: 0.5, z: -2.22 });
+  b.add('chrome', box(1.7, 0.12, 0.08), { y: 0.5, z: 2.22 });
+  for (const sx of [-0.6, 0.6]) b.add('darkMetal', box(0.34, 0.12, 0.04), { x: sx, y: 0.74, z: -2.21 });
+  const g = b.build(fm, true);
+  // the passenger door (+X side), hinged at its front edge
+  if (doorOpen > 0) {
+    const d = new GeoBatch();
+    d.add(paint, box(0.07, 0.6, 1.05), { y: 0.68, z: 0.52 });
+    d.add('glass', box(0.04, 0.4, 0.9), { y: 1.2, z: 0.5 });
+    const door = d.build(fm, true);
+    door.position.set(0.9, 0, -0.55);
+    door.rotation.y = doorOpen;
+    g.add(door);
+  }
+  return g;
+}
+
+function van(): THREE.Group {
+  const b = new GeoBatch();
+  b.add('carWhite', box(2.0, 2.0, 5.2), { y: 1.25 });
+  b.add('glass', box(1.9, 0.6, 0.06), { y: 1.75, z: -2.62, rx: -0.15 });
+  for (const sx of [-1, 1]) for (const sz of [-1.7, 1.7]) b.add('tyre', cyl(0.38, 0.38, 0.26, 14), { x: sx * 0.92, y: 0.38, z: sz, rz: Math.PI / 2 });
+  b.add('darkMetal', box(1.9, 0.18, 0.1), { y: 0.42, z: -2.63 });
+  b.add('interior', box(0.8, 0.1, 0.4), { x: 1.02, y: 0.45, z: -1.3 });
+  return b.build(fm, true);
+}
+
+function pole(b: GeoBatch, x: number, z: number, tilt = 0, dir = 0): void {
+  const h = 9.5;
+  const t = { x, z, ry: dir, rz: tilt };
+  const g = new GeoBatch();
+  g.add('wood', cyl(0.13, 0.17, h, 8), { y: h / 2 });
+  g.add('wood', box(2.6, 0.14, 0.14), { y: h - 0.6 });
+  for (const ox of [-1.1, 0, 1.1]) g.add('insulator', cyl(0.06, 0.08, 0.26, 8), { x: ox, y: h - 0.4 });
+  for (const [k, geo] of g.merged()) b.add(k, xform(geo, t));
+}
+
+// ------------------------------------------------------------ the world
+interface Pickup extends Interactable {
+  id: string;
+  group: THREE.Object3D;
+}
+
+export interface FieldHost {
+  story: StoryDirector;
+  /** Picked up the flashlight (turns it on). */
+  onFlashlight(): void;
+  /** Walked through the open gate. */
+  onEnterFacility(): void;
+}
+
+export class FieldWorld implements WalkWorld {
+  readonly scene = new THREE.Scene();
+  readonly interaction: InteractionSystem;
+  private sky: AuroraSky;
+  private colliders: BoxCollider[] = [];
+  private circles: CircleCollider[] = [];
+  private pickups: Pickup[] = [];
+  private sparkLight: THREE.PointLight;
+  private sparks: THREE.Points;
+  private sparkVel: Float32Array;
+  private sparkLife = 0;
+  private sparkTimer = 3;
+  private groundLight: THREE.SpotLight;
+  private gate: THREE.Group;
+  private gateOpen = 0;
+  private gateOpening = false;
+  private led: THREE.Mesh;
+  private beacons: THREE.Sprite[] = [];
+  private hazardMat: THREE.MeshStandardMaterial;
+  private hazardT = -1;
+  private embers: THREE.MeshStandardMaterial;
+  private boundsTimer = 0;
+  private entered = false;
+  private radioCrackle = 0;
+  private tmp = new THREE.Vector3();
+
+  constructor(camera: THREE.Camera, private host: FieldHost) {
+    this.interaction = new InteractionSystem(camera);
+    const sc = this.scene;
+    sc.fog = new THREE.FogExp2(NIGHT_HORIZON.getHex(), 0.021);
+    sc.background = NIGHT_HORIZON.clone();
+    this.sky = buildAuroraSky(1);
+    sc.add(this.sky.mesh);
+
+    // light: the aurora and what is left of the dusk (no shadows)
+    sc.add(new THREE.HemisphereLight(0x6a9a90, 0x2a2620, 2.4));
+    const fill = new THREE.DirectionalLight(0x86c8a8, 0.9);
+    fill.position.set(-20, 40, -60);
+    sc.add(fill);
+    const dusk = new THREE.DirectionalLight(0xa0583a, 0.45);
+    dusk.position.set(-80, 6, 30);
+    sc.add(dusk);
+
+    this.buildGround();
+    this.buildPowerLines();
+    this.buildVehicles();
+    this.buildSatellite();
+    this.buildTrees();
+    this.gate = this.buildGate();
+    this.led = this.gate.userData.led as THREE.Mesh;
+    this.buildFacilityLights();
+    this.hazardMat = (fieldMats().hazard as THREE.MeshStandardMaterial);
+    this.embers = fieldMats().ember as THREE.MeshStandardMaterial;
+
+    // spark flash + particles at the live end of the fallen wire
+    this.sparkLight = new THREE.PointLight(0xbfd8ff, 0, 18, 1.6);
+    this.sparkLight.position.copy(FIELD.liveWire).add(new THREE.Vector3(0, 0.4, 0));
+    sc.add(this.sparkLight);
+    const n = 70;
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    this.sparkVel = new Float32Array(n * 3);
+    this.sparks = new THREE.Points(pg, new THREE.PointsMaterial({
+      color: 0xfff2c0, size: 0.07, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    }));
+    this.sparks.visible = false;
+    this.sparks.frustumCulled = false;
+    sc.add(this.sparks);
+
+    // the flashlight lying on the ground, still on (no shadows)
+    this.groundLight = new THREE.SpotLight(0xffeedd, 22, 16, 0.42, 0.6, 1.7);
+    this.groundLight.position.set(6.6, 0.12, 6.4);
+    this.groundLight.target.position.set(1.0, 0, -2.5);
+    sc.add(this.groundLight, this.groundLight.target);
+
+    this.buildPickups();
+  }
+
+  // ------------------------------------------------------------ building
+  private buildGround(): void {
+    const b = new GeoBatch();
+    b.add('grass', flat(420, 420, 0, 0, -60));
+    b.add('asphalt', flat(8, 230, 0, 0.01, -55));
+    for (const sx of [-1, 1]) b.add('gravel', flat(1.6, 230, sx * 4.8, 0.008, -55));
+    for (let z = 55; z > -150; z -= 9) b.add('paintLine', flat(0.14, 3.2, 0, 0.016, z));
+    // apron in front of the gate
+    b.add('concrete', flat(40, 14, 0, 0.012, -144));
+    const g = b.build(fm, false);
+    g.traverse((o) => (o.receiveShadow = true));
+    this.scene.add(g);
+
+    // grass tufts near the road (instanced, cheap)
+    // a clump of thin tapered blades (one triangle each)
+    const pos: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + Math.sin(i * 3.1);
+      const lean = 0.08 + 0.1 * Math.abs(Math.sin(i * 1.7));
+      const h = 0.22 + 0.16 * Math.abs(Math.cos(i * 2.3));
+      const ox = Math.cos(a) * 0.05;
+      const oz = Math.sin(a) * 0.05;
+      const w = 0.018;
+      const px = -Math.sin(a) * w;
+      const pz = Math.cos(a) * w;
+      pos.push(ox - px, 0, oz - pz, ox + px, 0, oz + pz, ox + Math.cos(a) * lean, h, oz + Math.sin(a) * lean);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    const count = 5000;
+    const inst = new THREE.InstancedMesh(geo, fm('tuft'), count);
+    const r = rng(21);
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    let k = 0;
+    while (k < count) {
+      const x = (r() - 0.5) * 100;
+      const z = 44 - r() * 190;
+      if (Math.abs(x) < 6) continue;
+      const s = 0.6 + r() * 1.1;
+      q.setFromEuler(e.set(0, r() * 6.3, 0));
+      m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(s, s * (0.7 + r() * 0.8), s));
+      inst.setMatrixAt(k++, m);
+    }
+    inst.receiveShadow = true;
+    this.scene.add(inst);
+  }
+
+  private buildPowerLines(): void {
+    const b = new GeoBatch();
+    const x = -11;
+    const zs = [40, 5, -65, -100, -135];
+    for (const z of zs) pole(b, x, z);
+    // the fallen pole: snapped at the base, lying across the shoulder towards the road
+    pole(b, x + 0.3, -30, -1.2, 0.08);
+    b.add('wood', cyl(0.17, 0.18, 0.8, 8), { x, y: 0.4, z: -30 });
+    // wires between the standing poles
+    const top = 9.1;
+    for (const ox of [-1.1, 0, 1.1]) {
+      for (const [z0, z1] of [[40, 5], [-65, -100], [-100, -135]]) {
+        const mid = (z0 + z1) / 2;
+        b.add('wire', pipe([[x + ox, top, z0], [x + ox, top - 1.1, mid], [x + ox, top, z1]], 0.018, 12, 4));
+      }
+      // wires that hang down to the fallen pole and then to the ground
+      b.add('wire', pipe([[x + ox, top, 5], [x + ox * 0.6, 4.2, -14], [-3.2 + ox * 0.4, 3.0, -29.5]], 0.018, 14, 4));
+      b.add('wire', pipe([[x + ox, top, -65], [x + ox * 0.5, 3.0, -50], [-3.0 + ox * 0.3, 2.9, -30.4]], 0.018, 14, 4));
+    }
+    // the live wire running from the fallen pole top onto the road
+    b.add('wire', pipe([[-3.1, 2.95, -30.1], [-2.4, 1.2, -32.0], [-2.0, 0.15, -33.6], [FIELD.liveWire.x, 0.05, FIELD.liveWire.z]], 0.022, 16, 5));
+    b.add('scorch', flat(2.6, 2.6, FIELD.liveWire.x, 0.02, FIELD.liveWire.z));
+    const g = b.build(fm, true);
+    this.scene.add(g);
+    this.colliders.push(boxAt(x, -30, 1.0, 1.0));
+    // fallen pole body (low, can't step over)
+    for (let i = 0; i < 4; i++) this.circles.push({ x: x + 1.5 + i * 2.1, z: -30 + i * 0.15, r: 0.45 });
+    this.circles.push({ x: FIELD.liveWire.x, z: FIELD.liveWire.z, r: 1.1 });
+    for (const z of zs) this.circles.push({ x, z, r: 0.35 });
+  }
+
+  private buildVehicles(): void {
+    const sc = this.scene;
+    // the car the player woke up next to: passenger door open
+    const c1 = car('carRed', 1.05);
+    c1.position.set(5.1, 0, 8.2);
+    c1.rotation.y = 0.18;
+    sc.add(c1);
+    this.colliders.push(this.carBox(5.1, 8.2, 0.18));
+    // abandoned on the road
+    const c2 = car('carGrey', 0.7);
+    c2.position.set(-1.6, 0, -12);
+    c2.rotation.y = -0.45;
+    sc.add(c2);
+    this.colliders.push(this.carBox(-1.6, -12, -0.45));
+    const v = van();
+    v.position.set(2.1, 0, -64);
+    v.rotation.y = -0.12;
+    sc.add(v);
+    this.colliders.push(boxAt(2.1, -64, 2.4, 5.4));
+    // dead hazard lights on the van (blink once when the player comes close)
+    const hz = new GeoBatch();
+    for (const sx of [-0.85, 0.85]) {
+      hz.add('hazard', box(0.22, 0.12, 0.05), { x: sx, y: 0.85, z: -2.63 });
+      hz.add('hazard', box(0.22, 0.12, 0.05), { x: sx, y: 0.95, z: 2.63 });
+    }
+    v.add(hz.build(fm, false));
+    const c3 = car('carWhite', 0);
+    c3.position.set(-7.4, -0.25, -96);
+    c3.rotation.set(0.12, 0.9, 0.06);
+    sc.add(c3);
+    this.colliders.push(this.carBox(-7.4, -96, 0.9));
+  }
+
+  private carBox(x: number, z: number, yaw: number): BoxCollider {
+    // axis-aligned box around a rotated car (good enough for walking)
+    const c = Math.abs(Math.cos(yaw));
+    const s = Math.abs(Math.sin(yaw));
+    return boxAt(x, z, 1.8 * c + 4.4 * s, 4.4 * c + 1.8 * s);
+  }
+
+  private buildSatellite(): void {
+    const b = new GeoBatch();
+    const x = 24;
+    const z = -52;
+    b.add('scorch', flat(7, 7, x, 0.02, z));
+    b.add('scorch', xform(new THREE.PlaneGeometry(3.2, 26), { rx: -Math.PI / 2, ry: -0.6, x: x + 7, y: 0.018, z: z + 10 }));
+    // crater rim
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      b.add('gravel', box(1.2, 0.35, 0.6), { x: x + Math.cos(a) * 2.9, y: 0.1, z: z + Math.sin(a) * 2.9, ry: -a, rx: 0.3 });
+    }
+    // bus (gold foil) tilted in the dirt, a bent solar wing, an antenna
+    b.add('gold', box(1.3, 1.1, 1.5), { x, y: 0.35, z, rx: 0.4, rz: 0.25, ry: 0.5 });
+    b.add('darkMetal', box(1.34, 0.08, 1.54), { x, y: 0.88, z: z - 0.15, rx: 0.4, rz: 0.25, ry: 0.5 });
+    b.add('solar', box(3.6, 0.04, 1.3), { x: x - 2.3, y: 0.7, z: z + 0.6, rz: 0.55, ry: 0.3 });
+    b.add('darkMetal', box(3.6, 0.03, 0.06), { x: x - 2.3, y: 0.66, z: z + 0.6, rz: 0.55, ry: 0.3 });
+    b.add('metal', cyl(0.03, 0.03, 1.8, 6), { x: x + 0.6, y: 0.9, z: z + 0.4, rz: -0.9 });
+    b.add('metal', new THREE.SphereGeometry(0.45, 12, 6, 0, Math.PI * 2, 0, 1.0), { x: x + 1.2, y: 0.25, z: z - 0.9, rx: 1.6 });
+    // embers still glowing in the crater
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.4;
+      b.add('ember', box(0.12 + (i % 3) * 0.05, 0.05, 0.1), { x: x + Math.cos(a) * (0.9 + (i % 4) * 0.4), y: 0.03, z: z + Math.sin(a) * (0.9 + (i % 4) * 0.4), ry: a });
+    }
+    this.scene.add(b.build(fm, true));
+    this.circles.push({ x, z, r: 1.4 }, { x: x - 2.3, z: z + 0.6, r: 1.2 });
+  }
+
+  private buildTrees(): void {
+    const b = new GeoBatch();
+    const r = rng(42);
+    for (let i = 0; i < 46; i++) {
+      const side = i % 2 ? 1 : -1;
+      const x = side * (26 + r() * 30);
+      const z = 40 - r() * 185;
+      const h = 6 + r() * 7;
+      b.add('tree', cyl(0.12, 0.28, h, 6), { x, y: h / 2, z, rz: (r() - 0.5) * 0.15 });
+      for (let k = 0; k < 4; k++) {
+        const y = h * (0.45 + r() * 0.45);
+        const a = r() * 6.3;
+        b.add('tree', cyl(0.03, 0.08, 2.5 + r() * 2, 5), { x: x + Math.cos(a) * 0.8, y: y + 0.6, z: z + Math.sin(a) * 0.8, ry: a, rz: 0.8 + r() * 0.5 });
+      }
+      if (Math.abs(x) < 40) this.circles.push({ x, z, r: 0.35 });
+    }
+    this.scene.add(b.build(fm, true));
+  }
+
+  private buildGate(): THREE.Group {
+    const z = FIELD.gateZ;
+    const half = FIELD.gateHalf;
+    const b = new GeoBatch();
+    // fence: posts, top rail and chain-link panels, both sides of the gate
+    for (const [x0, x1] of [[-60, -half - 0.4], [half + 0.4, 60]]) {
+      for (let x = x0; x <= x1 + 0.01; x += 3) b.add('metal', cyl(0.05, 0.05, 2.6, 6), { x, y: 1.3, z });
+      const w = x1 - x0;
+      b.add('metal', cyl(0.035, 0.035, w, 6), { x: (x0 + x1) / 2, y: 2.55, z, rz: Math.PI / 2 });
+      const panel = new THREE.PlaneGeometry(w, 2.4);
+      const uv = panel.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 1.2, uv.getY(i) * 2);
+      b.add('fence', xform(panel, { x: (x0 + x1) / 2, y: 1.3, z }));
+      // barbed wire
+      b.add('wire', cyl(0.012, 0.012, w, 4), { x: (x0 + x1) / 2, y: 2.85, z, rz: Math.PI / 2 });
+    }
+    for (const sx of [-1, 1]) b.add('darkMetal', box(0.3, 3.2, 0.3), { x: sx * (half + 0.3), y: 1.6, z });
+    // sign over the gate
+    const text = 'KENNEDY RIDGE LAUNCH FACILITY';
+    const a = paintAspect(text, '#c9c2b0');
+    b.add('darkMetal', box(9.4, 0.9, 0.1), { y: 4.0, z: z + 0.05 });
+    b.add(`paint:${text}|#c9c2b0`, xform(new THREE.PlaneGeometry(0.62 * a, 0.62), { y: 4.0, z: z + 0.11 }));
+    b.add('darkMetal', box(0.14, 1.5, 0.14), { x: -4.4, y: 3.4, z });
+    b.add('darkMetal', box(0.14, 1.5, 0.14), { x: 4.4, y: 3.4, z });
+    // guard booth (door open, dark)
+    b.add('booth', box(3.0, 2.7, 3.0), { x: 9.6, y: 1.35, z: z + 4 });
+    b.add('glass', box(2.6, 1.0, 0.05), { x: 9.6, y: 1.7, z: z + 5.52 });
+    b.add('darkMetal', box(3.3, 0.15, 3.3), { x: 9.6, y: 2.75, z: z + 4 });
+    // card reader post
+    b.add('darkMetal', box(0.14, 1.2, 0.14), { x: 5.8, y: 0.6, z: z + 2.6 });
+    b.add('darkMetal', box(0.32, 0.42, 0.14), { x: 5.8, y: 1.32, z: z + 2.62 });
+    // lamp posts (orange sodium heads, still on emergency power)
+    for (const sx of [-1, 1]) {
+      b.add('darkMetal', cyl(0.08, 0.1, 7, 8), { x: sx * 7.5, y: 3.5, z: z + 1.5 });
+      b.add('darkMetal', box(0.9, 0.12, 0.3), { x: sx * 7.1, y: 7.0, z: z + 1.5 });
+      b.add('lampHead', box(0.6, 0.08, 0.26), { x: sx * 6.85, y: 6.92, z: z + 1.5 });
+    }
+    const g = b.build(fm, true);
+    this.scene.add(g);
+    const lamp = new THREE.PointLight(0xffa04a, 22, 28, 1.6);
+    lamp.position.set(-6.8, 6.5, z + 1.5);
+    this.scene.add(lamp);
+    this.colliders.push(boxAt(9.6, z + 4, 3.2, 3.2), boxAt(5.8, z + 2.6, 0.4, 0.4));
+    for (const sx of [-1, 1]) this.colliders.push(boxAt(sx * 7.5, z + 1.5, 0.3, 0.3));
+
+    // the sliding gate leaf
+    const leaf = new GeoBatch();
+    const w = half * 2;
+    leaf.add('metal', box(w, 0.08, 0.08), { y: 2.4 });
+    leaf.add('metal', box(w, 0.08, 0.08), { y: 0.15 });
+    for (const sx of [-1, 1]) leaf.add('metal', box(0.08, 2.4, 0.08), { x: sx * half, y: 1.27 });
+    const panel = new THREE.PlaneGeometry(w, 2.2);
+    const uv = panel.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 1.2, uv.getY(i) * 2);
+    leaf.add('fence', xform(panel, { y: 1.27 }));
+    const gate = leaf.build(fm, true);
+    gate.position.set(0, 0, z - 0.25);
+    this.scene.add(gate);
+    // reader LED
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.03), fm('ledRed'));
+    led.position.set(5.8, 1.44, z + 2.7);
+    this.scene.add(led);
+    gate.userData.led = led;
+    return gate;
+  }
+
+  private buildFacilityLights(): void {
+    // the facility silhouette (mostly lost in fog) and its lights (never fogged)
+    const b = new GeoBatch();
+    b.add('vabWall', box(70, 54, 60), { y: 27, z: -320 });
+    b.add('vabWall', box(30, 14, 40), { x: 55, y: 7, z: -260 });
+    b.add('vabWall', box(26, 10, 30), { x: -50, y: 5, z: -250 });
+    this.scene.add(b.build(fm, false));
+    const glow = (color: number, size: number, x: number, y: number, z: number, opacity = 1) => {
+      const c = makeCanvas(64, 64);
+      const ctx = c[1];
+      const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.25, 'rgba(255,255,255,0.5)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 64);
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: new THREE.CanvasTexture(c[0]), color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+      }));
+      s.position.set(x, y, z);
+      s.scale.setScalar(size);
+      this.scene.add(s);
+      return s;
+    };
+    // red aircraft warning beacons on top of the VAB
+    for (const x of [-33, 33]) this.beacons.push(glow(0xff2a1a, 6, x, 55, -292));
+    // sodium floodlights around the facility and the gate
+    for (const [x, y, z] of [[-20, 12, -262], [18, 10, -268], [48, 8, -238], [-44, 7, -232], [0, 16, -290]] as const) glow(0xffa050, 9, x, y, z, 0.8);
+    for (const sx of [-1, 1]) glow(0xffb060, 4, sx * 6.85, 6.9, FIELD.gateZ + 1.5, 0.9);
+  }
+
+  private buildPickups(): void {
+    const add = (id: string, obj: THREE.Object3D, label: () => string, act: () => void, range = 3) => {
+      const targets: THREE.Object3D[] = [];
+      obj.traverse((o) => (o as THREE.Mesh).isMesh && targets.push(o));
+      const p: Pickup = { id, group: obj, targets, range, label, onInteract: act };
+      this.scene.add(obj);
+      this.interaction.add(p);
+      this.pickups.push(p);
+    };
+    const story = () => this.host.story;
+    const take = (id: string) => {
+      const s = story().s;
+      if (s && !s.taken.includes(id)) s.taken.push(id);
+      const p = this.pickups.find((x) => x.id === id);
+      if (p) p.group.visible = false;
+      storyAudio.pickup();
+    };
+    const mesh = (geo: THREE.BufferGeometry, mat: string, x: number, y: number, z: number, ry = 0) => {
+      const m = new THREE.Mesh(geo, fm(mat));
+      m.position.set(x, y, z);
+      m.rotation.y = ry;
+      m.castShadow = true;
+      return m;
+    };
+    // radio: on the grass next to where the player wakes
+    const radio = new THREE.Group();
+    radio.add(mesh(new THREE.BoxGeometry(0.08, 0.2, 0.05), 'radio', 0, 0.04, 0, 0).rotateX(-Math.PI / 2));
+    radio.add(mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 4), 'darkMetal', 0, 0.05, -0.17).rotateX(-Math.PI / 2));
+    const rled = mesh(new THREE.BoxGeometry(0.015, 0.01, 0.015), 'ledGreen', 0.02, 0.07, 0.06);
+    radio.add(rled);
+    radio.position.set(7.9, 0, 11.6);
+    radio.rotation.y = 0.7;
+    // bigger invisible hit box so it is easy to find in the grass
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.5), new THREE.MeshBasicMaterial({ visible: false }));
+    hit.position.y = 0.1;
+    radio.add(hit);
+    add('radio', radio, () => '[E] Pick up the radio', () => {
+      take('radio');
+      story().setFlag('radio');
+      story().call('radioFound');
+    }, 3);
+
+    // flashlight: lying on the ground by the car, still on
+    const fl = new THREE.Group();
+    fl.add(mesh(new THREE.CylinderGeometry(0.025, 0.02, 0.22, 10), 'flashBody', 0, 0.03, 0).rotateZ(Math.PI / 2));
+    fl.add(mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.04, 10), 'flashLens', -0.12, 0.035, 0).rotateZ(Math.PI / 2));
+    const fhit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
+    fhit.position.y = 0.1;
+    fl.add(fhit);
+    fl.position.set(6.6, 0, 6.4);
+    fl.rotation.y = Math.atan2(6.4 + 2.5, -(6.6 - 1.0)) + Math.PI;
+    add('flashlight', fl, () => '[E] Pick up the flashlight', () => {
+      take('flashlight');
+      story().setFlag('flashlight');
+      this.groundLight.intensity = 0;
+      this.host.onFlashlight();
+      story().call('flashlightFound');
+    }, 3);
+
+    // keycard on the passenger seat (small blinking chip)
+    const kc = new THREE.Group();
+    kc.add(mesh(new THREE.BoxGeometry(0.09, 0.005, 0.055), 'keycard', 0, 0, 0, 0.4));
+    const khit = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 0.6), new THREE.MeshBasicMaterial({ visible: false }));
+    kc.add(khit);
+    kc.position.set(5.45, 1.22, 7.95);
+    add('keycard', kc, () => '[E] Take the keycard', () => {
+      take('keycard');
+      story().setFlag('keycard');
+      story().call('keycardFound');
+    }, 3.2);
+
+    // notes
+    const note = (id: string, x: number, y: number, z: number, rx = -Math.PI / 2, ry = 0) => {
+      const n = new THREE.Group();
+      n.add(mesh(new THREE.PlaneGeometry(0.21, 0.28), 'paper', 0, 0, 0).rotateX(rx).rotateZ(ry));
+      const h = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.25, 0.45), new THREE.MeshBasicMaterial({ visible: false }));
+      n.add(h);
+      n.position.set(x, y, z);
+      add(`note:${id}`, n, () => '[E] Read the note', () => {
+        const s = story().s;
+        if (s && !s.taken.includes(`note:${id}`)) s.taken.push(`note:${id}`);
+        story().findNote(id);
+      }, 3);
+    };
+    note('carrington', 4.75, 1.24, 8.6);
+    note('satellite', 22.6, 0.45, -51.1, -1.1, 0.4);
+    note('aurora', 2.2, 1.55, -66.68, -0.25);
+    note('gic', 8.0, 1.25, FIELD.gateZ + 5.6, -1.2);
+
+    // batteries
+    const battery = (id: string, x: number, y: number, z: number) => {
+      const bt = new THREE.Group();
+      bt.add(mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.065, 8), 'battery', 0, 0.033, 0));
+      bt.add(mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.065, 8), 'battery', 0.04, 0.033, 0.01));
+      const h = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.25, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
+      bt.add(h);
+      bt.position.set(x, y, z);
+      add(id, bt, () => '[E] Take the batteries', () => {
+        take(id);
+        const s = story().s;
+        if (s) s.flashlight = Math.min(1, s.flashlight + 0.6);
+        story().say({ who: 'self', text: 'Batteries. The flashlight will last a bit longer.' });
+      }, 3);
+    };
+    battery('bat:van', 3.15, 0.47, -65.2);
+    battery('bat:booth', 9.0, 0.95, FIELD.gateZ + 4.6);
+
+    // the card reader
+    const reader: Interactable = {
+      targets: [],
+      range: 2.6,
+      label: () => (this.gateOpen > 0 || this.gateOpening ? 'Gate open' : story().flag('keycard') ? '[E] Swipe the keycard' : 'Card reader - locked'),
+      onInteract: () => {
+        if (this.gateOpening) return;
+        if (!story().flag('keycard')) {
+          storyAudio.lever(false);
+          story().call('noKeycard', true);
+          return;
+        }
+        this.openGate();
+      },
+    };
+    const rhit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
+    rhit.position.set(5.8, 1.3, FIELD.gateZ + 2.62);
+    this.scene.add(rhit);
+    reader.targets.push(rhit);
+    this.interaction.add(reader);
+
+    // the dead car: try the ignition
+    const ign: Interactable = {
+      targets: [],
+      range: 2.4,
+      label: () => '[E] Try the car',
+      onInteract: () => {
+        storyAudio.lever(true);
+        story().say({ who: 'self', text: 'Nothing. Not even the dashboard lights. The electronics are fried.' });
+      },
+    };
+    const ihit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.8), new THREE.MeshBasicMaterial({ visible: false }));
+    ihit.position.set(5.2, 1.05, 7.0);
+    this.scene.add(ihit);
+    ign.targets.push(ihit);
+    this.interaction.add(ign);
+  }
+
+  /** Hides pickups already taken (continued story) and restores the gate. */
+  sync(s: StoryState): void {
+    for (const p of this.pickups) p.group.visible = !s.taken.includes(p.id);
+    // a note can be read again; only one-shot items hide
+    for (const p of this.pickups) if (p.id.startsWith('note:')) p.group.visible = true;
+    this.groundLight.intensity = s.flags.flashlight ? 0 : 22;
+    if (s.flags.gateOpen) {
+      this.gateOpen = 1;
+      this.gate.position.x = FIELD.gateHalf * 2 + 0.6;
+      this.led.material = fm('ledGreen');
+    }
+    this.entered = false;
+  }
+
+  private openGate(): void {
+    this.gateOpening = true;
+    this.led.material = fm('ledGreen');
+    storyAudio.unlock();
+    this.host.story.setFlag('gateOpen');
+    this.host.story.call('gateOpen');
+  }
+
+  /** Lines and objectives for the current progress. */
+  objective(s: StoryState): string {
+    if (!s.flags.radio) return 'Find the crackling sound';
+    if (!s.flags.keycard) return 'Search the car';
+    if (!s.flags.gateOpen) return 'Follow the road to the facility lights';
+    return 'Enter the facility';
+  }
+
+  // ------------------------------------------------------------ WalkWorld
+  groundAt(): number {
+    return 0;
+  }
+
+  rideDy(): number {
+    return 0;
+  }
+
+  onPlatform(): boolean {
+    return false;
+  }
+
+  surfaceAt(p: THREE.Vector3): Surface {
+    const ax = Math.abs(p.x);
+    if (p.z < -137 && p.z > -151 && ax < 20) return 'concrete';
+    if (ax < 4) return 'concrete';
+    if (ax < 5.6) return 'gravel';
+    if (Math.hypot(p.x - 24, p.z + 52) < 3.5) return 'gravel';
+    return 'grass';
+  }
+
+  constrain(p: { x: number; z: number }): void {
+    const r = 0.42;
+    for (let pass = 0; pass < 2; pass++) {
+      for (const c of this.colliders) resolveBox(p, r, c);
+      for (const c of this.circles) resolveCircle(p, r, c);
+    }
+    const B = FIELD.bounds;
+    const before = { x: p.x, z: p.z };
+    p.x = Math.min(B.maxX, Math.max(B.minX, p.x));
+    p.z = Math.min(B.maxZ, p.z);
+    const inGate = this.gateOpen > 0.8 && Math.abs(p.x) < FIELD.gateHalf - r;
+    if (!inGate) p.z = Math.max(B.minZ, p.z);
+    else if (p.z < FIELD.gateZ + 1) p.x = Math.max(-FIELD.gateHalf + r, Math.min(FIELD.gateHalf - r, p.x));
+    if ((before.x !== p.x || before.z !== p.z) && (p.z > B.minZ + 1 || Math.abs(p.x) > 30) && this.boundsTimer <= 0) {
+      this.boundsTimer = 25;
+      this.host.story.say({ who: 'self', text: 'Nothing out there but dark fields. The lights are that way.' });
+    }
+  }
+
+  // ------------------------------------------------------------ frame
+  update(dt: number, time: number, player: THREE.Vector3, active: boolean): void {
+    this.sky.update(time);
+    this.boundsTimer -= dt;
+    const story = this.host.story;
+    const s = story.s;
+    // wind everywhere, louder in the open
+    storyAudio.setWind(0.9);
+    // the radio crackles on the grass until it is picked up
+    if (s && !s.flags.radio) {
+      const d = player.distanceTo(this.tmp.set(7.9, 0, 11.6));
+      this.radioCrackle -= dt;
+      if (this.radioCrackle <= 0) {
+        this.radioCrackle = 1.4 + Math.random() * 2.2;
+        if (d < 14) storyAudio.squelch();
+      }
+      storyAudio.setRadio(Math.max(0, 1 - d / 10) * 0.8);
+    }
+    // live wire buzz nearby; sparks every few seconds
+    const dw = Math.hypot(player.x - FIELD.liveWire.x, player.z - FIELD.liveWire.z);
+    storyAudio.setBuzz(Math.max(0, 1 - dw / 14) * 1.2);
+    if (dw < 18) story.call('powerLines');
+    this.sparkTimer -= dt;
+    if (this.sparkTimer <= 0) {
+      this.sparkTimer = 2.5 + Math.random() * 6;
+      this.spark(Math.max(0.15, 1 - dw / 40));
+      if (dw < 2.4 && active) story.say({ who: 'self', text: 'Too close!' });
+    }
+    this.updateSparks(dt);
+    // van hazard lights blink when the player first comes close
+    if (this.hazardT < 0 && Math.hypot(player.x - 2.1, player.z + 64) < 13) this.hazardT = 0;
+    if (this.hazardT >= 0 && this.hazardT < 4) {
+      this.hazardT += dt;
+      const on = this.hazardT < 3.2 && Math.floor(this.hazardT * 2.5) % 2 === 0;
+      this.hazardMat.emissiveIntensity = on ? 4 : 0;
+      if (Math.floor(this.hazardT * 2.5) !== Math.floor((this.hazardT - dt) * 2.5) && this.hazardT < 3.2) storyAudio.lever(on);
+    }
+    // embers and beacons
+    this.embers.emissiveIntensity = 1.6 + Math.sin(time * 2.3) * 0.5 + Math.sin(time * 7.1) * 0.25;
+    const blink = Math.sin(time * 2.2) > 0.2 ? 1 : 0.15;
+    for (const b of this.beacons) (b.material as THREE.SpriteMaterial).opacity = blink;
+    // keycard chip blinks
+    // gate
+    if (this.gateOpening && this.gateOpen < 1) {
+      this.gateOpen = Math.min(1, this.gateOpen + dt / 3.2);
+      const k = this.gateOpen < 0.5 ? 2 * this.gateOpen * this.gateOpen : 1 - (-2 * this.gateOpen + 2) ** 2 / 2;
+      this.gate.position.x = k * (FIELD.gateHalf * 2 + 0.6);
+      storyAudio.setMotor(this.gateOpen < 1 ? 0.6 : 0);
+    }
+    if (s?.flags.gateOpen && !this.entered && player.z < FIELD.enterZ) {
+      this.entered = true;
+      storyAudio.setMotor(0);
+      this.host.onEnterFacility();
+    }
+  }
+
+  private spark(level: number): void {
+    storyAudio.sparks(level);
+    this.sparkLife = 0.5;
+    const pos = (this.sparks.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
+    const n = pos.length / 3;
+    for (let i = 0; i < n; i++) {
+      pos[i * 3] = FIELD.liveWire.x;
+      pos[i * 3 + 1] = 0.12;
+      pos[i * 3 + 2] = FIELD.liveWire.z;
+      const a = Math.random() * Math.PI * 2;
+      const sp = 1 + Math.random() * 4;
+      this.sparkVel[i * 3] = Math.cos(a) * sp;
+      this.sparkVel[i * 3 + 1] = 1.5 + Math.random() * 4.5;
+      this.sparkVel[i * 3 + 2] = Math.sin(a) * sp;
+    }
+    this.sparks.visible = true;
+  }
+
+  private updateSparks(dt: number): void {
+    if (this.sparkLife <= 0) {
+      this.sparkLight.intensity = 0;
+      this.sparks.visible = false;
+      return;
+    }
+    this.sparkLife -= dt;
+    const k = Math.max(0, this.sparkLife / 0.5);
+    this.sparkLight.intensity = 40 * k * k * (0.6 + Math.random() * 0.4);
+    const attr = this.sparks.geometry.attributes.position as THREE.BufferAttribute;
+    const pos = attr.array as Float32Array;
+    for (let i = 0; i < pos.length; i += 3) {
+      this.sparkVel[i + 1] -= 9.8 * dt;
+      pos[i] += this.sparkVel[i] * dt;
+      pos[i + 1] = Math.max(0.02, pos[i + 1] + this.sparkVel[i + 1] * dt);
+      pos[i + 2] += this.sparkVel[i + 2] * dt;
+    }
+    attr.needsUpdate = true;
+    (this.sparks.material as THREE.PointsMaterial).opacity = k;
+  }
+}
