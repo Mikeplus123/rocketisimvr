@@ -1,8 +1,8 @@
 # RocketSim – progress
 
 First-person rocket-building game (Three.js + TypeScript, Vite). Milestone 1 = hangar,
-shop, delivery, hands-on assembly, live rocket stats. This file tracks what works,
-what is broken and what is next. Updated after every fix.
+shop, delivery, hands-on assembly, live rocket stats. Milestone 2A = launch and flight
+(see the section below). This file tracks what works, what is broken and what is next.
 
 ## How to verify
 - `npm run build` – type-check + production build
@@ -95,44 +95,117 @@ what is broken and what is next. Updated after every fix.
   - `scripts/screenshots.mjs` now also captures 13 (sell mid-dissolve), 14a/14b (lift
     console hover / moving) and 15 (part on the raised lift).
 
-## Milestone 2A – launch and flight (IN PROGRESS)
+## Milestone 2A – launch and flight (DONE, branch `milestone-2a-flight`)
 
-Work happens on the branch `milestone-2a-flight` (branched from `master`).
+Work is on the branch `milestone-2a-flight` (branched from `master`, not merged).
 
-Plan (one commit per phase; tick when committed):
-- [x] **A. Flight physics** – `src/sim/flight/` (pure TS): `atmosphere.ts` (USSA
-  1976), `orbit.ts` (elements, predicted path), `vehicle.ts` (parts, fuel pools,
-  staging, mass / aero properties from the rocket tree), `flightSim.ts` (50 Hz
-  fixed step, RK4 gravity, thrust, drag + body lift, rotation with gimbal / fins /
-  RCS, staging + debris, failures, heating, events, telemetry, coasting time warp),
-  `autopilot.ts` (debug gravity turn), `analysis.ts` (debrief text).
-  `flight.test.ts` (21 tests): atmosphere table, vacuum climb vs hand calc (< 1 %),
-  circular orbit over 3 laps (< 1 m drift) and at 4x / 50x / 1000x warp, rocket
-  equation vs hangar delta-v (1, 2 and 3 burn phases, < 0.5 %), TWR < 1 stays on the
-  pad, breakup when turned hard at Max-Q, autopilot to orbit with the sample rocket
-  and with tier 1 parts only. **No part rebalance was needed**: the sample rocket
-  reaches a 171 x 151 km orbit using 8.9 km/s; a thumper + 2x spark tier 1 rocket
-  also makes orbit. `scripts/flight-probe.test.ts` prints flight logs
-  (`npx vitest run --config scripts/probe.config.ts --disable-console-intercept`).
-- [ ] **B. Launch flow** – LAUNCH console in the hangar, hangar doors, rollout
-  cinematic, flight scene (pad, tower, flame trench), countdown, mode switching.
-- [ ] **C. Flight visuals** – Earth + sky shader (floating origin, log depth),
-  plumes, smoke, vapor cone, staging debris, cameras, camera shake.
-- [ ] **D. Controls + HUD** – throttle / pitch / stage, assists, HUD panels, attitude
-  indicator, orbit diagram, callouts, learning cards, time warp, pause menu.
-- [ ] **E. Map view, sound, debrief** – map (M), flight audio, debrief screen.
-- [ ] **F. Verification** – Playwright flight screenshots, FPS check, fixes, summary.
+### How to verify
+- `npm run build`, `npm test` (61 tests: 21 flight physics, 4 launch check + the old ones)
+- `node scripts/flight-check.mjs` – 34 behaviour checks of a whole flight through the
+  player's input actions (`SOFT=1` for software GL). Needs a build.
+- `GPU=1 node scripts/flight-shots.mjs` – flies the sample rocket to orbit on the debug
+  autopilot and saves `screenshots/20..41-*.png` (console, rollout, countdown, lift-off,
+  Mach 1 vapor cone, Max-Q, staging, curvature, orbit, map, debriefs). Without `GPU=1`
+  it uses software GL (very slow).
+- `node scripts/flight-perf.mjs [low|medium|high]` – frame times on the real GPU.
+- `npx vitest run --config scripts/probe.config.ts --disable-console-intercept` – flight
+  logs of sample rockets (balance probe).
+- Debug API (`?debug`): `__game.sample('orbital'|'small'|'heavy')`, `launch(skipRollout)`,
+  `flightLiftoff()`, `flightAutopilot(true)`, `flightCam(mode, yaw, pitch, dist)`,
+  `flightWarp(n)`, `flightMap(on)`, `flightOrbit(alt)`, `flightState()`, `flightEnd()`,
+  `flightExit()`. In a debug run **P** toggles the autopilot.
 
-Design notes for whoever resumes this:
+### What was built
+- [x] **A. Flight physics** – `src/sim/flight/` (pure TS): `atmosphere.ts` (USSA 1976),
+  `orbit.ts` (elements, predicted path), `vehicle.ts` (parts, fuel pools per stage,
+  staging, mass / aero properties from the rocket tree), `flightSim.ts` (50 Hz fixed
+  step, RK4 gravity, thrust, drag + body lift, rotation with gimbal / fins / RCS /
+  flight-computer thrusters, staging + debris bodies, failures, heating, events,
+  telemetry, coasting time warp), `autopilot.ts` (debug gravity turn), `analysis.ts`
+  (debrief text from telemetry), `../launchCheck.ts` (what blocks a launch).
+  **No part rebalance was needed**: the sample rocket reaches a ~170 x 190 km orbit
+  using 8.9 km/s; a thumper + 2x spark rocket (tier 1 parts only) also makes orbit.
+- [x] **B. Launch flow** – LAUNCH console hologram in the hangar (`world/launchConsole.ts`;
+  red = blocking, yellow = allowed warnings), sliding hangar doors (28 m gap while
+  building, fully open for the rollout), rollout cinematic (hangar shot, crawlerway
+  time-lapse, arrival; Space skips), T-10 countdown with callouts, ignition at T-3,
+  swing arms retract, release at T-0. TWR < 1: the rocket sits on the pad roaring,
+  the advisor explains and offers to end the flight.
+- [x] **C. Flight visuals** – `src/flight/`: `frame.ts` (floating origin: rocket-centred
+  local frame, all conversions in doubles), `earth.ts` (analytic real-size Earth + ray
+  marched atmosphere in one shader, exact from 2 m to orbit; surface and clouds baked
+  on the GPU into cube maps; blue sky -> black, stars, thin blue rim, curvature, night
+  side with city lights), `padSite.ts` (pad, flame trench, mobile platform + tower,
+  crawler, masts, tanks, hangar), `plume.ts` (per-fuel plumes that widen with falling
+  pressure, shock diamonds, vapor cone), `particles.ts` (smoke trail, pad steam, tank
+  vents, separation puffs, re-entry glow, explosions), `flightScene.ts`, `cameras.ts`
+  (chase / onboard / ground tracking, shake from thrust and dynamic pressure).
+  The renderer now uses a **logarithmic depth buffer**; hand-written shaders are
+  patched with `core/logdepth.ts`.
+- [x] **D. Controls + HUD** – `flightMode.ts` (state machine and controls),
+  `flightHud.ts` (throttle, altitude, speed, fuel per stage, stress, heat, attitude
+  dial with prograde marker and guidance arc, orbit diagram, clock), `callouts.ts`
+  (mission-control callouts + 15 first-time learning cards with NASA examples; setting
+  "Learning cards in flight"), pause menu for flight (restart / end / return to hangar).
+- [x] **E. Map, sound, debrief** – `mapView.ts` (M: Earth, edge of the atmosphere,
+  predicted path, apoapsis / periapsis, dropped stages; works with time warp), flight
+  sounds in `core/audio.ts` (roar that thins out with the air, crackle near the pad,
+  cabin rumble, wind, separation bang, creaks, warning tones), `debriefUI.ts` (result,
+  altitude + speed graphs with event markers, key numbers, what / why / next time).
+- [x] **F. Verification** – all of the above scripts pass; screenshots reviewed and
+  tuned. Frame time in flight on an Intel UHD iGPU at 1280x720, medium quality:
+  7-12 ms (82-143 FPS unthrottled), the same range as the hangar. The measurement
+  varies a lot with machine load, so re-measure before drawing conclusions.
+
+### Controls (flight)
+Shift / Ctrl throttle (smooth), Z full, X cut, A / D tilt west / east, Space stage
+(1.3 s lock against double presses; also skips the rollout), T prograde hold (Advanced
+computer), M map, C camera, mouse + wheel orbit / zoom the chase camera, [ ] time warp,
+Enter end flight (when offered: in orbit, out of fuel, no lift-off), Esc pause menu.
+
+### Design notes for whoever continues
 - The sim integrates in an inertial 2D frame around Earth's centre (x, y in the
-  equatorial plane) and exposes polar values (radius, angle). Pad on the equator.
+  equatorial plane) and exposes polar values. Pad on the equator; east = +angle.
 - Rendering uses a rocket-centred local frame: X = east, Y = up, Z = south.
-- The hangar rocket is never modified by a flight: the flight works on a copy of
-  the tree, so "Back to hangar" simply shows the rocket again.
+- The hangar rocket is never modified by a flight: the flight works on a copy of the
+  tree, so "Back to hangar" simply shows the rocket again. Flights are free in every
+  difficulty for now.
+- `FlightMode` is created on the first launch (it bakes the Earth textures).
+- Tunables: `CONFIG.flight` (limits, heat, drag, wind, warp levels, gimbal, torques).
+  Max-Q limit is 95 kPa, q x angle limit 9 kPa*rad, skin limit 1250 K.
+- A liquid engine that cannot restart dies when the throttle reaches 0 (X); Ctrl stops
+  at 10 % while such an engine burns.
 
-## Known issues / backlog (bigger items, not done)
-- **Launch / flight / missions** – milestone 1 builds rockets only; the stats and
-  staging are computed but nothing flies yet.
+### Known issues / not done in 2A
+- **Dropped stages keep no thrust**: a booster released while still burning goes dark.
+- **No separate interstage ring**: the separator leaves with the lower stage.
+- **Predicted path ignores air drag** (pure two-body conic), like the HUD orbit diagram.
+- **Winds / asymmetric thrust**: only a fixed jet-stream bump; losing one of two
+  boosters early does not yaw the rocket (the sim is 2D in the pitch plane).
+- **RCS propellant is unlimited**; the flight computer has small built-in thrusters so
+  a rocket without RCS can still turn in space.
+- **Landing** is only "touch down slower than 6 m/s"; no legs, parachutes or heat shield.
+- **Ground near the pad is flat-shaded** by the Earth shader (no terrain mesh, no
+  shadows on it outside the concrete apron); clouds are a thin shell, not volumes.
+- **The rollout's hangar shot** slides the mount itself; there is no crawler indoors.
+- Headless Chrome paces frames oddly with vsync on, so `__game.fps()` in the screenshot
+  script under-reports; use `flight-perf.mjs`.
+- Bundle is now one ~1.07 MB chunk.
+
+### What milestone 2B (missions + campaign) needs
+- A mission definition (goal: altitude / orbit / payload in orbit, budget, allowed
+  tiers, reward) and a check of the goal against `FlightSim` (`stats`, `orbit`,
+  `inOrbit`, payload still attached) - the debrief already has the hook
+  (`analyzeFlight`), it only needs "goal reached / missed" on top.
+- Economy: launch fee, refunds, spare money carried over (`CONFIG.economy.hard`),
+  retry cost outside Sandbox, part reliability in Hard.
+- Unlocking tiers by progress; a mission board in the hangar next to the consoles.
+- Payload handling in flight: fairing jettison, satellite deployment as a stage.
+- Crew return: heat shield and parachute parts (heating model is already there).
+- Optional: manual staging editor (`RocketTree.stageOverrides`), save a flight log.
+
+## Known issues / backlog from milestone 1 (bigger items, not done)
+- **Missions / campaign** – milestone 2B (see "What milestone 2B needs" above).
 - **Manual staging editor** – `RocketNode.stage` is reserved; staging is automatic.
 - **Hard mode extras** – test-stand cost, launch fees and part reliability are in the
   config/catalog but unused (flagged "later milestone").

@@ -97,7 +97,7 @@ export const CONFIG = {
     wind: { peak: 18, altitude: 11_000, width: 4_500 },
     limits: {
       /** Dynamic pressure the airframe survives flying straight (Pa). */
-      maxQ: 85_000,
+      maxQ: 95_000,
       /** Dynamic pressure x angle of attack limit (Pa*rad): turning in thick air. */
       qAlpha: 9_000,
       /** Skin temperature limit (K). */

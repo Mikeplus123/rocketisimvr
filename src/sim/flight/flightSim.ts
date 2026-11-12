@@ -808,7 +808,8 @@ export class FlightSim {
     this.r = r;
     this.theta = th;
     this.altCom = r - E.radius;
-    this.alt = Math.max(0, r - E.radius - this.baseOffset());
+    // standing on the pad is exactly zero (no rounding noise in the read-out)
+    this.alt = this.onGround && !this.liftedOff ? 0 : Math.max(0, r - E.radius - this.baseOffset());
     const ux = Math.cos(th);
     const uy = Math.sin(th);
     const ex = -uy;

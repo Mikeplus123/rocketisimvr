@@ -135,7 +135,7 @@ export class DebriefUI {
     c.textAlign = 'center';
     for (let t = 0; t <= t1; t += ts) {
       c.fillStyle = 'rgba(216,241,255,0.6)';
-      c.fillText(t >= 120 ? `${Math.round(t / 60)} min` : `${t} s`, X(t), H - 8 * s);
+      c.fillText(t1 >= 180 ? `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}` : `${t} s`, X(t), H - 8 * s);
     }
 
     // event markers (skip labels that would overlap)

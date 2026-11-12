@@ -1,7 +1,7 @@
 {
   "name": "rocketsim",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "First-person rocket-building simulation (NASA Space Apps 2026 - Space Mission Design Game)",
   "type": "module",
   "scripts": {
@@ -9,7 +9,10 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 4173 --strictPort",
     "test": "vitest run",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs",
+    "flight-check": "node scripts/flight-check.mjs",
+    "flight-shots": "node scripts/flight-shots.mjs",
+    "flight-perf": "node scripts/flight-perf.mjs"
   },
   "dependencies": {
     "postprocessing": "^6.39.6",

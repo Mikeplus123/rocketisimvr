@@ -519,7 +519,7 @@ export class Game {
       game: this,
       store,
       start: (d: Difficulty = 'sandbox') => this.startNew(d),
-      sample: (kind: 'small' | 'orbital' = 'orbital') => this.assembly.buildSample(kind),
+      sample: (kind: 'small' | 'orbital' | 'heavy' = 'orbital') => this.assembly.buildSample(kind),
       // ---- flight (milestone 2A)
       launch: (skipRollout = false) => this.launch(skipRollout),
       flight: () => this.flightMode,
@@ -574,6 +574,7 @@ export class Game {
         this.timeScale = k;
       },
       press: (a: Parameters<Input['simulatePress']>[0]) => this.input.simulatePress(a),
+      holdKey: (a: Parameters<Input['simulateHold']>[0], down: boolean) => this.input.simulateHold(a, down),
       /** Advance the simulation by fixed 1/60 s steps (slow software renderers in CI). */
       step: (seconds: number) => {
         for (let t = 0; t < seconds - 1e-6; t += 1 / 60) {

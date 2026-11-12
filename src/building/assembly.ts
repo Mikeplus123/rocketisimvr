@@ -584,11 +584,15 @@ export class Assembly {
    * Builds a ready-made rocket on the mount (used by the screenshot script
    * and handy for testing). Parts are added to the inventory for free.
    */
-  buildSample(kind: 'small' | 'orbital' = 'orbital'): void {
+  buildSample(kind: 'small' | 'orbital' | 'heavy' = 'orbital'): void {
     if (!isEmpty(store.state.rocket)) return;
     this.d.life.adoptRocket((newUid) => {
       const b = new TreeBuilder(getDef, newUid);
-      if (kind === 'small') {
+      if (kind === 'heavy') {
+        // too heavy for its engine: thrust below weight (for testing the "no lift-off" case)
+        const e = b.root('engine-spark');
+        b.stackUp(e, ['tank-kero-s', 'tank-kero-s', 'tank-kero-s', 'tank-kero-s', 'computer-basic', 'nose-s']);
+      } else if (kind === 'small') {
         const e = b.root('engine-spark');
         const [tank] = b.stackUp(e, ['tank-kero-s', 'computer-basic', 'nose-s']);
         b.radial(tank, 'fin', 3, -1.1);
