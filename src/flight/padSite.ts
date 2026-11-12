@@ -279,7 +279,7 @@ export function buildPadSite(rocketHeight: number, rocketRadius: number, crew?: 
     s.t('trimGraphite', 'rib', 1.9, 0.08, 3.8, T.x - 1.9, y - 0.04, T.z + 0.95);
     s.rail(5.6, T.x + 2.85, y, T.z, H).rail(3.7, T.x - 2.85, y, T.z + 0.95, H).rail(3.7, T.x + 0.95, y, T.z - 2.85);
     if (y !== crewY && !armY.includes(y)) s.rail(5.6, T.x, y, T.z + 2.85);
-    else s.rail(1.9, T.x - 1.9, y, T.z + 2.85).rail(1.1, T.x + 2.3, y, T.z + 2.85);
+    else s.rail(3.9, T.x - 0.9, y, T.z + 2.85);
     s.raw('lampWarm', 0.5, 0.1, 0.14, T.x + 2.7, y + 2.5, T.z + 2.7).raw('lampWarm', 0.14, 0.1, 0.5, T.x - 2.7, y + 2.5, T.z + 2.7);
   }
   s.b('graphite', T.w + 0.9, 0.5, T.w + 0.9, T.x, towerH + 0.25, T.z);
@@ -410,7 +410,7 @@ export function buildPadSite(rocketHeight: number, rocketRadius: number, crew?: 
     setClamps: (k) => clamps.forEach((c) => (c.rotation.x = k * 0.95)),
     setVabDoors: (k) => vabDoors.forEach((d) => (d.position.z = (d.userData.side as number) * (7.6 + k * 15.4))),
     setNight: (k) => {
-      floods.forEach((l) => (l.intensity = 26000 * k));
+      floods.forEach((l) => (l.intensity = 14000 * k));
       fires.visible = k > 0.01;
     },
   };

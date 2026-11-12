@@ -11,6 +11,7 @@ import { createPartView, type PartView } from '../parts/partFactory';
 import type { FuelType } from '../parts/types';
 import type { Debris, FlightSim } from '../sim/flight/flightSim';
 import { SEA_LEVEL_DENSITY } from '../sim/flight/atmosphere';
+import { buildAuroraSky } from '../field/aurora';
 import { EarthSky } from './earth';
 import { GROUND_DROP, LocalFrame } from './frame';
 import { buildPadSite, type PadSite } from './padSite';
@@ -53,7 +54,7 @@ export class FlightScene {
   private fragments: Fragment[] = [];
   private cone = new VaporCone();
   /** Smoke that stays in the air (pad frame). */
-  private air = new ParticleSystem(1500);
+  private air = new ParticleSystem(2200);
   /** Puffs that travel with the rocket (local frame). */
   private local = new ParticleSystem(260);
   /** Glowing bits: sparks, fireballs, re-entry glow (local frame, additive). */
@@ -62,6 +63,13 @@ export class FlightScene {
   private hemi = new THREE.HemisphereLight(0xbfd9ff, 0x8a8370, 1.4);
   private padGlow = new THREE.PointLight(0xffb060, 0, 320, 1.6);
   private emitAcc = new Map<string, number>();
+  /** Story night: aurora overhead, floodlit pad, fires on the dark land (0..1). */
+  night = 0;
+  private aurora = buildAuroraSky(1);
+  /** Sound-suppression water is spraying on the mount. */
+  delugeOn = false;
+  private delugeAcc = 0;
+  private glowRGB = new THREE.Color();
   private groundAcc = 0;
   private ventAcc = 0;
   private glowAcc = 0;
@@ -104,6 +112,20 @@ export class FlightScene {
     this.sun.shadow.normalBias = 0.08;
     this.scene.add(this.sun, this.sun.target, this.hemi, this.padGlow);
     this.scene.add(this.local.mesh, this.fire.mesh);
+    // the aurora is added on top of the Earth shader's night sky, before everything else is drawn
+    const am = this.aurora.material;
+    am.blending = THREE.AdditiveBlending;
+    am.depthTest = false;
+    (am.uniforms.uHorizon.value as THREE.Color).setRGB(0, 0, 0);
+    (am.uniforms.uZenith.value as THREE.Color).setRGB(0, 0, 0);
+    this.aurora.mesh.renderOrder = -90;
+    this.aurora.mesh.visible = false;
+    this.scene.add(this.aurora.mesh);
+  }
+
+  setNight(k: number): void {
+    this.night = k;
+    this.site?.setNight(k);
   }
 
   setShadows(on: boolean, mapSize = 2048): void {
@@ -143,6 +165,8 @@ export class FlightScene {
     this.site = buildPadSite(v.length, v.maxR, cap ? { y: cap.y - v.minY - 0.95, r: cap.def.radius * 0.86 } : undefined);
     this.scene.add(this.site.group);
     this.site.group.add(this.air.mesh);
+    this.site.setNight(this.night);
+    this.delugeOn = false;
     this.exploded = false;
     this.gone = false;
     this.root.visible = true;
@@ -204,11 +228,12 @@ export class FlightScene {
     this.syncDebris(sim);
     const rho = sim.airDensity / SEA_LEVEL_DENSITY;
     const day = 0.25 + 0.75 * THREE.MathUtils.smoothstep(frame.sun.y, -0.1, 0.25);
-    this.air.light = day;
+    this.air.light = Math.max(day, 0.22 + 0.1 * this.night);
     this.local.light = 0.3 + 0.7 * frame.sunlight;
 
     // ---- plumes + exhaust smoke
     let thrustLight = 0;
+    this.glowRGB.setRGB(0, 0, 0);
     for (const p of sim.vehicle.list) {
       const e = this.parts.get(p.uid);
       if (!e?.plume) continue;
@@ -218,6 +243,11 @@ export class FlightScene {
       e.plume.update(dt, visualTime, level, sim.pressureRatio);
       if (level > 0.02) {
         thrustLight += p.thrust;
+        // kerosene burns orange, hydrogen pale blue, solids white-gold
+        const ft = eng.fuelType;
+        this.glowRGB.r += p.thrust * (ft === 'hydrogen' ? 0.6 : 1);
+        this.glowRGB.g += p.thrust * (ft === 'hydrogen' ? 0.78 : ft === 'solid' ? 0.8 : 0.55);
+        this.glowRGB.b += p.thrust * (ft === 'hydrogen' ? 1 : ft === 'solid' ? 0.55 : 0.2);
         if (simDt > 0 && rho > 0.004 && !this.gone) this.emitExhaust(sim, p.uid, eng.fuelType, level, rho, simDt, e);
       }
     }
@@ -225,6 +255,7 @@ export class FlightScene {
       this.emitGround(sim, thrustLight, simDt);
       if (sim.phase === 'prelaunch' || sim.phase === 'ignition' || (sim.phase === 'flight' && sim.alt < 5)) this.emitVents(sim, simDt);
       if (sim.heat > 0.25 && !this.gone) this.emitGlow(sim, simDt);
+      if (this.delugeOn) this.emitDeluge(simDt);
     }
     this.cone.update(dt, visualTime, this.gone ? 0 : sim.mach, sim.altCom, sim.q);
 
@@ -252,9 +283,24 @@ export class FlightScene {
     // from space the "ground" light is the blue-white Earth below
     this.hemi.groundColor.setRGB(0.54 - 0.26 * (1 - lowAir), 0.51 - 0.1 * (1 - lowAir), 0.44 + 0.3 * (1 - lowAir));
     this.scene.environmentIntensity = 0.16 + 0.3 * sky;
-    const glow = sim.alt < 1500 && !this.gone ? Math.min(1, thrustLight / 1.5e6) * (1 - sim.alt / 1500) : 0;
+    // one shared dynamic light for every plume: it lights the pad and the smoke, gone above ~2 km
+    const glow = sim.alt < 2000 && !this.gone ? Math.min(1, thrustLight / 1.5e6) * (1 - sim.alt / 2000) : 0;
+    if (thrustLight > 0) this.glowRGB.multiplyScalar(1 / thrustLight);
+    this.padGlow.color.copy(this.glowRGB);
     this.padGlow.intensity = glow * 9000 * (0.85 + 0.15 * Math.sin(visualTime * 47));
     this.root.localToWorld(this.padGlow.position.set(0, sim.vehicle.minY - sim.vehicle.comY - 6, 0));
+    this.air.glowRange = glow > 0.01 ? 150 : 0;
+    this.toPad(this.air.glowPos.copy(this.padGlow.position));
+    this.air.glowRGB = [this.glowRGB.r * glow * 0.9, this.glowRGB.g * glow * 0.72, this.glowRGB.b * glow * 0.55];
+    // night: aurora above (it fades as the rocket climbs through it), fires flicker on the land
+    const au = this.night * (1 - THREE.MathUtils.smoothstep(sim.altCom, 50_000, 110_000));
+    this.aurora.mesh.visible = au > 0.01;
+    this.aurora.material.uniforms.uStrength.value = au * 0.45;
+    this.aurora.update(visualTime);
+    if (site.fires.visible) {
+      const f = 0.78 + 0.14 * Math.sin(visualTime * 9.1) + 0.08 * Math.sin(visualTime * 23.7);
+      (site.fires.material as THREE.MeshBasicMaterial).color.setRGB(3.2 * f, 0.9 * f, 0.16 * f);
+    }
   }
 
   /** Call after the camera has been placed for this frame. */
@@ -368,7 +414,7 @@ export class FlightScene {
         vx: out, vy: rnd(2, 9), vz: rnd(-7, 7),
         life: rnd(7, 13), size0: rnd(5, 9), size1: rnd(34, 62),
         r0: 1.0, g0: 0.86, b0: 0.7, r1: g, g1: g, b1: g * 1.02,
-        alpha: 0.62, fadeIn: 0.06, drag: 0.55, rise: 1.4,
+        alpha: 0.5, fadeIn: 0.06, drag: 0.55, rise: 1.4,
       });
       // some of it boils up around the platform itself
       if (Math.random() < 0.35) {
@@ -381,6 +427,23 @@ export class FlightScene {
           alpha: 0.5, drag: 0.8, rise: 1.8,
         });
       }
+    }
+  }
+
+  /** Sound-suppression water: the rainbirds on the mount throw it across the flame hole. */
+  private emitDeluge(dt: number): void {
+    const site = this.site!;
+    this.delugeAcc += 110 * dt;
+    while (this.delugeAcc >= 1) {
+      this.delugeAcc -= 1;
+      const n = site.deluge[Math.floor(Math.random() * site.deluge.length)];
+      const d = Math.hypot(n[0], n[2]) || 1;
+      const sp = rnd(7, 13);
+      this.air.emit({
+        x: n[0], y: n[1], z: n[2], vx: (-n[0] / d) * sp + rnd(-2, 2), vy: rnd(3, 8), vz: (-n[2] / d) * sp + rnd(-2, 2),
+        life: rnd(1.0, 1.7), size0: 0.5, size1: rnd(2.2, 3.8),
+        r0: 0.9, g0: 0.95, b0: 1, r1: 0.85, g1: 0.9, b1: 1, alpha: 0.3, fadeIn: 0.1, drag: 0.3, rise: -9,
+      });
     }
   }
 

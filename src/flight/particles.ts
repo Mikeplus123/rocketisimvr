@@ -92,6 +92,10 @@ export class ParticleSystem {
   private geo: THREE.InstancedBufferGeometry;
   /** Overall brightness (sun / night). */
   light = 1;
+  /** A light that tints nearby particles (the plume lighting its own smoke); range 0 = off. */
+  readonly glowPos = new THREE.Vector3();
+  glowRGB: [number, number, number] = [0, 0, 0];
+  glowRange = 0;
 
   constructor(max: number, additive = false) {
     this.max = max;
@@ -174,6 +178,10 @@ export class ParticleSystem {
     const pos = this.iPos.array as Float32Array;
     const colr = this.iColor.array as Float32Array;
     const size = this.iSize.array as Float32Array;
+    const gr = this.glowRange;
+    const gx = this.glowPos.x;
+    const gy = this.glowPos.y;
+    const gz = this.glowPos.z;
     let i = 0;
     while (i < this.n) {
       const m = i * 8;
@@ -215,6 +223,15 @@ export class ParticleSystem {
       colr[i * 4] = (this.col[c] + (this.col[c + 3] - this.col[c]) * ck) * this.light;
       colr[i * 4 + 1] = (this.col[c + 1] + (this.col[c + 4] - this.col[c + 1]) * ck) * this.light;
       colr[i * 4 + 2] = (this.col[c + 2] + (this.col[c + 5] - this.col[c + 2]) * ck) * this.light;
+      if (gr > 0) {
+        const d2 = (this.p[i * 3] - gx) ** 2 + (this.p[i * 3 + 1] - gy) ** 2 + (this.p[i * 3 + 2] - gz) ** 2;
+        if (d2 < gr * gr) {
+          const g = (1 - Math.sqrt(d2) / gr) ** 2;
+          colr[i * 4] += this.glowRGB[0] * g;
+          colr[i * 4 + 1] += this.glowRGB[1] * g;
+          colr[i * 4 + 2] += this.glowRGB[2] * g;
+        }
+      }
       const fin = this.meta[m + 5];
       const fade = k < fin ? k / fin : 1 - ((k - fin) / (1 - fin)) ** 1.4;
       colr[i * 4 + 3] = this.meta[m + 4] * Math.max(0, fade);

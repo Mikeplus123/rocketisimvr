@@ -18,7 +18,7 @@ The game is being pivoted into a story-driven survival / horror rocket game. The
 
 ### Session "kit / launch / cockpit" – checklist
 - [x] Part 1 – one model kit: style guide, material library, trim sheet, kit models, `?gallery`
-- [ ] Part 2 – launch sequence: rollout cutscene, boarding, countdown, ignition, ascent, plume
+- [x] Part 2 – launch sequence: rollout cutscene, boarding, countdown, ignition, ascent, plume
 - [ ] Part 3 – cockpit: camera feeds fixed, rebuilt capsule interior, three displays, screen shader
 
 **Part 1 (done).** `docs/STYLE.md` = the rules. `src/world/materials.ts` = THE material library
@@ -31,6 +31,18 @@ scripts/scenes/gallery.mjs`). `flight/padSite.ts` rebuilt with the kit: fixed to
 rocket (elevator, levels), crew arm, umbilicals, clamps, deluge, trench now runs EAST, VAB with doors.
 In game so far: pad site, field cars. Not yet placed in rooms: the other kit props (they are in the
 gallery; existing rooms got the palette + bevels only). No `public/assets` textures / .glb exist yet.
+
+**Part 2 (done).** Story flights launch at NIGHT (`setSunNight`, `FlightScene.setNight`): aurora dome
+added over the Earth shader, 2 floodlight spots, fires on the dark land. `FlightMode` states are now
+`rollout -> boarding (story) -> countdown -> flying`. Rollout = 3 shots in the flight scene (VAB doors +
+low at the tracks, wide with the tower, push-in; Space skips; also used in Sandbox, the old hangar
+shot is gone). `flight/boarding.ts` = first-person walk: tower elevator (E), crew access arm, hatch (E),
+fade + thud, then the cockpit checklist. `padSequence()` drives access arm (T-10..T-6), deluge spray
+(T-5), clamps + umbilicals at T-0. Plume = 3 shells (core / body / glow), the shared pad light takes the
+fuel colour and tints nearby smoke (`ParticleSystem.glow*`), gone above 2 km. Story pre-launch now
+advances pad particles (vents, ignition smoke were frozen before). Debug: `__game.launch(true)` skips
+rollout + walk, `flightBoard()`, `flightShot([x,y,z],[tx,ty,tz],fov)`, `flight().boarding.debug('lift'|'hatch')`.
+Shot: `GPU=1 node scripts/shot.mjs scripts/scenes/launch.mjs`. Flight physics untouched.
 
 ### Phase 1 (done)
 - Main menu: **Story** (Continue / New Normal / New Hard) and **Sandbox** (Continue / New),

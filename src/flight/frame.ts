@@ -15,6 +15,12 @@ import type { FlightSim } from '../sim/flight/flightSim';
 /** Sun direction in the inertial frame (x, y in the flight plane, z = north). Morning launch. */
 export const SUN_INERTIAL = new THREE.Vector3(-0.42, 0.82, -0.39).normalize();
 
+/** Story flights launch at night (sun below the western horizon); everything else in the morning. */
+export function setSunNight(night: boolean): void {
+  if (night) SUN_INERTIAL.set(0.8, -0.45, -0.39).normalize();
+  else SUN_INERTIAL.set(-0.42, 0.82, -0.39).normalize();
+}
+
 /** The visible ground lies this far below the launch platform deck (m). */
 export const GROUND_DROP = 8;
 

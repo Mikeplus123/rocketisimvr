@@ -18,6 +18,7 @@ const VERT = /* glsl */ `
   uniform float uPower;
   uniform float uTime;
   uniform float uSeed;
+  uniform vec3 uShape;
   varying float vT;
   varying float vAng;
   varying vec3 vN;
@@ -29,9 +30,9 @@ const VERT = /* glsl */ `
     // sea level: a tight flame that narrows to a tip; vacuum: a wide fan
     float tight = (1.0 + 0.22 * sin(min(t * 6.0, 3.14159))) * (1.0 - 0.72 * pow(t, 1.3));
     float wide = 1.0 + 9.0 * pow(t, 0.62);
-    float rad = uRadius * mix(tight, wide, uExpand);
+    float rad = uRadius * uShape.x * mix(tight, wide, uExpand);
     float wob = 1.0 + 0.05 * sin(t * 30.0 - uTime * 42.0 + uSeed * 7.0 + vAng * 3.0) * t * (1.0 - uExpand);
-    vec3 p = vec3(position.x * rad * wob, -t * uLen * (0.55 + 0.45 * uPower), position.z * rad * wob);
+    vec3 p = vec3(position.x * rad * wob, -t * uLen * uShape.y * (0.55 + 0.45 * uPower), position.z * rad * wob);
     vec4 wp = modelMatrix * vec4(p, 1.0);
     // normal: outward, leaning back along the slope of the shell
     vec3 nl = normalize(vec3(position.x, 0.25 * (uExpand - 0.5), position.z));
@@ -53,6 +54,8 @@ const FRAG = /* glsl */ `
   uniform float uDiamonds;
   uniform float uLen;
   uniform float uRadius;
+  uniform vec3 uShape;
+  uniform float uSoft;
   varying float vT;
   varying float vAng;
   varying vec3 vN;
@@ -70,7 +73,7 @@ const FRAG = /* glsl */ `
     float facing = abs(dot(normalize(vN), normalize(vV)));
     // looking through the middle of the shell = dense and hot, the rim = thin
     float core = pow(facing, 2.6);
-    float body = pow(facing, 0.9);
+    float body = pow(facing, mix(0.9, 2.6, uSoft));
     float flick = n2(vec2(vAng * 2.2 + uSeed, vT * 9.0 - uTime * 26.0));
     float streak = n2(vec2(vAng * 7.0 + uSeed * 3.0, vT * 3.0 - uTime * 9.0));
     float fade = pow(1.0 - vT, mix(1.35, 2.4, uExpand)) * smoothstep(0.0, 0.03, vT + 0.01);
@@ -80,7 +83,7 @@ const FRAG = /* glsl */ `
     // shock diamonds: bright knots where the flow re-compresses (only in thick air)
     float knots = pow(0.5 + 0.5 * cos(vT * uLen / (uRadius * 2.9) * 6.28318), 10.0) * exp(-vT * 5.0);
     col += uCore * knots * uDiamonds * (1.0 - uExpand) * core * 2.2;
-    a *= uAlpha * mix(1.0, 0.16, uExpand) * (0.25 + 0.75 * uPower);
+    a *= uAlpha * uShape.z * mix(1.0, 0.16, uExpand) * (0.25 + 0.75 * uPower);
     gl_FragColor = vec4(col * a, a);
   }
 `;
@@ -97,7 +100,7 @@ interface Look {
 }
 
 const LOOKS: Record<FuelType, Look> = {
-  kerosene: { core: 0xfff0b8, outer: 0xff8a1e, tail: 0x8a2a06, alpha: 0.95, intensity: 3.4, length: 34, diamonds: 0.5 },
+  kerosene: { core: 0xfff0b8, outer: 0xff8a1e, tail: 0x8a2a06, alpha: 0.95, intensity: 3.4, length: 34, diamonds: 1.0 },
   hydrogen: { core: 0xcfe6ff, outer: 0x4f8cff, tail: 0x2a4fd0, alpha: 0.32, intensity: 2.2, length: 26, diamonds: 1.6 },
   solid: { core: 0xffffff, outer: 0xffd9a0, tail: 0xffa860, alpha: 1.0, intensity: 5.5, length: 40, diamonds: 0 },
   xenon: { core: 0xbff4ff, outer: 0x38c8ff, tail: 0x2090ff, alpha: 0.22, intensity: 1.6, length: 10, diamonds: 0 },
@@ -117,6 +120,8 @@ export class Plume {
   readonly fuel: FuelType;
   private u: Record<string, THREE.IUniform>;
   private look: Look;
+  /** Extra shells: white-hot core and soft outer glow. */
+  private layers: THREE.Mesh[] = [];
   /** Smoothed 0..1 output. */
   power = 0;
 
@@ -136,6 +141,8 @@ export class Plume {
       uTime: { value: 0 },
       uSeed: { value: seed },
       uDiamonds: { value: L.diamonds },
+      uShape: { value: new THREE.Vector3(1, 1, 1) },
+      uSoft: { value: 0 },
     };
     const mat = patchLogDepth(new THREE.ShaderMaterial({
       uniforms: this.u,
@@ -150,6 +157,25 @@ export class Plume {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 30;
     this.mesh.visible = false;
+    // the same shader twice more: a narrow white-hot core and a wide soft glow
+    const layer = (shape: [number, number, number], soft: number, hot: number): void => {
+      const u = {
+        ...this.u,
+        uShape: { value: new THREE.Vector3(...shape) },
+        uSoft: { value: soft },
+        uOuter: { value: (this.u.uOuter.value as THREE.Color).clone().lerp(this.u.uCore.value as THREE.Color, hot) },
+      };
+      const m = new THREE.Mesh(geometry(), patchLogDepth(new THREE.ShaderMaterial({
+        uniforms: u, vertexShader: VERT, fragmentShader: FRAG,
+        transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      })));
+      m.frustumCulled = false;
+      m.renderOrder = 30;
+      this.mesh.add(m);
+      this.layers.push(m);
+    };
+    layer([0.42, 0.62, 1.2], 0, 0.8);
+    layer([1.9, 1.12, 0.22], 1, 0);
   }
 
   /**
@@ -170,6 +196,7 @@ export class Plume {
 
   dispose(): void {
     (this.mesh.material as THREE.Material).dispose();
+    for (const m of this.layers) (m.material as THREE.Material).dispose();
     this.mesh.removeFromParent();
   }
 }

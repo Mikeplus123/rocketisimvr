@@ -27,12 +27,13 @@ import { CAM_LABEL, FlightCameras, type CamMode } from './cameras';
 import { DebriefUI } from './debriefUI';
 import { FlightHud } from './flightHud';
 import { FlightScene } from './flightScene';
-import { GROUND_DROP, SUN_INERTIAL } from './frame';
+import { Boarding } from './boarding';
+import { GROUND_DROP, SUN_INERTIAL, setSunNight } from './frame';
 import { MapView } from './mapView';
 import { HANGAR_DISTANCE } from './padSite';
 import { Cockpit, type CockpitHost } from './cockpit';
 
-export type FlightState = 'idle' | 'rollout' | 'countdown' | 'flying' | 'ending' | 'debrief';
+export type FlightState = 'idle' | 'rollout' | 'boarding' | 'countdown' | 'flying' | 'ending' | 'debrief';
 export type FlightView = 'hangar' | 'flight' | 'map';
 
 export interface FlightHost {
@@ -58,10 +59,16 @@ export interface FlightHost {
     say(text: string, tone: 'info' | 'good' | 'warn' | 'bad'): void;
     /** Called for every sim event (act logic). */
     onEvent(ev: FlightEvent, sim: FlightSim): void;
+    /** Outdoor wind 0..1 while boarding (0 = sealed in the capsule). */
+    ambience(wind: number): void;
+    /** Screen fade to black (k = 1) over `secs`. */
+    fade(k: number, secs: number): void;
   };
 }
 
-const ROLL_HANGAR = 3.4;
+/** Rollout cutscene: end of shot 1 (VAB doors, tracks), shot 2 (wide with the tower), total. */
+const SHOT1 = 3.6;
+const SHOT2 = 7.0;
 const ROLL_TOTAL = 10.5;
 const COUNT_FROM = 10;
 const smooth = (x: number) => {
@@ -70,6 +77,7 @@ const smooth = (x: number) => {
 };
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
+const _up = new THREE.Vector3();
 
 export class FlightMode {
   state: FlightState = 'idle';
@@ -106,6 +114,12 @@ export class FlightMode {
   /** Story: the player flies from the cockpit (no autopilot, no HUD). */
   cockpit: Cockpit | null = null;
   private storyFlight = false;
+  private storyMode = false;
+  boarding: Boarding | null = null;
+  /** Seconds since the clamps let go. */
+  private relT = 0;
+  /** Debug: a fixed camera in the pad frame instead of the usual one. */
+  private debugShot: { p: THREE.Vector3; t: THREE.Vector3; fov: number } | null = null;
   private holdSaid = false;
   private igniteT = 0;
 
@@ -132,7 +146,6 @@ export class FlightMode {
   }
 
   get view(): FlightView {
-    if (this.state === 'rollout' && this.t < ROLL_HANGAR) return 'hangar';
     return this.map.visible ? 'map' : 'flight';
   }
 
@@ -143,7 +156,9 @@ export class FlightMode {
     this.tree = cloneTree(tree);
     this.stats = stats;
     this.storyFlight = story && !!this.host.story;
-    if (this.storyFlight) skipRollout = true;
+    this.storyMode = this.storyFlight;
+    setSunNight(this.storyFlight);
+    this.fs.setNight(this.storyFlight ? 1 : 0);
     this.sim = new FlightSim(this.tree, getDef);
     this.fs.earth.setStorm(this.storyFlight ? 1 : 0);
     this.fs.earth.setCity(this.storyFlight ? 0 : 1);
@@ -181,32 +196,50 @@ export class FlightMode {
     audio.flightStart();
     audio.ambientMute(true);
     this.cockpit?.end();
-    if (this.storyFlight) {
-      this.cockpit ??= new Cockpit(this.fs, this.host.story!.cockpit);
-      const capsule = this.sim.vehicle.list.find((p) => p.def.id === 'capsule');
-      this.cockpit.begin(this.sim, capsule?.uid ?? null);
-      this.hud.setVisible(false);
-    } else if (this.fs.camera.near !== 0.2) {
+    this.boarding = null;
+    this.relT = 0;
+    this.debugShot = null;
+    if (this.fs.camera.near !== 0.2) {
       this.fs.camera.near = 0.2;
       this.fs.camera.updateProjectionMatrix();
     }
-    if (skipRollout) this.beginCountdown();
-    else {
+    if (this.storyFlight) this.hud.setVisible(false);
+    if (skipRollout) {
+      if (this.storyFlight) this.enterCockpit();
+      this.beginCountdown();
+    } else {
       this.state = 'rollout';
       this.hud.setInstruments(false);
       this.hud.setCaption('ROLLOUT TO THE LAUNCH PAD');
       this.hud.setHint('<kbd>Space</kbd> skip');
+      if (this.storyFlight) this.host.story!.cockpit.keyHelp('<kbd>Space</kbd> skip');
       audio.rumbleShort(3);
     }
   }
 
   retry(): void {
-    if (this.tree && this.stats) this.start(this.tree, this.stats, true);
+    if (this.tree && this.stats) this.start(this.tree, this.stats, true, this.storyMode);
+  }
+
+  /** Story: the player is in the seat; the cabin is built into the capsule. */
+  private enterCockpit(): void {
+    const sim = this.sim!;
+    this.cockpit ??= new Cockpit(this.fs, this.host.story!.cockpit);
+    const capsule = sim.vehicle.list.find((p) => p.def.id === 'capsule');
+    this.cockpit.begin(sim, capsule?.uid ?? null);
+    this.hud.setVisible(false);
+  }
+
+  /** The cockpit is in use (the player sits in the capsule). */
+  get cockpitActive(): boolean {
+    return !!this.cockpit && this.storyFlight && (this.state === 'countdown' || this.state === 'flying');
   }
 
   /** Leave the flight for good (back to the hangar). */
   exit(): void {
     this.cockpit?.end();
+    this.boarding = null;
+    this.host.story?.ambience(0);
     this.cinematic = null;
     this.fs.earth.sunOverride = null;
     this.state = 'idle';
@@ -226,7 +259,7 @@ export class FlightMode {
   /** Pause menu: stop the flight here and show the debrief. */
   endFlight(): void {
     if (!this.sim) return;
-    if (this.state === 'rollout' || this.state === 'countdown') {
+    if (this.state === 'rollout' || this.state === 'boarding' || this.state === 'countdown') {
       this.exit();
       return;
     }
@@ -248,6 +281,8 @@ export class FlightMode {
     if (fs.site) {
       fs.site.mobile.position.x = 0;
       fs.site.crawler.visible = false;
+      fs.site.rolloutLight.intensity = 0;
+      fs.site.setVabDoors(1);
     }
     fs.root.position.set(0, 0, 0);
     this.hud.setInstruments(true);
@@ -296,12 +331,18 @@ export class FlightMode {
     if (this.state === 'rollout') {
       if (!paused) {
         this.t += dt;
+        simDt = dt;
         if (controls && input.wasPressed('stage')) this.t = ROLL_TOTAL;
       }
-      this.rollout(dt);
-      if (this.t >= ROLL_TOTAL) this.beginCountdown();
+      this.rolloutMove();
+      if (this.t >= ROLL_TOTAL) this.endRollout();
+    } else if (this.state === 'boarding') {
+      if (!paused) simDt = dt;
     } else if (this.state === 'countdown' && this.cockpit && this.storyFlight) {
-      if (!paused) this.storyCountdown(dt, sim, controls);
+      if (!paused) {
+        this.storyCountdown(dt, sim, controls);
+        simDt = dt;
+      }
     } else if (this.state === 'countdown') {
       if (!paused) {
         this.count -= dt;
@@ -346,11 +387,20 @@ export class FlightMode {
 
     // ---- scene + camera
     if (this.state !== 'rollout') fs.root.position.set(0, 0, 0);
+    if (!paused) this.padSequence(dt, sim);
     fs.update(sim, paused ? 0 : dt, simDt, this.visualTime);
     fs.updateMoon(sim);
     if (this.cinematic !== null) {
       if (!paused) this.cinematic += dt;
       this.endingShot(this.cinematic);
+    } else if (this.state === 'rollout') {
+      this.rolloutCamera();
+    } else if (this.state === 'boarding' && this.boarding) {
+      const look = controls ? input.consumeLook() : { x: 0, y: 0 };
+      input.consumeWheel();
+      const r = this.boarding.update(paused ? 0 : dt, controls && !paused, input, look);
+      this.boarding.place(fs.camera);
+      if (r === 'enter') this.boardCapsule();
     } else if (this.cockpit && this.storyFlight && this.state !== 'debrief') {
       // story: the pilot's eye inside the capsule
       const look = controls ? input.consumeLook() : { x: 0, y: 0 };
@@ -358,8 +408,10 @@ export class FlightMode {
       if (this.autopilot && this.state === 'flying' && !paused) this.autopilot.update(dt * this.warpUsed);
       this.cockpit.noMalfunctions = !!this.autopilot;
       this.cockpit.update(paused ? 0 : dt, controls && !paused && !this.autopilot, input, look, this.state === 'flying');
-      this.cockpit.placeCamera(fs.camera, this.shake(sim, dt, paused) * (this.state === 'flying' ? 1 : 0.3), this.visualTime);
-    } else if (this.state !== 'rollout') {
+      const rumble = this.shake(sim, dt, paused) * (this.state === 'flying' ? 1 : 0.35 + 0.65 * Math.min(1, this.igniteT / 2));
+      if (this.debugShot) this.placeShot();
+      else this.cockpit.placeCamera(fs.camera, rumble, this.visualTime);
+    } else {
       const look = controls && !this.map.visible ? input.consumeLook() : { x: 0, y: 0 };
       const wheel = controls ? input.consumeWheel() : 0;
       if (this.map.visible) {
@@ -419,13 +471,13 @@ export class FlightMode {
       this.count = Math.max(0, this.count - dt);
       const n = Math.ceil(this.count);
       if (n < before && n > 0) audio.countTick();
+      if (n < before && n === 9) this.host.story!.say('T minus ten and counting. The access arm is swinging clear.', 'info');
+      if (n < before && n === 5) this.host.story!.say('Five. Deluge water on the pad.', 'info');
       if (n < before && n === 3 && !c.ignited) this.host.story!.say('T-3. Ignition.', 'info');
     }
     c.countdownLeft = this.count;
     if (c.ignited) this.igniteT += dt;
-    const before = sim.time;
     sim.advance(dt, 1);
-    void before;
     if (this.count <= 0 && c.countdownGo) {
       if (!c.ignited) {
         if (!this.holdSaid) {
@@ -444,40 +496,116 @@ export class FlightMode {
   }
 
   // -------------------------------------------------------------- rollout
-  private rollout(dt: number): void {
-    const fs = this.fs;
-    const h = this.host.hangar;
+  /** Where the crawler is along the crawlerway (pad frame x): each shot shows a slow stretch of the trip. */
+  private rolloutX(): number {
     const t = this.t;
-    const mid = fs.rocketLength * 0.5;
-    if (t < ROLL_HANGAR) {
-      // inside: the doors slide open and the mount starts to move
-      h.setDoors(smooth(t / 2.4));
-      const dz = smooth((t - 1.0) / 3.2) ** 1.6 * 16;
-      h.setRollout(dz);
-      const k = smooth(t / ROLL_HANGAR);
-      const m = CONFIG.world.mount;
-      _a.set(11 - 3 * k, 5.5 + 2.5 * k, -44 + 4 * k);
-      _b.set(m.x, Math.min(26, mid + 2), m.z + dz + 14);
-      FlightCameras.place(h.camera, _a, _b, 62);
-      return;
-    }
+    if (t < SHOT1) return -HANGAR_DISTANCE - 16 + 22 * smooth(t / SHOT1) ** 1.2;
+    if (t < SHOT2) return -150 + 30 * ((t - SHOT1) / (SHOT2 - SHOT1));
+    return -7 * (1 - smooth((t - SHOT2) / 2.2));
+  }
+
+  /** Rollout cutscene, the moving parts: VAB doors slide open, the crawler carries the rocket out. */
+  private rolloutMove(): void {
+    const fs = this.fs;
     const site = fs.site!;
-    const u = (t - ROLL_HANGAR) / (ROLL_TOTAL - ROLL_HANGAR);
-    // time-lapse along the crawlerway: quick in the middle, a gentle arrival
-    const x = -(HANGAR_DISTANCE - 80) * (1 - smooth(u) ** 0.85);
+    const x = this.rolloutX();
     site.mobile.position.x = x;
     site.crawler.visible = true;
     fs.root.position.set(x, 0, 0);
-    site.group.updateMatrixWorld(true);
+    site.setVabDoors(smooth(this.t / 2.2));
+    site.rolloutLight.intensity = this.t < SHOT1 ? 1800 * fs.night : 0;
+  }
+
+  /** Three shots: low at the crawler tracks, wide with the tower, slow push-in on the pad. */
+  private rolloutCamera(): void {
+    const fs = this.fs;
+    const site = fs.site!;
+    const t = this.t;
+    const x = site.mobile.position.x;
     const G = -GROUND_DROP;
-    const base = fs.frame.padPos.y;
-    const arrive = smooth((u - 0.55) / 0.45);
-    // tracking shot beside the crawler, then pull back to the pad camera
-    _a.set(x + 46 - 30 * u, base + G + 3 + 5 * u, 70 + 30 * u).lerp(_b.set(this.cams.groundPos.x, base + this.cams.groundPos.y, this.cams.groundPos.z), arrive);
-    _b.set(x, base + mid * (0.8 - 0.25 * arrive), 0);
-    FlightCameras.place(fs.camera, _a, _b, 58 - 26 * arrive);
-    this.hud.setCaption(u < 0.75 ? 'ROLLOUT TO THE LAUNCH PAD  ·  time-lapse' : 'ON THE PAD');
-    void dt;
+    const mid = fs.rocketLength * 0.5;
+    let fov = 50;
+    if (t < SHOT1) {
+      const k = t / SHOT1;
+      _a.set(-HANGAR_DISTANCE + 30 - 3 * k, G + 0.9, 13.6);
+      _b.set(x + 4, G + 9 + mid * 0.5 * k, 0);
+      fov = 52;
+    } else if (t < SHOT2) {
+      const k = (t - SHOT1) / (SHOT2 - SHOT1);
+      _a.set(34 - 4 * k, G + 2.2, -52 + 3 * k);
+      _b.set(x * 0.45, mid * 0.75, -8);
+      fov = 44;
+    } else {
+      const k = smooth((t - SHOT2) / (ROLL_TOTAL - SHOT2));
+      _a.set(74 - 30 * k, G + 12 - 3 * k, 86 - 34 * k);
+      _b.set(x, mid * 0.85, 0);
+      fov = 38 - 8 * k;
+    }
+    site.group.localToWorld(_a);
+    site.group.localToWorld(_b);
+    FlightCameras.place(fs.camera, _a, _b, fov, _up.set(0, 1, 0).transformDirection(site.group.matrixWorld));
+    if (!this.storyFlight) this.hud.setCaption(t < SHOT2 ? 'ROLLOUT TO THE LAUNCH PAD' : 'ON THE PAD');
+  }
+
+  private endRollout(): void {
+    if (this.storyFlight) this.beginBoarding();
+    else this.beginCountdown();
+  }
+
+  // ------------------------------------------------------------- boarding
+  /** Story: the player walks to the capsule (tower elevator, crew access arm). */
+  private beginBoarding(): void {
+    const fs = this.fs;
+    const site = fs.site!;
+    const story = this.host.story!;
+    this.state = 'boarding';
+    site.mobile.position.x = 0;
+    site.crawler.visible = false;
+    site.rolloutLight.intensity = 0;
+    site.setVabDoors(1);
+    fs.root.position.set(0, 0, 0);
+    this.boarding = new Boarding(site, {
+      prompt: (text) => story.cockpit.prompt(text),
+      ruiz: (text) => story.cockpit.ruiz(text),
+      self: (text) => story.cockpit.self(text),
+      ambience: (wind) => story.ambience(wind),
+    });
+    story.cockpit.keyHelp('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk &nbsp; <kbd>Mouse</kbd> look &nbsp; <kbd>E</kbd> use');
+    story.cockpit.ruiz('The rocket is on the pad. Take the tower elevator to the top level, then cross the access arm to the hatch.');
+  }
+
+  /** Through the hatch: fade, the hatch closes with a heavy thud, the player is in the seat. */
+  private boardCapsule(): void {
+    const story = this.host.story!;
+    story.fade(1, 0.3);
+    story.cockpit.prompt('');
+    window.setTimeout(() => {
+      if (this.state !== 'boarding') return;
+      this.boarding = null;
+      story.ambience(0);
+      this.enterCockpit();
+      this.beginCountdown();
+      audio.clunk(1);
+      audio.rumbleShort(0.9);
+      story.fade(0, 1.4);
+    }, 520);
+  }
+
+  /** Pad machinery for this frame: access arm, hold-down clamps, umbilicals, deluge water. */
+  private padSequence(dt: number, sim: FlightSim): void {
+    const site = this.fs.site;
+    if (!site) return;
+    const counting = this.state === 'countdown' && (!this.storyFlight || !!this.cockpit?.countdownGo);
+    let crew = 0;
+    if (counting) crew = this.storyFlight ? smooth((COUNT_FROM - this.count) / 4) : smooth((8 - this.count) / 3);
+    else if (this.state !== 'rollout' && this.state !== 'boarding' && this.state !== 'countdown') crew = 1;
+    const gone = this.state === 'flying' || this.state === 'ending' || this.state === 'debrief';
+    if (this.state === 'flying') this.relT += dt;
+    const rel = gone ? this.relT : 0;
+    site.setCrewArm(crew);
+    site.setClamps(smooth(rel / 0.4));
+    site.setUmbilicals(smooth(rel / 1.5));
+    this.fs.delugeOn = (counting && this.count < 5) || (this.state === 'flying' && sim.alt < 70);
   }
 
   // ------------------------------------------------------------ countdown
@@ -493,12 +621,6 @@ export class FlightMode {
       if (n === 4) this.say('Sound suppression water on the pad');
     }
     if (this.count <= 3 && sim.phase === 'prelaunch') sim.ignite();
-    // swing arms move away during T-8 .. T-5
-    const site = this.fs.site;
-    if (site) {
-      const k = smooth((8 - this.count) / 3);
-      site.arms.forEach((arm, i) => (arm.rotation.y = (i % 2 ? 1 : -1) * k * 1.35));
-    }
   }
 
   // ------------------------------------------------------------- controls
@@ -738,14 +860,44 @@ export class FlightMode {
   // ---------------------------------------------------------------- debug
   /** Jump straight to the pad (skips the rollout). */
   skipRollout(): void {
-    if (this.state === 'rollout') this.beginCountdown();
+    if (this.state === 'rollout') this.endRollout();
+  }
+
+  /** Debug / tests: skip the rollout and the walk, straight to the countdown (in the seat for story flights). */
+  skipToCountdown(): void {
+    if (this.state !== 'rollout' && this.state !== 'boarding') return;
+    this.boarding = null;
+    if (this.storyFlight) {
+      this.host.story!.ambience(0);
+      this.enterCockpit();
+    }
+    this.beginCountdown();
+  }
+
+  /** Debug: fixed camera at a point of the pad frame looking at another (null = off). */
+  setShot(p: [number, number, number] | null, t: [number, number, number] = [0, 0, 0], fov = 50): void {
+    this.debugShot = p ? { p: new THREE.Vector3(...p), t: new THREE.Vector3(...t), fov } : null;
+  }
+
+  private placeShot(): void {
+    const site = this.fs.site;
+    const s = this.debugShot;
+    if (!site || !s) return;
+    const cam = this.fs.camera;
+    site.group.localToWorld(_a.copy(s.p));
+    site.group.localToWorld(_b.copy(s.t));
+    if (cam.near !== 0.2) {
+      cam.near = 0.2;
+      cam.updateProjectionMatrix();
+    }
+    FlightCameras.place(cam, _a, _b, s.fov, _up.set(0, 1, 0).transformDirection(site.group.matrixWorld));
   }
 
   /** Debug / tests: skip the countdown and lift off now. */
   liftoffNow(): void {
     const sim = this.sim;
     if (!sim) return;
-    if (this.state === 'rollout') this.beginCountdown();
+    this.skipToCountdown();
     if (this.state === 'countdown') {
       sim.launch();
       this.state = 'flying';

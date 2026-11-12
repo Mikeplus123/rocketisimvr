@@ -499,6 +499,15 @@ export class Game {
           },
           say: (text) => this.story.say({ who: 'ruiz', text }),
           onEvent: (ev, sim) => this.storyFlightEvent(ev, sim),
+          ambience: (wind) => {
+            storyAudio.mute(wind <= 0);
+            if (wind > 0) {
+              storyAudio.setGenerator(0);
+              storyAudio.setBuzz(0);
+            }
+            storyAudio.setWind(wind);
+          },
+          fade: (k, secs) => this.story.ui.setFade(k, secs),
         },
       });
     }
@@ -728,7 +737,7 @@ export class Game {
       this.endingShown = false;
       this.strandedT = 0;
       if (story.act < 1) story.act = 1;
-      this.flight.start(store.state.rocket, this.stats, true, true);
+      this.flight.start(store.state.rocket, this.stats, skipRollout, true);
       return true;
     }
     this.hud.setVisible(false);
@@ -766,7 +775,7 @@ export class Game {
     f.update(dt, paused, !paused);
     if (store.state.story) {
       this.story.update(dt, false, paused);
-      if (f.cockpit && f.isStoryFlight) f.cockpit.renderMonitors(this.render.renderer, dt);
+      if (f.cockpit && f.cockpitActive) f.cockpit.renderMonitors(this.render.renderer, dt);
       if (!paused) this.storyFlightFrame(dt);
     }
     if (!f.active) return true;
@@ -1090,6 +1099,8 @@ export class Game {
       launch: (skipRollout = false) => this.launch(skipRollout),
       flight: () => this.flightMode,
       flightSkip: () => this.flightMode?.skipRollout(),
+      flightBoard: () => this.flightMode?.skipToCountdown(),
+      flightShot: (p: [number, number, number] | null, t?: [number, number, number], fov?: number) => this.flightMode?.setShot(p, t, fov),
       flightLiftoff: () => this.flightMode?.liftoffNow(),
       flightAutopilot: (on = true) => this.flightMode?.setAutopilot(on),
       flightCam: (mode: CamMode, yaw?: number, pitch?: number, dist?: number) => this.flightMode?.setCamera(mode, yaw, pitch, dist),
