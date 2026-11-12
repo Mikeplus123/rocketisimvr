@@ -87,7 +87,7 @@ function fuelOf(def: PartDef): number {
 }
 
 /** The part hanging under an engine's nozzle blocks it until it is dropped. */
-function blockerOf(tree: RocketTree, getDef: DefLookup, uid: string): string | null {
+export function blockerOf(tree: RocketTree, getDef: DefLookup, uid: string): string | null {
   const def = getDef(tree.nodes[uid].defId);
   if (!def.nodes.some((n) => n.id === 'bottom')) return null;
   return partAtNode(tree, uid, 'bottom');

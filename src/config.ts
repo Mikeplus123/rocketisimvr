@@ -51,6 +51,76 @@ export const CONFIG = {
     },
   },
 
+  /** Flight simulation (real Earth, real scale). */
+  flight: {
+    earth: {
+      /** Mean radius (m). */
+      radius: 6_371_000,
+      /** Gravitational parameter GM (m^3/s^2). */
+      mu: 3.986004418e14,
+      /** Sidereal rotation rate (rad/s): 465 m/s eastwards at the equator. */
+      rotationRate: 7.2921159e-5,
+      /** Air is treated as vacuum above this altitude (m). */
+      atmosphereTop: 140_000,
+      /** "Entering space" callout altitude (m). */
+      spaceAlt: 70_000,
+      /** A closed orbit needs its lowest point above this altitude (m). */
+      orbitPeriapsis: 140_000,
+    },
+    /** Fixed physics step (s): 50 Hz. */
+    dt: 0.02,
+    /** Throttle response time constant (s). */
+    throttleLag: 0.3,
+    /** Engine spool-up time at ignition (s). */
+    spoolLiquid: 1.6,
+    spoolSolid: 0.35,
+    /** Max engine swivel (rad). */
+    gimbalMax: (6 * Math.PI) / 180,
+    /** Pitch rate while A / D is held (rad/s). */
+    pitchRate: (9 * Math.PI) / 180,
+    /** Built-in attitude thrusters of the flight computer (N*m) by brain level. */
+    brainTorque: { 1: 6000, 2: 18000 } as Record<number, number>,
+    /** Thrust of one RCS block per unit of control authority (N). */
+    rcsForce: 6000,
+    /** Fin steering force coefficient per unit of authority. */
+    finControl: 1.2,
+    drag: {
+      /** Cd = base + perDrag * (part drag factor of the front-most part). */
+      base: 0.12,
+      perDrag: 0.72,
+      /** Sideways (broadside) drag coefficient. */
+      crossflow: 1.1,
+      /** Extra drag around Mach 1 (multiplier peak). */
+      transonic: 0.75,
+    },
+    /** Jet-stream style wind (eastward, m/s) so a climb is never perfectly calm. */
+    wind: { peak: 18, altitude: 11_000, width: 4_500 },
+    limits: {
+      /** Dynamic pressure the airframe survives flying straight (Pa). */
+      maxQ: 85_000,
+      /** Dynamic pressure x angle of attack limit (Pa*rad): turning in thick air. */
+      qAlpha: 9_000,
+      /** Skin temperature limit (K). */
+      temperature: 1250,
+      /** Touchdown faster than this is a crash (m/s). */
+      landingSpeed: 6,
+    },
+    heat: {
+      /** Sutton-Graves constant for Earth air (W/m^2 with rho in kg/m^3, v in m/s). */
+      k: 2.4e-4,
+      /** Skin heat capacity per area (J/m^2/K). */
+      capacity: 15_000,
+      emissivity: 0.8,
+      ambient: 290,
+    },
+    /** Time-warp factors; the sim picks the highest allowed one <= the request. */
+    warpLevels: [1, 2, 4, 10, 50, 100, 1000],
+    /** Seconds between telemetry samples. */
+    telemetryInterval: 0.5,
+    /** Debris is simulated for this long after separation (s). */
+    debrisLifetime: 900,
+  },
+
   /** Size classes: diameter in metres. */
   sizes: { S: 1.25, M: 2.5, L: 3.75 } as const,
 

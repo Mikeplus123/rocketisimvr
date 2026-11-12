@@ -95,6 +95,41 @@ what is broken and what is next. Updated after every fix.
   - `scripts/screenshots.mjs` now also captures 13 (sell mid-dissolve), 14a/14b (lift
     console hover / moving) and 15 (part on the raised lift).
 
+## Milestone 2A – launch and flight (IN PROGRESS)
+
+Work happens on the branch `milestone-2a-flight` (branched from `master`).
+
+Plan (one commit per phase; tick when committed):
+- [x] **A. Flight physics** – `src/sim/flight/` (pure TS): `atmosphere.ts` (USSA
+  1976), `orbit.ts` (elements, predicted path), `vehicle.ts` (parts, fuel pools,
+  staging, mass / aero properties from the rocket tree), `flightSim.ts` (50 Hz
+  fixed step, RK4 gravity, thrust, drag + body lift, rotation with gimbal / fins /
+  RCS, staging + debris, failures, heating, events, telemetry, coasting time warp),
+  `autopilot.ts` (debug gravity turn), `analysis.ts` (debrief text).
+  `flight.test.ts` (21 tests): atmosphere table, vacuum climb vs hand calc (< 1 %),
+  circular orbit over 3 laps (< 1 m drift) and at 4x / 50x / 1000x warp, rocket
+  equation vs hangar delta-v (1, 2 and 3 burn phases, < 0.5 %), TWR < 1 stays on the
+  pad, breakup when turned hard at Max-Q, autopilot to orbit with the sample rocket
+  and with tier 1 parts only. **No part rebalance was needed**: the sample rocket
+  reaches a 171 x 151 km orbit using 8.9 km/s; a thumper + 2x spark tier 1 rocket
+  also makes orbit. `scripts/flight-probe.test.ts` prints flight logs
+  (`npx vitest run --config scripts/probe.config.ts --disable-console-intercept`).
+- [ ] **B. Launch flow** – LAUNCH console in the hangar, hangar doors, rollout
+  cinematic, flight scene (pad, tower, flame trench), countdown, mode switching.
+- [ ] **C. Flight visuals** – Earth + sky shader (floating origin, log depth),
+  plumes, smoke, vapor cone, staging debris, cameras, camera shake.
+- [ ] **D. Controls + HUD** – throttle / pitch / stage, assists, HUD panels, attitude
+  indicator, orbit diagram, callouts, learning cards, time warp, pause menu.
+- [ ] **E. Map view, sound, debrief** – map (M), flight audio, debrief screen.
+- [ ] **F. Verification** – Playwright flight screenshots, FPS check, fixes, summary.
+
+Design notes for whoever resumes this:
+- The sim integrates in an inertial 2D frame around Earth's centre (x, y in the
+  equatorial plane) and exposes polar values (radius, angle). Pad on the equator.
+- Rendering uses a rocket-centred local frame: X = east, Y = up, Z = south.
+- The hangar rocket is never modified by a flight: the flight works on a copy of
+  the tree, so "Back to hangar" simply shows the rocket again.
+
 ## Known issues / backlog (bigger items, not done)
 - **Launch / flight / missions** – milestone 1 builds rockets only; the stats and
   staging are computed but nothing flies yet.
