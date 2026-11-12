@@ -230,7 +230,12 @@ export class Crane {
   private cable: THREE.Mesh;
   private hook = new THREE.Group();
   private target = new THREE.Vector3(18, 0, -10);
-  private hookY = 40;
+  /** Story: the player drives the crane from the booth (no automatic moves). */
+  manual = false;
+  private swing = new THREE.Vector3();
+  private dirTmp = new THREE.Vector3();
+  private qTmp = new THREE.Quaternion();
+  hookY = 40;
   private hookTarget = 40;
   readonly railY = 47.2;
 
@@ -282,11 +287,42 @@ export class Crane {
 
   private applyHook(): void {
     const local = this.hookY - this.railY;
-    this.hook.position.y = local;
-    this.cable.scale.y = Math.max(0.1, 0.9 - (local + 0.6));
+    this.hook.position.set(this.swing.x, local, this.swing.z);
+    // the cable runs from the trolley (y 0.9) to the top of the hook block
+    const d = this.dirTmp.set(this.swing.x, local + 0.6 - 0.9, this.swing.z);
+    const len = Math.max(0.1, d.length());
+    this.cable.scale.y = len;
+    this.cable.quaternion.copy(this.qTmp.setFromUnitVectors(new THREE.Vector3(0, -1, 0), d.normalize()));
+  }
+
+  /** Manual control: trolley x, bridge z, hook height, swing offset of the hook (m). */
+  setManual(x: number, z: number, hookY: number, swingX: number, swingZ: number, hookYaw = 0): void {
+    this.manual = true;
+    this.trolley.position.x = x;
+    this.bridge.position.z = z;
+    this.hookY = hookY;
+    this.swing.set(swingX, 0, swingZ);
+    this.hook.rotation.y = hookYaw;
+    this.target.set(x, 0, z);
+    this.hookTarget = hookY;
+    this.applyHook();
+  }
+
+  get trolleyX(): number {
+    return this.trolley.position.x;
+  }
+
+  get bridgeZ(): number {
+    return this.bridge.position.z;
+  }
+
+  /** The trolley object (the hook camera hangs under it). */
+  get trolleyObject(): THREE.Object3D {
+    return this.trolley;
   }
 
   update(dt: number): void {
+    if (this.manual) return;
     const k = 1 - Math.exp(-5 * dt);
     this.bridge.position.z += (this.target.z - this.bridge.position.z) * k;
     this.trolley.position.x += (this.target.x - this.trolley.position.x) * k;
@@ -296,7 +332,7 @@ export class Crane {
 
   /** World position of the hook. */
   hookWorld(out: THREE.Vector3): THREE.Vector3 {
-    return out.set(this.trolley.position.x, this.hookY, this.bridge.position.z);
+    return out.set(this.trolley.position.x + this.swing.x, this.hookY, this.bridge.position.z + this.swing.z);
   }
 }
 

@@ -101,6 +101,24 @@ export class Hud {
     this.mini.classList.toggle('hidden', !v);
   }
 
+  /** Persistent key help at the bottom (crane booth, cockpit); null = the normal hint. */
+  setKeyHelp(html: string | null): void {
+    if (html === this.keyHelp) return;
+    this.keyHelp = html;
+    if (html) {
+      this.savedHint ??= this.hint.innerHTML;
+      this.hint.innerHTML = html;
+      this.hint.classList.remove('fade');
+    } else if (this.savedHint !== null) {
+      this.hint.innerHTML = this.savedHint;
+      this.savedHint = null;
+      this.hint.classList.add('fade');
+    }
+  }
+
+  private keyHelp: string | null = null;
+  private savedHint: string | null = null;
+
   setVisible(v: boolean): void {
     this.root.classList.toggle('off', !v);
   }

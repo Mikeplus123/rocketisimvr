@@ -12,8 +12,8 @@ The game is being pivoted into a story-driven survival / horror rocket game. The
 | 1.5 Movement feel: bob, tilt, stamina, footsteps | DONE |
 | 2 Act 0: the field | DONE |
 | 3 Facility, power, scavenging | DONE |
-| 4 Crane building | next |
-| 5 Cockpit + first-person flight | todo |
+| 4 Crane building | DONE |
+| 5 Cockpit + first-person flight | next |
 | 6 Acts + endings | todo |
 
 ### Phase 1 (done)

@@ -30,6 +30,8 @@ export class World implements WalkWorld {
   readonly launchConsole: LaunchConsole;
   readonly rooms: FacilityRooms;
   private colliders: BoxCollider[] = [];
+  /** Story-only props (crane booth, status board, cart consoles). */
+  private storyColliders: BoxCollider[] = [];
   private envGroup: THREE.Group;
   private aurora: AuroraSky;
   private story = false;
@@ -86,7 +88,7 @@ export class World implements WalkWorld {
 
   /** Extra solid (story props: status board, cart consoles). */
   addCollider(x: number, z: number, w: number, d: number, maxY?: number): void {
-    this.colliders.push(boxAt(x, z, w, d, maxY));
+    this.storyColliders.push(boxAt(x, z, w, d, maxY));
     this.solidCache = null;
   }
 
@@ -97,6 +99,7 @@ export class World implements WalkWorld {
   /** Story: night outside (aurora), dark VAB, emergency lighting. Sandbox: daylight. */
   setStory(on: boolean): void {
     this.story = on;
+    this.solidCache = null;
     this.lighting.setStory(on);
     (this.envGroup.children[0] as THREE.Object3D).visible = !on;
     this.aurora.mesh.visible = on;
@@ -162,6 +165,7 @@ export class World implements WalkWorld {
     const deckBottom = el.deckY() - 0.35;
     for (let pass = 0; pass < 2; pass++) {
       for (const c of this.colliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
+      if (this.story) for (const c of this.storyColliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
       for (const c of el.colliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
       // railings when walking around / onto the parked deck
       // (the low toe board on the open side can be stepped over)
@@ -189,7 +193,7 @@ export class World implements WalkWorld {
     if (!this.solidCache) {
       const tall = CONFIG.world.hangar.height;
       this.solidCache = [
-        ...this.colliders.map((c) => ({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, minY: 0, maxY: c.maxY ?? tall })),
+        ...[...this.colliders, ...(this.story ? this.storyColliders : [])].map((c) => ({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, minY: 0, maxY: c.maxY ?? tall })),
         // the assembly tower body
         { ...this.elevator.colliders[0], minY: 0, maxY: tall },
       ];

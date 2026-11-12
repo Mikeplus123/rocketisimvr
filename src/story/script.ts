@@ -72,6 +72,13 @@ export const SCRIPT: Record<string, RadioLine[]> = {
   craneNoPower: [S('The crane controls are dead. The Assembly Crane circuit needs power.')],
   cockpitIntro: [R('The capsule needs a cockpit: pilot seat, control wheel, throttle, main switch panel. The rest is optional. Every screen costs battery.')],
   launchReady: [R('That rocket might actually fly. Climb into the capsule when you are ready. Launch Systems must be powered.')],
+  // advisor (the stats board), spoken by Dr. Ruiz
+  'adv-low-twr': [R('Your engines can\'t lift that weight. Find a stronger engine, add boosters - or drop a tank.')],
+  'adv-unstable': [R('It will tumble. The drag is ahead of the mass. Fins near the bottom - the bunker had some.')],
+  'adv-no-computer': [R('It needs a flight computer. There was a basic one on the VAB floor and a better one in the lab.')],
+  'adv-engine-no-fuel': [R('That engine has no matching fuel in its stage. Kerosene with kerosene, hydrogen with hydrogen.')],
+  'adv-tank-no-engine': [R('A tank with no engine of its fuel type in the same stage is dead weight.')],
+  'adv-orbit-ok': [R('On paper that reaches orbit. Paper is not the sky, but it is a start.')],
 };
 
 /** Advisor tips from the stats board, said by Dr. Ruiz (by advisor tone). */

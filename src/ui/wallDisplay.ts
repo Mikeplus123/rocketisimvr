@@ -21,6 +21,9 @@ const FAINT = 'rgba(79,195,247,0.16)';
 const FONT = '"Segoe UI", Arial, sans-serif';
 
 export class WallDisplay {
+  /** Story: mission requirements shown instead of the cost panel. */
+  storyChecklist: ((s: RocketStats) => Array<[string, boolean]>) | null = null;
+  storyTitle = 'ACT 1 - REACH ORBIT';
   readonly mesh: THREE.Mesh;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -361,14 +364,17 @@ export class WallDisplay {
 
   private drawCost(s: RocketStats, x: number, y: number, w: number, h: number): void {
     const c = this.ctx;
-    this.frame(x, y, w, h, store.state.story ? 'SALVAGE' : 'COST');
+    this.frame(x, y, w, h, store.state.story ? this.storyTitle : 'COST');
     const st = store.state;
     if (st.story) {
-      const n = Object.keys(st.items).length;
-      const on = Object.keys(st.rocket.nodes).length;
-      const dmg = Object.values(st.items).filter((i) => (i.damage ?? 0) > 0 && st.rocket.nodes[i.uid]).length;
-      this.text(`${on} / ${n} PARTS`, x + w - 24, y + 48, 36, '#eaf8ff', 'right', 600);
-      this.text(dmg ? `${dmg} DAMAGED PART${dmg > 1 ? 'S' : ''} ON THE ROCKET` : 'SALVAGED PARTS ON THE ROCKET', x + 24, y + 82, 22, dmg ? CONFIG.colors.warnCss : DIM);
+      // mission requirements of the current act
+      const items = this.storyChecklist ? this.storyChecklist(s) : [];
+      items.forEach(([label, ok], i) => {
+        const cx = x + 24 + (i % 3) * 222;
+        const cy = y + 46 + Math.floor(i / 3) * 34;
+        this.text(ok ? '\u2713' : '\u2717', cx, cy, 24, ok ? CONFIG.colors.goodCss : CONFIG.colors.badCss, 'left', 700);
+        this.text(label, cx + 26, cy, 20, ok ? '#eaf8ff' : DIM);
+      });
       return;
     }
     if (isSandbox(st)) {

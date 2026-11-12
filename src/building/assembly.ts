@@ -45,7 +45,7 @@ export interface Prompt {
 }
 
 /** What a click would do right now. */
-interface Candidate {
+export interface Candidate {
   ok: boolean;
   reason?: string;
   root: boolean;
@@ -527,6 +527,72 @@ export class Assembly {
     this.ring.visible = false;
     this.dot.visible = false;
     this.nodeRings.forEach((r) => (r.visible = false));
+  }
+
+  // ------------------------------------------------------------------ crane
+  private craneMemory: SnapMemory | null = null;
+
+  /**
+   * Crane: where a part hanging with its centre at `centre` (world) would
+   * attach. Stack parts snap by their bottom, side parts by their centre.
+   */
+  craneCandidate(held: PartDef, centre: THREE.Vector3, yaw: number): Candidate | null {
+    const tree = store.state.rocket;
+    const rv = this.d.rocketView;
+    const gp = rv.group.position;
+    if (isEmpty(tree)) {
+      const m = rv.mountPoint(this.tmp);
+      const bottom = centre.y - held.height / 2;
+      const horiz = Math.hypot(centre.x - m.x, centre.z - m.z);
+      if (horiz > CONFIG.building.mountSnapRadius || bottom - m.y > 3.5 || bottom < m.y - 1) return null;
+      const marker: Vec3 = [m.x - gp.x, m.y - gp.y + 0.02, m.z - gp.z];
+      const placement: Placement = { x: marker[0], y: marker[1] + held.height / 2, z: marker[2], rotY: 0, flipped: false };
+      if (!held.nodes.length) {
+        return { ok: false, reason: 'Start with a tank or an engine on the mount', root: true, targets: [], preview: placement, marker, markerRadius: 1.2, kind: 'stack', memory: { key: 'mount' } };
+      }
+      return { ok: true, root: true, kind: 'stack', marker, markerRadius: held.radius, memory: { key: 'mount' }, targets: [{ parentUid: '', attach: null, flipped: false, placement }] };
+    }
+    const local: Vec3 = held.radialAttach
+      ? [centre.x - gp.x, centre.y - gp.y, centre.z - gp.z]
+      : [centre.x - gp.x, centre.y - held.height / 2 - gp.y, centre.z - gp.z];
+    // the attached part nearest to that point
+    let best: string | null = null;
+    let bestD = Infinity;
+    for (const uid of Object.keys(tree.nodes)) {
+      const pl = rv.layout[uid];
+      if (!pl) continue;
+      const d = getDef(tree.nodes[uid].defId);
+      const dy = Math.max(0, Math.abs(local[1] - pl.y) - d.height / 2);
+      const dist = Math.hypot(local[0] - pl.x, dy, local[2] - pl.z) - d.radius;
+      if (dist < bestD) {
+        bestD = dist;
+        best = uid;
+      }
+    }
+    if (!best || bestD > 4) return null;
+    const snap = findSnap({
+      tree, layout: rv.layout, getDef, held, origin: [local[0], local[1] + 2, local[2]], dir: [0, -1, 0],
+      hit: { uid: best, point: local }, symmetry: 1, scrollAngle: yaw, prev: this.craneMemory,
+    });
+    if (!snap) return null;
+    this.craneMemory = { key: snap.key, baseAngle: snap.baseAngle, height: snap.height };
+    return {
+      ok: snap.ok, reason: snap.reason, root: false, kind: snap.kind, marker: snap.marker, markerRadius: snap.markerRadius,
+      targets: snap.targets.slice(0, 1), preview: snap.preview, memory: { key: snap.key, baseAngle: snap.baseAngle, height: snap.height },
+    };
+  }
+
+  /** Crane: show the ghost / marker for a candidate (null hides it). */
+  cranePreview(held: PartDef | null, c: Candidate | null): void {
+    if (!held || !c) {
+      this.hidePreview();
+      this.craneMemory = null;
+      return;
+    }
+    const keep = this.candidate;
+    this.candidate = c;
+    this.showPreview(held);
+    this.candidate = keep;
   }
 
   // ----------------------------------------------------------------- actions

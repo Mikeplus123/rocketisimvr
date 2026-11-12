@@ -418,6 +418,20 @@ export class PartLifecycle {
     this.d.views.unpickable.delete(uid);
   }
 
+  /** The part in the hands becomes a frozen loose part where it is (crane lifts it off the rocket). */
+  heldToFrozen(): string | null {
+    const uid = this.held;
+    const view = uid ? this.d.views.get(uid) : undefined;
+    if (!uid || !view) return null;
+    this.held = null;
+    const g = view.group.position;
+    this.e.setFromQuaternion(view.group.quaternion, 'YXZ');
+    store.state.loose[uid] = { x: g.x, z: g.z, y: g.y - view.def.height / 2, rotY: this.e.y, pad: -1 };
+    this.frozen.add(uid);
+    bus.emit('inventory-changed');
+    return uid;
+  }
+
   /** A frozen part goes straight onto the rocket (crane release). */
   attachFrozen(uid: string, targets: AttachTarget[], root: boolean): string[] {
     if (!this.frozen.delete(uid) || this.held) return [];

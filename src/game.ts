@@ -16,6 +16,7 @@ import { Flashlight } from './story/flashlight';
 import { FIELD, FieldWorld } from './field/fieldWorld';
 import { FacilityStory } from './facility/facilityStory';
 import { isHeavy } from './facility/scavenge';
+import { CraneStation } from './facility/craneStation';
 import { settings } from './core/settings';
 import { isStory, newGameState, type GameState } from './core/state';
 import { store } from './core/store';
@@ -67,6 +68,10 @@ export class Game {
   readonly flashlight = new Flashlight();
   /** Story logic of the facility (power, carts, scavenging). Hidden in sandbox. */
   readonly facility: FacilityStory;
+  /** Story: the assembly crane and its control booth. */
+  readonly crane: CraneStation;
+  private advisorSaid = new Map<string, number>();
+  private wallTimer = 0;
   /** Act 0 field scene (created when the story first needs it). */
   private field: FieldWorld | null = null;
   /** Wake-up camera sequence timer (< 0 = not playing). */
@@ -132,6 +137,20 @@ export class Game {
       onStormHit: () => this.stormHit(),
     });
     (this.facility as unknown as { h: { story: StoryDirector } }).h.story = this.story;
+    this.crane = new CraneStation({
+      scene, renderer, crane: this.world.crane, input: this.input, player: this.player, interaction: this.interaction,
+      life: this.life, views: this.views, rocketView: this.rocketView, assembly: this.assembly,
+      powered: () => this.facility.power.powered('crane'),
+      setLoad: (kw) => {
+        this.facility.power.extra.crane = kw;
+      },
+      say: (text) => this.story.say({ who: 'self', text }),
+      call: (key) => this.story.call(key),
+    });
+    scene.add(this.crane.group);
+    this.crane.register(this.interaction);
+    for (const c of this.crane.colliders()) this.world.addCollider(c.x, c.z, c.w, c.d);
+    this.wall.storyChecklist = (st) => this.actChecklist(st);
     this.assembly.partAction = (uid) => (store.state.story ? this.facility.partAction(uid) : null);
     this.assembly.detachGuard = (uid) => {
       const item = store.state.items[uid];
@@ -223,6 +242,7 @@ export class Game {
 
   private recompute(): void {
     this.stats = computeStats(store.state.rocket, getDef);
+    this.advise();
     this.wall.render(this.stats);
     this.hud.setStats(this.stats);
     this.world.launchConsole.set(launchCheck(this.stats));
@@ -239,7 +259,14 @@ export class Game {
     const story = !!state.story;
     this.world.setStory(story);
     this.facility.setActive(story);
-    if (story) this.facility.sync();
+    this.crane.group.visible = story;
+    if (story) {
+      this.facility.sync();
+      this.crane.reset();
+    } else {
+      this.crane.reset();
+      this.crane.release_();
+    }
     this.recompute();
     const sp = CONFIG.world.spawn;
     this.player.setPose(sp.x, sp.z, sp.yaw);
@@ -564,9 +591,12 @@ export class Game {
     this.life.env = this.world.physicsEnv(this.life.rocketCylinders());
     if (this.mode === 'menu') this.flyCamera(dt);
     else this.player.update(dt, this.input, this.world, active);
+    const seated = this.crane.seated;
+    this.input.captureFlightKeys = seated || this.mode === 'flight';
+    if (store.state.story) this.crane.update(dt, active);
 
-    if (active) this.interaction.update();
-    this.assembly.update(dt, active);
+    if (active && !seated) this.interaction.update();
+    this.assembly.update(dt, active && !seated);
     this.life.update(dt);
     this.story.update(dt, this.mode === 'playing' && this.input.locked);
     if (store.state.story) {
@@ -575,6 +605,11 @@ export class Game {
       this.story.ui.setProgress(this.facility.repairProgress);
       this.story.ui.setObjective(this.facilityObjective());
       if (active && this.facility.hands && this.input.wasPressed('interact') && !this.interaction.focus) this.facility.dropCarry(false);
+      this.wallTimer -= dt;
+      if (this.wallTimer <= 0) {
+        this.wallTimer = 1.5;
+        this.wall.render(this.stats);
+      }
       // holograms flicker on emergency power
       this.wall.mesh.visible = Math.random() > 0.03 + 0.4 * this.facility.flicker;
       this.storyHud();
@@ -627,6 +662,35 @@ export class Game {
     this.storyHud();
     this.render.setView(f.scene, this.render.camera);
     this.render.camera.updateMatrixWorld();
+  }
+
+  /** The stats board's advisor speaks as Dr. Ruiz (new problems only, throttled). */
+  private advise(): void {
+    if (!store.state.story || !store.state.story.flags.radio) return;
+    const now = performance.now() / 1000;
+    const ids = new Set(this.stats.warnings.filter((w) => w.severity === 'error').map((w) => w.id));
+    if (this.stats.partCount < 2) return;
+    for (const id of ids) {
+      const last = this.advisorSaid.get(id) ?? -1e9;
+      if (now - last < 60) continue;
+      this.advisorSaid.set(id, now);
+      this.story.call(`adv-${id}`, true);
+      return;
+    }
+    if (!ids.size && this.stats.totalDeltaV >= CONFIG.physics.targets[1].dv) this.story.call('adv-orbit-ok');
+  }
+
+  /** Act requirements shown on the stats board. */
+  private actChecklist(st: RocketStats): Array<[string, boolean]> {
+    const p = this.facility.power;
+    return [
+      ['Range: orbit', st.totalDeltaV >= CONFIG.physics.targets[1].dv],
+      ['Lift-off > 1.2', st.twr >= CONFIG.physics.twrYellow],
+      ['Stable', st.stable || st.gimbalAssist],
+      ['Flight computer', !st.warnings.some((w) => w.id === 'no-computer') && st.partCount > 0],
+      ['Crew capsule', Object.values(store.state.rocket.nodes).some((n) => n.defId === 'capsule')],
+      ['Launch systems', p.powered('launch')],
+    ];
   }
 
   /** What to do next in the facility (top-left objective line). */
@@ -711,7 +775,11 @@ export class Game {
     // HUD
     const st = this.player.staminaUi();
     this.hud.setStamina(st.k, this.mode === 'playing' ? st.alpha : 0, st.low);
-    this.hud.setPrompt(active ? this.assembly.prompt : { text: '', tone: 'none' });
+    this.hud.setKeyHelp(this.crane.seated
+      ? '<kbd>WASD</kbd> move crane &nbsp; <kbd>R</kbd>/<kbd>F</kbd> hoist &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> rotate hook &nbsp; <kbd>Space</kbd> grab / release &nbsp; <kbd>Tab</kbd> stand up'
+      : null);
+    if (this.crane.seated) this.hud.setPrompt(active && this.crane.prompt ? { text: this.crane.prompt, tone: 'hover' } : { text: '', tone: 'none' });
+    else this.hud.setPrompt(active ? this.assembly.prompt : { text: '', tone: 'none' });
     const held = this.assembly.heldDef();
     this.hud.setSymmetry(held && (held.radialAttach || this.assembly.symmetry > 1) ? this.assembly.symmetry : null);
     this.hud.setResumeVisible(this.mode === 'playing' && !this.input.locked);
@@ -743,6 +811,7 @@ export class Game {
       }
     }
 
+    this.crane.renderHookCam(dt);
     this.render.render(dt);
     this.input.endFrame();
 
@@ -868,6 +937,9 @@ export class Game {
       powerUp: () => this.facility.debugPowerUp(),
       surge: (trip = false) => this.facility.surge(trip),
       /** Story: jump straight into the facility (skips the field). */
+      crane: () => this.crane,
+      craneSit: () => this.crane.sit(),
+      craneTo: (x: number, z: number, hy: number) => this.crane.debugMoveTo(x, z, hy),
       toFacility: () => {
         const s = store.state.story;
         if (!s) return;
