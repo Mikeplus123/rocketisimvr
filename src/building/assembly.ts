@@ -36,6 +36,9 @@ import { findSnap, freeNodes, type SnapMemory, type Vec3 } from './snapping';
 import { TreeBuilder } from './treeBuilder';
 
 export type PromptTone = 'none' | 'hover' | 'ok' | 'bad';
+
+/** Story override of what E does on a loose part (null = normal pick up). */
+export type PartAction = (uid: string) => { label: string; act?: () => void } | null;
 export interface Prompt {
   text: string;
   tone: PromptTone;
@@ -105,6 +108,10 @@ export class Assembly {
   private right = new THREE.Vector3();
   private up = new THREE.Vector3();
   private euler = new THREE.Euler();
+
+  /** Story mode hooks: custom action on loose parts, and a guard against detaching heavy parts by hand. */
+  partAction: PartAction | null = null;
+  detachGuard: ((uid: string) => string | null) | null = null;
 
   constructor(private d: AssemblyDeps) {
     const g = d.rocketView.group;
@@ -213,10 +220,20 @@ export class Assembly {
       const def = getDef(item.defId);
       if (store.state.rocket.nodes[f.uid]) {
         if (f.distance > CONFIG.building.reach) return;
-        this.prompt = { text: `${def.name} - [R] Detach`, tone: 'hover' };
-        if (input.wasPressed('detach')) this.detach(f.uid);
+        const guard = this.detachGuard?.(f.uid) ?? null;
+        this.prompt = guard ? { text: `${def.name} - ${guard}`, tone: 'hover' } : { text: `${def.name} - [R] Detach`, tone: 'hover' };
+        if (!guard && input.wasPressed('detach')) this.detach(f.uid);
       } else {
         if (f.distance > CONFIG.player.interactRange) return;
+        const custom = this.partAction?.(f.uid) ?? null;
+        if (custom) {
+          this.prompt = { text: custom.label, tone: custom.act ? 'hover' : 'bad' };
+          if (custom.act && input.wasPressed('interact')) {
+            audio.click();
+            custom.act();
+          }
+          return;
+        }
         this.prompt = { text: `${def.name} - [E] Pick up`, tone: 'hover' };
         if (input.wasPressed('interact')) this.pickUp(f.uid);
       }

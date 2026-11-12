@@ -110,6 +110,7 @@ export class PartLifecycle {
     this.flushSellEffects(true);
     this.d.views.clear();
     this.physics.clear();
+    this.frozen.clear();
     this.held = null;
     // repair impossible states from old saves: a part both loose and attached
     for (const uid of Object.keys(s.loose)) {
@@ -186,7 +187,7 @@ export class PartLifecycle {
   // ----------------------------------------------------------------- hands
   pickUp(uid: string): boolean {
     const s = store.state;
-    if (this.held || this.phase(uid) !== 'loose') return false;
+    if (this.held || this.phase(uid) !== 'loose' || this.frozen.has(uid)) return false;
     delete s.loose[uid];
     this.physics.remove(uid);
     this.held = uid;
@@ -360,6 +361,79 @@ export class PartLifecycle {
       }
     }
     return { x: m.x + (Math.random() - 0.5) * 16, z: m.z + 12 + Math.random() * 14 };
+  }
+
+  // ----------------------------------------------------------------- story
+  /** Creates a found-in-the-world part standing at (x, y, z) (story scavenging). */
+  spawnLoose(defId: string, x: number, y: number, z: number, rotY = 0, damage = 0): string {
+    const s = store.state;
+    const uid = `i${s.nextUid++}`;
+    const def = getDef(defId);
+    s.items[uid] = { uid, defId, paid: 0, everAttached: false, damage: damage > 0 ? damage : undefined, found: false };
+    s.loose[uid] = { x, z, y, rotY, pad: -1 };
+    this.d.views.ensure(uid, defId);
+    this.addBody(uid, x, y + def.height / 2, z, { yaw: rotY });
+    bus.emit('inventory-changed');
+    return uid;
+  }
+
+  /** Parts carried by a cart or the crane: out of the physics, still loose in the state. */
+  private frozen = new Set<string>();
+
+  isFrozen(uid: string): boolean {
+    return this.frozen.has(uid);
+  }
+
+  freeze(uid: string): boolean {
+    if (this.phase(uid) !== 'loose' || this.frozen.has(uid)) return false;
+    this.physics.remove(uid);
+    this.frozen.add(uid);
+    this.d.views.unpickable.add(uid);
+    return true;
+  }
+
+  /** Moves a frozen part: (x, y, z) = its base centre, upright with the given yaw. */
+  placeFrozen(uid: string, x: number, y: number, z: number, yaw: number, tiltX = 0, tiltZ = 0): void {
+    const view = this.d.views.get(uid);
+    const loose = store.state.loose[uid];
+    if (!view || !loose) return;
+    view.group.position.set(x, y + view.def.height / 2, z);
+    this.q.setFromAxisAngle(Y_AXIS, yaw);
+    this.qt.setFromEuler(this.e.set(tiltX, 0, tiltZ, 'XYZ'));
+    view.group.quaternion.multiplyQuaternions(this.qt, this.q);
+    loose.x = x;
+    loose.z = z;
+    loose.y = y;
+    loose.rotY = yaw;
+  }
+
+  /** Back into the physics (it falls / settles from where it is). */
+  thaw(uid: string, vx = 0, vy = 0, vz = 0): void {
+    if (!this.frozen.delete(uid)) return;
+    const view = this.d.views.get(uid);
+    const loose = store.state.loose[uid];
+    if (!view || !loose) return;
+    const g = view.group.position;
+    this.addBody(uid, g.x, g.y, g.z, { vx, vy, vz, yaw: loose.rotY });
+    this.d.views.unpickable.delete(uid);
+  }
+
+  /** A frozen part goes straight onto the rocket (crane release). */
+  attachFrozen(uid: string, targets: AttachTarget[], root: boolean): string[] {
+    if (!this.frozen.delete(uid) || this.held) return [];
+    const s = store.state;
+    delete s.loose[uid];
+    this.held = uid;
+    const out = this.attachHeld(targets.slice(0, 1), root);
+    if (!out.length) {
+      // could not attach: back to frozen loose
+      this.held = null;
+      const view = this.d.views.get(uid)!;
+      const g = view.group.position;
+      s.loose[uid] = { x: g.x, z: g.z, y: g.y - view.def.height / 2, rotY: 0, pad: -1 };
+      this.frozen.add(uid);
+    }
+    return out;
   }
 
   // ----------------------------------------------------------------- debug

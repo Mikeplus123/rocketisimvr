@@ -25,6 +25,8 @@ export class StoryUI {
   private ending: HTMLDivElement;
   private items: HTMLDivElement;
   private objective: HTMLDivElement;
+  private ring: HTMLDivElement;
+  private ringArc: SVGCircleElement;
   private lastTimer = '';
   private lastItems = '';
   noteOpen = false;
@@ -38,7 +40,9 @@ export class StoryUI {
     this.ending = el('div', 'overlay ending hidden');
     this.items = el('div', 'story-items hidden');
     this.objective = el('div', 'objective hidden');
-    this.root.append(this.timer, this.items, this.objective, this.note, this.fade, this.ending);
+    this.ring = el('div', 'progress-ring hidden', '<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="18" class="bg"/><circle cx="22" cy="22" r="18" class="fg"/></svg>');
+    this.ringArc = this.ring.querySelector('.fg') as SVGCircleElement;
+    this.root.append(this.timer, this.items, this.objective, this.ring, this.note, this.fade, this.ending);
     parent.append(this.root);
   }
 
@@ -64,6 +68,12 @@ export class StoryUI {
       this.lastItems = html;
       this.items.innerHTML = html;
     }
+  }
+
+  /** Hold-to-repair progress ring around the centre dot (null = hidden). */
+  setProgress(k: number | null): void {
+    this.ring.classList.toggle('hidden', k === null);
+    if (k !== null) this.ringArc.style.strokeDashoffset = String(113.1 * (1 - Math.max(0, Math.min(1, k))));
   }
 
   setObjective(text: string | null): void {

@@ -314,6 +314,39 @@ export const CONFIG = {
     subtitleCharTime: 0.055,
   },
 
+  /**
+   * Facility power (story). Gameplay-compressed: a generator tank lasts minutes,
+   * not hours. kW = load units, "kW-min" = battery energy units.
+   */
+  power: {
+    /** Generator output limit (kW). */
+    generatorKW: { normal: 32, hard: 26 },
+    /** Diesel burned per kW of load per minute (L), plus idling. */
+    fuelPerKWMinute: 0.22,
+    idleFuelPerMinute: 0.6,
+    /** Battery bank: energy (kW-min), max discharge / charge rate (kW), start charge (0..1). */
+    batteryKWMin: 40,
+    batteryMaxKW: 12,
+    batteryChargeKW: 8,
+    batteryStart: 0.5,
+    /** Seconds the generator cranks before it runs. */
+    crankTime: 2.4,
+    /** Breaker circuits and their steady loads (kW). */
+    circuits: [
+      { id: 'warehouse', name: 'Warehouse doors', kw: 6 },
+      { id: 'lab', name: 'Propulsion Lab', kw: 14 },
+      { id: 'bunker', name: 'Storage Bunker', kw: 5 },
+      { id: 'vabLights', name: 'VAB lights', kw: 8 },
+      { id: 'crane', name: 'Assembly crane', kw: 12 },
+      { id: 'workbench', name: 'Workbench', kw: 6 },
+      { id: 'launch', name: 'Launch systems', kw: 18 },
+    ],
+    /** Extra load while something works (kW). */
+    extra: { craneMoving: 6, repairing: 8, cartMoving: 3 },
+    /** Workbench: seconds to repair a fully damaged part. */
+    repairSeconds: 14,
+  },
+
   ui: { hintFadeSeconds: 16, autosaveSeconds: 20 },
 };
 

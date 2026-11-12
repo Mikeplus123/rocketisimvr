@@ -14,6 +14,8 @@ export interface ItemState {
   everAttached: boolean;
   /** Story: 0 = perfect .. 1 = wrecked. Missing = undamaged. */
   damage?: number;
+  /** Story: false until the player has seen it (Salvage Log). Missing = known. */
+  found?: boolean;
 }
 
 /** A part standing on the hangar floor / delivery pad. */

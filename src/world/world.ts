@@ -3,11 +3,14 @@ import * as THREE from 'three';
 import { CONFIG, type Quality } from '../config';
 import type { Cylinder, PhysicsEnv, Solid } from '../building/loosePhysics';
 import { materials } from '../parts/materials';
+import { worldMaterial } from './worldMaterials';
 import type { InteractionSystem } from '../player/interaction';
 import { boxAt, resolveBox, resolveCircle, type BoxCollider, type CircleCollider } from './colliders';
 import { Elevator } from './elevator';
 import { buildEnvironment } from './environment';
-import { buildHangar, type Crane, type HangarDoors } from './hangar';
+import { buildHangar, sideWallColliders, type Crane, type HangarDoors } from './hangar';
+import { FacilityRooms, type Rect } from '../facility/rooms';
+import { buildAuroraSky, type AuroraSky } from '../field/aurora';
 import { LaunchConsole } from './launchConsole';
 import { setupLighting, type Lighting } from './lighting';
 import { buildMount } from './mount';
@@ -25,7 +28,11 @@ export class World implements WalkWorld {
   readonly doors: HangarDoors;
   readonly mount: THREE.Group;
   readonly launchConsole: LaunchConsole;
+  readonly rooms: FacilityRooms;
   private colliders: BoxCollider[] = [];
+  private envGroup: THREE.Group;
+  private aurora: AuroraSky;
+  private story = false;
   private solidCache: Solid[] | null = null;
   /** Extra round obstacles (loose parts) near the given feet height. */
   circles: (feetY: number) => CircleCollider[] = () => [];
@@ -35,7 +42,16 @@ export class World implements WalkWorld {
     onOpenShop: () => void, onLaunch: () => void,
   ) {
     this.lighting = setupLighting(scene, renderer);
-    scene.add(buildEnvironment());
+    this.envGroup = buildEnvironment();
+    scene.add(this.envGroup);
+    this.aurora = buildAuroraSky(0.8);
+    this.aurora.mesh.visible = false;
+    scene.add(this.aurora.mesh);
+    this.rooms = new FacilityRooms();
+    scene.add(this.rooms.group);
+    this.colliders.push(...this.rooms.colliders, ...sideWallColliders());
+    for (const m of this.rooms.metalMeshes) this.surfaces.tag(m, 'metal');
+    for (const c of Object.values(this.rooms.carts)) this.surfaces.tag(c!.group, 'metal');
 
     const hangar = buildHangar();
     this.crane = hangar.crane;
@@ -68,8 +84,45 @@ export class World implements WalkWorld {
     this.colliders.push(boxAt(lc.x, lc.z, 1.5, 1.3, 1.6));
   }
 
+  /** Extra solid (story props: status board, cart consoles). */
+  addCollider(x: number, z: number, w: number, d: number, maxY?: number): void {
+    this.colliders.push(boxAt(x, z, w, d, maxY));
+    this.solidCache = null;
+  }
+
   applyQuality(q: Quality): void {
     this.lighting.applyQuality(q);
+  }
+
+  /** Story: night outside (aurora), dark VAB, emergency lighting. Sandbox: daylight. */
+  setStory(on: boolean): void {
+    this.story = on;
+    this.lighting.setStory(on);
+    (this.envGroup.children[0] as THREE.Object3D).visible = !on;
+    this.aurora.mesh.visible = on;
+    for (const l of this.rooms.vabEmergency) l.intensity = on ? 4 : 0;
+    const lamp = materials().lampGlow as THREE.MeshStandardMaterial;
+    lamp.emissiveIntensity = on ? 0 : 3.2;
+    const win = worldMaterialRef('window');
+    win.emissiveIntensity = on ? 0.05 : 1.25;
+    if (!on) {
+      for (const id of Object.keys(this.rooms.roomLights) as Array<keyof FacilityRooms['roomLights']>) {
+        this.rooms.roomLights[id].intensity = 0;
+        this.rooms.roomPanels[id].emissiveIntensity = 0;
+      }
+      for (const d of Object.values(this.rooms.doors)) d!.target = 0;
+    }
+  }
+
+  get storyMode(): boolean {
+    return this.story;
+  }
+
+  /** Story: the VAB lights circuit (0..1, with flicker applied by the caller). */
+  setVabPower(k: number): void {
+    this.lighting.setVab(k);
+    const lamp = materials().lampGlow as THREE.MeshStandardMaterial;
+    lamp.emissiveIntensity = 3.2 * k;
   }
 
   groundAt(x: number, z: number, feetY: number): number {
@@ -120,9 +173,14 @@ export class World implements WalkWorld {
       }
       for (const c of this.circles(feetY)) resolveCircle(p, r, c);
     }
-    p.x = Math.min(H.halfWidth - 0.7, Math.max(-H.halfWidth + 0.7, p.x));
-    const inDoor = Math.abs(p.x) < CONFIG.world.doorGap / 2 - 0.9;
-    p.z = Math.min(inDoor ? H.halfLength + 5 : H.halfLength - 0.7, Math.max(-H.halfLength + 0.7, p.z));
+    // walkable area: the VAB, the front door gap, the rooms and their open doorways
+    const half = CONFIG.world.doorGap / 2 - 0.9;
+    const rects: Rect[] = [
+      { minX: -H.halfWidth + 0.7, maxX: H.halfWidth - 0.7, minZ: -H.halfLength + 0.7, maxZ: H.halfLength - 0.7 },
+      { minX: -half, maxX: half, minZ: H.halfLength - 2, maxZ: H.halfLength + 5 },
+      ...this.rooms.walkRects(r),
+    ];
+    clampToRects(p, rects);
   }
 
   /** Collision world for loose parts and the held part. `cylinders` = the rocket. */
@@ -140,15 +198,42 @@ export class World implements WalkWorld {
       solids: this.solidCache,
       cylinders,
       platform: this.elevator.physicsPlatform(),
-      bounds: { minX: -H.halfWidth + 0.3, maxX: H.halfWidth - 0.3, minZ: -H.halfLength + 0.3, maxZ: H.halfLength - 0.3 },
+      bounds: { minX: -50.3, maxX: 48.3, minZ: -H.halfLength + 0.3, maxZ: H.halfLength - 0.3 },
     };
   }
 
   update(dt: number, time: number): void {
     this.crane.update(dt);
     this.elevator.update(dt);
+    this.rooms.update(dt);
+    if (this.story) this.aurora.update(time);
     // slow rotating-beacon pulse
     const beacon = materials().beacon as THREE.MeshStandardMaterial;
     beacon.emissiveIntensity = 1.2 + 3.2 * Math.max(0, Math.sin(time * 3.2)) ** 2;
   }
+}
+
+/** Keeps a point inside the union of rectangles (nearest rectangle when outside all). */
+function clampToRects(p: { x: number; z: number }, rects: Rect[]): void {
+  let best: { x: number; z: number } | null = null;
+  let bestD = Infinity;
+  for (const r of rects) {
+    if (r.minX > r.maxX || r.minZ > r.maxZ) continue;
+    const x = Math.min(r.maxX, Math.max(r.minX, p.x));
+    const z = Math.min(r.maxZ, Math.max(r.minZ, p.z));
+    const d = (x - p.x) ** 2 + (z - p.z) ** 2;
+    if (d === 0) return;
+    if (d < bestD) {
+      bestD = d;
+      best = { x, z };
+    }
+  }
+  if (best) {
+    p.x = best.x;
+    p.z = best.z;
+  }
+}
+
+function worldMaterialRef(key: string): THREE.MeshStandardMaterial {
+  return worldMaterial(key) as THREE.MeshStandardMaterial;
 }

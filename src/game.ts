@@ -14,6 +14,8 @@ import { storyAudio } from './core/storyAudio';
 import { StoryDirector } from './story/storyDirector';
 import { Flashlight } from './story/flashlight';
 import { FIELD, FieldWorld } from './field/fieldWorld';
+import { FacilityStory } from './facility/facilityStory';
+import { isHeavy } from './facility/scavenge';
 import { settings } from './core/settings';
 import { isStory, newGameState, type GameState } from './core/state';
 import { store } from './core/store';
@@ -63,6 +65,8 @@ export class Game {
   readonly loop: Loop;
   readonly story: StoryDirector;
   readonly flashlight = new Flashlight();
+  /** Story logic of the facility (power, carts, scavenging). Hidden in sandbox. */
+  readonly facility: FacilityStory;
   /** Act 0 field scene (created when the story first needs it). */
   private field: FieldWorld | null = null;
   /** Wake-up camera sequence timer (< 0 = not playing). */
@@ -104,6 +108,15 @@ export class Game {
       liftDy: () => this.world.elevator.lastDy,
     });
     this.wall = new WallDisplay(scene);
+    this.facility = new FacilityStory({
+      story: null as unknown as StoryDirector,
+      world: this.world,
+      life: this.life,
+      views: this.views,
+      interaction: this.interaction,
+      camera,
+      playerPos: () => this.player.position,
+    });
 
     // Build every part once and render the shop icons before the first frame.
     warmUpParts(PART_LIST.map((p) => p.id));
@@ -118,6 +131,13 @@ export class Game {
     this.story = new StoryDirector(ui, {
       onStormHit: () => this.stormHit(),
     });
+    (this.facility as unknown as { h: { story: StoryDirector } }).h.story = this.story;
+    this.assembly.partAction = (uid) => (store.state.story ? this.facility.partAction(uid) : null);
+    this.assembly.detachGuard = (uid) => {
+      const item = store.state.items[uid];
+      if (!store.state.story || !item) return null;
+      return isHeavy(getDef(item.defId)) ? 'too heavy to detach by hand (crane)' : null;
+    };
     this.menus = new Menus(ui, {
       onNewStory: (d) => this.startNew(d),
       onNewSandbox: () => this.startNew('sandbox'),
@@ -216,6 +236,10 @@ export class Game {
     this.world.elevator.reset();
     this.parkLiftLoad(state);
     this.life.install();
+    const story = !!state.story;
+    this.world.setStory(story);
+    this.facility.setActive(story);
+    if (story) this.facility.sync();
     this.recompute();
     const sp = CONFIG.world.spawn;
     this.player.setPose(sp.x, sp.z, sp.yaw);
@@ -294,6 +318,7 @@ export class Game {
     window.setTimeout(() => {
       s.location = 'facility';
       s.pose = undefined;
+      this.facility.populate(s);
       this.render.setView(null, null);
       this.flashlight.attach(this.render.scene);
       const sp = CONFIG.world.spawn;
@@ -349,7 +374,10 @@ export class Game {
   /** Writes the state to localStorage. A held part is saved where it is (it drops on load). */
   save(): void {
     const s = store.state;
-    if (s.story) s.story.pose = { x: this.player.position.x, y: this.player.position.y, z: this.player.position.z, yaw: this.player.yaw };
+    if (s.story) {
+      s.story.pose = { x: this.player.position.x, y: this.player.position.y, z: this.player.position.z, yaw: this.player.yaw };
+      this.facility.persist();
+    }
     s.liftHeight = this.world.elevator.height;
     const held = this.life.heldUid;
     if (held && s.items[held]) {
@@ -540,6 +568,19 @@ export class Game {
     if (active) this.interaction.update();
     this.assembly.update(dt, active);
     this.life.update(dt);
+    this.story.update(dt, this.mode === 'playing' && this.input.locked);
+    if (store.state.story) {
+      this.flashlight.update(dt, this.render.camera, store.state.story, this.mode === 'playing');
+      this.facility.update(dt, time, this.mode === 'playing' && this.input.locked);
+      this.story.ui.setProgress(this.facility.repairProgress);
+      this.story.ui.setObjective(this.facilityObjective());
+      if (active && this.facility.hands && this.input.wasPressed('interact') && !this.interaction.focus) this.facility.dropCarry(false);
+      // holograms flicker on emergency power
+      this.wall.mesh.visible = Math.random() > 0.03 + 0.4 * this.facility.flicker;
+      this.storyHud();
+      if (active && this.input.wasPressed('flashlight') && !this.player.seat) this.flashlight.toggle(store.state.story);
+      if (this.story.ui.noteOpen && this.input.wasPressed('interact')) this.story.ui.hideNote();
+    }
     return active;
   }
 
@@ -586,6 +627,20 @@ export class Game {
     this.storyHud();
     this.render.setView(f.scene, this.render.camera);
     this.render.camera.updateMatrixWorld();
+  }
+
+  /** What to do next in the facility (top-left objective line). */
+  private facilityObjective(): string {
+    const p = this.facility.power;
+    const s = store.state.story!;
+    if (p.tripped) return 'Reset the main breaker in the Power Room';
+    if (!p.started) return p.cranking > 0 ? 'Starting the generator...' : 'Get the generator running (Power Room, east side)';
+    if (!p.running && p.fuel <= 0) return 'The generator is dry: carry fuel cans to it';
+    if (!p.switches.vabLights && !s.flags.firstLight) return 'Switch on the VAB lights at the breaker panel';
+    if (p.running && p.fuel < 4) return 'Diesel is low: find fuel cans';
+    if (this.facility.hands) return 'Carry the fuel can to the generator';
+    if (!Object.keys(s.flags).some((k) => k === 'said:cartSent')) return 'Scavenge parts: Warehouse, Propulsion Lab, Storage Bunker';
+    return 'Scavenge parts and build the rocket';
   }
 
   /** Item strip (flashlight battery, radio, keycard) and the stamina line. */
@@ -646,13 +701,6 @@ export class Game {
       return;
     }
     const active = this.simulate(dt, time);
-    this.story.update(dt, this.mode === 'playing' && this.input.locked);
-    if (store.state.story) {
-      this.flashlight.update(dt, this.render.camera, store.state.story, this.mode === 'playing');
-      this.storyHud();
-      if (active && this.input.wasPressed('flashlight') && !this.player.seat) this.flashlight.toggle(store.state.story);
-      if (this.story.ui.noteOpen && this.input.wasPressed('interact')) this.story.ui.hideNote();
-    }
 
     if (this.mode === 'shop' && this.input.wasPressed('close')) this.closeShop();
     if (this.input.wasPressed('fps')) {
@@ -815,6 +863,16 @@ export class Game {
       },
       flashlightOn: (on = true) => {
         this.flashlight.on = on;
+      },
+      facility: () => this.facility,
+      powerUp: () => this.facility.debugPowerUp(),
+      surge: (trip = false) => this.facility.surge(trip),
+      /** Story: jump straight into the facility (skips the field). */
+      toFacility: () => {
+        const s = store.state.story;
+        if (!s) return;
+        s.flags.radio = s.flags.flashlight = s.flags.keycard = s.flags.gateOpen = true;
+        this.enterFacility();
       },
       fps: () => ({ fps: this.loop.fps, ms: this.loop.frameMs, worst: this.loop.worstMs, calls: this.render.renderer.info.render.calls, tris: this.render.renderer.info.render.triangles }),
     };

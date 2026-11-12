@@ -76,3 +76,8 @@
 .card .cond { font-size: 12px; margin-top: 6px; }
 .card .cond.bad { color: var(--bad); }
 .card .cond.good { color: var(--good); }
+
+.progress-ring { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; }
+.progress-ring circle { fill: none; stroke-width: 3; }
+.progress-ring .bg { stroke: rgba(255, 255, 255, 0.18); }
+.progress-ring .fg { stroke: #ffb35a; stroke-dasharray: 113.1; stroke-dashoffset: 113.1; transform: rotate(-90deg); transform-origin: 50% 50%; filter: drop-shadow(0 0 4px rgba(255, 160, 60, 0.8)); }

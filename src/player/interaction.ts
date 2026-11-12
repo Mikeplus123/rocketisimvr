@@ -62,6 +62,7 @@ export class InteractionSystem {
     if (this.focus?.interactable) this.focus.interactable.hovered = false;
     this.focus = null;
     for (const h of hits) {
+      if (!visibleInScene(h.object)) continue;
       const i = h.object.userData.interactable as Interactable | undefined;
       if (i) {
         if (h.distance <= i.range) {
@@ -77,4 +78,10 @@ export class InteractionSystem {
       }
     }
   }
+}
+
+/** Hidden things (taken pickups, story props in sandbox) cannot be targeted. */
+function visibleInScene(o: THREE.Object3D): boolean {
+  for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible && p !== o) return false;
+  return true;
 }

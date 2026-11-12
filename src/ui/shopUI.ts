@@ -185,7 +185,7 @@ export class ShopUI {
     this.wallet.classList.add('hidden');
     this.tabsEl.innerHTML = '';
     this.cards.innerHTML = '';
-    const items = Object.values(s.items);
+    const items = Object.values(s.items).filter((i) => i.found !== false);
     if (!items.length) {
       this.cards.append(el('div', 'empty', 'NO PARTS FOUND YET - SEARCH THE WAREHOUSE, THE PROPULSION LAB AND THE STORAGE BUNKER'));
     }

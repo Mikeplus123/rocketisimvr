@@ -22,7 +22,7 @@ export class Flashlight {
   scale = 1;
 
   constructor() {
-    const l = new THREE.SpotLight(0xfff1dc, 0, 38, 0.44, 0.55, 1.7);
+    const l = new THREE.SpotLight(0xfff1dc, 0, 38, 0.44, 0.6, 2);
     l.castShadow = true;
     l.shadow.mapSize.set(1024, 1024);
     l.shadow.camera.near = 0.25;
@@ -83,6 +83,6 @@ export class Flashlight {
       if (this.flicker < 0) k *= 0.15 + Math.random() * 0.4;
     }
     this.light.shadow.autoUpdate = this.on;
-    this.light.intensity = this.on ? 70 * k * this.scale : 0;
+    this.light.intensity = this.on ? 60 * k * this.scale : 0;
   }
 }

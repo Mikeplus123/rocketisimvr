@@ -7,6 +7,29 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { GeoBatch, box, cyl, xform } from '../parts/geo';
 import { paintAspect, tileUV, worldMaterial } from './worldMaterials';
+import { DOOR_W, ROOM_LIST } from '../facility/layout';
+
+/** Pieces [z0, z1] of a side wall between the facility doorways. */
+function sideSegments(side: 1 | -1): Array<[number, number]> {
+  const gaps = ROOM_LIST.filter((r) => r.side === side).map((r) => r.doorZ).sort((a, b) => a - b);
+  const out: Array<[number, number]> = [];
+  let z = -L;
+  for (const g of gaps) {
+    out.push([z, g - DOOR_W / 2]);
+    z = g + DOOR_W / 2;
+  }
+  out.push([z, L]);
+  return out;
+}
+
+/** Box colliders for the VAB side walls (with the doorway gaps). */
+export function sideWallColliders(): Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> {
+  const out: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+  for (const side of [-1, 1] as const) {
+    for (const [z0, z1] of sideSegments(side)) out.push({ minX: side * W - (side > 0 ? 0 : 0.4), maxX: side * W + (side > 0 ? 0.4 : 0), minZ: z0, maxZ: z1 });
+  }
+  return out;
+}
 
 const H = CONFIG.world.hangar;
 const W = H.halfWidth;
@@ -45,8 +68,14 @@ function buildShell(b: GeoBatch): void {
   b.add('roof', xform(wallPlane(W * 2, L * 2), { rx: Math.PI / 2, y: HT }));
   // walls
   b.add('wall', xform(wallPlane(W * 2, HT), { y: HT / 2, z: -L }));
-  b.add('wall', xform(wallPlane(L * 2, HT), { ry: Math.PI / 2, x: -W, y: HT / 2 }));
-  b.add('wall', xform(wallPlane(L * 2, HT), { ry: -Math.PI / 2, x: W, y: HT / 2 }));
+  for (const side of [-1, 1] as const) {
+    for (const [z0, z1] of sideSegments(side)) {
+      b.add('wall', xform(wallPlane(z1 - z0, HT), { ry: -side * Math.PI / 2, x: side * W, y: HT / 2, z: (z0 + z1) / 2 }));
+    }
+    for (const r of ROOM_LIST.filter((q) => q.side === side)) {
+      b.add('wall', xform(wallPlane(DOOR_W, HT - r.doorH), { ry: -side * Math.PI / 2, x: side * W, y: r.doorH + (HT - r.doorH) / 2, z: r.doorZ }));
+    }
+  }
   const side = W - H.doorWidth / 2;
   for (const sx of [-1, 1]) {
     b.add('wall', xform(wallPlane(side, HT), { ry: Math.PI, x: sx * (W - side / 2), y: HT / 2, z: L }));
@@ -63,8 +92,9 @@ function buildShell(b: GeoBatch): void {
     b.add('yellow', xform(box(w, 0.1, 0.18), { x, y: 1.56, z, ry }));
   };
   band(W * 2, 0, -L + 0.08, 0);
-  band(L * 2, -W + 0.08, 0, Math.PI / 2);
-  band(L * 2, W - 0.08, 0, Math.PI / 2);
+  for (const side of [-1, 1] as const) {
+    for (const [z0, z1] of sideSegments(side)) band(z1 - z0, side * (W - 0.08), (z0 + z1) / 2, Math.PI / 2);
+  }
   for (const sx of [-1, 1]) band(side, sx * (W - side / 2), L - 0.08, 0);
 }
 
