@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { CONFIG } from '../config';
+import { patchLogDepth } from '../core/logdepth';
 
 /** Shared clock; the game loop advances `value` every frame. */
 export const holoTime = { value: 0 };
@@ -60,7 +61,7 @@ export interface HoloOptions {
 
 /** Hologram surface material for 3D shapes (ghost parts, markers). */
 export function makeHoloMaterial(opts: HoloOptions = {}): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return patchLogDepth(new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(opts.color ?? CONFIG.colors.holo) },
       uTime: holoTime,
@@ -75,7 +76,7 @@ export function makeHoloMaterial(opts: HoloOptions = {}): THREE.ShaderMaterial {
     depthWrite: false,
     depthTest: opts.depthTest ?? true,
     side: THREE.DoubleSide,
-  });
+  }));
 }
 
 const SCREEN_FRAG = /* glsl */ `
@@ -97,7 +98,7 @@ const SCREEN_FRAG = /* glsl */ `
 
 /** Additive hologram screen showing a (canvas) texture. Black = transparent. */
 export function makeHoloScreenMaterial(map: THREE.Texture, intensity = 1.5, lines = 700): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return patchLogDepth(new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: map },
       uTime: holoTime,
@@ -111,7 +112,7 @@ export function makeHoloScreenMaterial(map: THREE.Texture, intensity = 1.5, line
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
-  });
+  }));
 }
 
 /** Shared ghost materials (good = blueprint blue, bad = red). */

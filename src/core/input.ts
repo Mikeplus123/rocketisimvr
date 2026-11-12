@@ -7,7 +7,10 @@
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'sprint'
   | 'interact' | 'detach' | 'symmetry' | 'primary'
-  | 'fps' | 'close';
+  | 'fps' | 'close'
+  // flight
+  | 'throttleUp' | 'throttleDown' | 'throttleFull' | 'throttleCut' | 'pitchWest' | 'pitchEast'
+  | 'stage' | 'prograde' | 'map' | 'camera' | 'warpDown' | 'warpUp' | 'autopilot';
 
 export const KEY_BINDINGS: Record<string, Action> = {
   KeyW: 'forward', ArrowUp: 'forward',
@@ -22,6 +25,23 @@ export const KEY_BINDINGS: Record<string, Action> = {
   Tab: 'close',
 };
 
+/** Flight controls. A key can drive a hangar action and a flight action: each mode asks for its own. */
+export const FLIGHT_BINDINGS: Record<string, Action> = {
+  ShiftLeft: 'throttleUp', ShiftRight: 'throttleUp',
+  ControlLeft: 'throttleDown', ControlRight: 'throttleDown',
+  KeyZ: 'throttleFull',
+  KeyX: 'throttleCut',
+  KeyA: 'pitchWest', ArrowLeft: 'pitchWest',
+  KeyD: 'pitchEast', ArrowRight: 'pitchEast',
+  Space: 'stage',
+  KeyT: 'prograde',
+  KeyM: 'map',
+  KeyC: 'camera',
+  BracketLeft: 'warpDown', Comma: 'warpDown',
+  BracketRight: 'warpUp', Period: 'warpUp',
+  KeyP: 'autopilot',
+};
+
 export class Input {
   private down = new Set<Action>();
   private pressed = new Set<Action>();
@@ -31,20 +51,28 @@ export class Input {
   private lockListeners: Array<(locked: boolean) => void> = [];
   /** When true the game behaves as if the pointer were locked (automated tests). */
   fakeLock = false;
+  /** In flight: stop the browser from acting on the flight keys (Space scrolling, Ctrl+D ...). */
+  captureFlightKeys = false;
 
   constructor(private canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
       const a = KEY_BINDINGS[e.code];
-      if (!a) return;
-      if (e.code === 'Tab' || e.code === 'F3') e.preventDefault();
+      const f = FLIGHT_BINDINGS[e.code];
+      if (!a && !f) return;
+      if (e.code === 'Tab' || e.code === 'F3' || (f && this.captureFlightKeys)) e.preventDefault();
       if (!e.repeat) {
-        this.down.add(a);
-        this.pressed.add(a);
+        for (const x of [a, f]) {
+          if (!x) continue;
+          this.down.add(x);
+          this.pressed.add(x);
+        }
       }
     });
     window.addEventListener('keyup', (e) => {
       const a = KEY_BINDINGS[e.code];
+      const f = FLIGHT_BINDINGS[e.code];
       if (a) this.down.delete(a);
+      if (f) this.down.delete(f);
     });
     window.addEventListener('blur', () => this.down.clear());
     document.addEventListener('mousemove', (e) => {
@@ -138,5 +166,11 @@ export class Input {
   /** Programmatic press (debug API / tests). */
   simulatePress(a: Action): void {
     this.pressed.add(a);
+  }
+
+  /** Programmatic hold / release (debug API / tests). */
+  simulateHold(a: Action, down: boolean): void {
+    if (down) this.down.add(a);
+    else this.down.delete(a);
   }
 }

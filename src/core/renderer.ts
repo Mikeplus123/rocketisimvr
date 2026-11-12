@@ -13,6 +13,9 @@ export class RenderSystem {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
+  /** What is being drawn right now (the hangar by default, the flight scene in flight). */
+  private viewScene: THREE.Scene = this.scene;
+  private viewCamera!: THREE.PerspectiveCamera;
   private composer: EffectComposer | null = null;
   private quality: Quality = 'medium';
   private qualityListeners: Array<(q: Quality) => void> = [];
@@ -23,6 +26,8 @@ export class RenderSystem {
       antialias: false,
       powerPreference: 'high-performance',
       stencil: false,
+      // real-scale flight: 0.2 m to tens of thousands of km in one depth buffer
+      logarithmicDepthBuffer: true,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMappingExposure = CONFIG.graphics.exposure;
@@ -32,6 +37,7 @@ export class RenderSystem {
     this.camera = new THREE.PerspectiveCamera(CONFIG.player.baseFov, 1, 0.08, 4000);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
+    this.viewCamera = this.camera;
 
     window.addEventListener('resize', () => this.resize());
   }
@@ -60,7 +66,7 @@ export class RenderSystem {
       // Tone mapping is done by the effect chain so bloom works on HDR values.
       this.renderer.toneMapping = THREE.NoToneMapping;
       const composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType });
-      composer.addPass(new RenderPass(this.scene, this.camera));
+      composer.addPass(new RenderPass(this.viewScene, this.viewCamera));
       const b = CONFIG.graphics.bloom;
       const bloom = new BloomEffect({
         intensity: b.intensity,
@@ -74,15 +80,16 @@ export class RenderSystem {
         darkness: CONFIG.graphics.vignette.darkness,
       });
       const tone = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
-      composer.addPass(new EffectPass(this.camera, bloom, vignette, tone));
-      composer.addPass(new EffectPass(this.camera, new SMAAEffect({ preset: SMAAPreset.MEDIUM })));
+      composer.addPass(new EffectPass(this.viewCamera, bloom, vignette, tone));
+      composer.addPass(new EffectPass(this.viewCamera, new SMAAEffect({ preset: SMAAPreset.MEDIUM })));
       this.composer = composer;
     } else {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     }
     this.resize();
     // Materials must recompile when shadows / tone mapping change.
-    this.scene.traverse((o) => {
+    const scenes = this.viewScene === this.scene ? [this.scene] : [this.scene, this.viewScene];
+    for (const sc of scenes) sc.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
       if (Array.isArray(m)) m.forEach((x) => (x.needsUpdate = true));
       else if (m) m.needsUpdate = true;
@@ -95,13 +102,34 @@ export class RenderSystem {
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.composer?.setSize(w, h);
-    this.camera.aspect = w / Math.max(1, h);
-    this.camera.updateProjectionMatrix();
+    for (const cam of this.viewCamera === this.camera ? [this.camera] : [this.camera, this.viewCamera]) {
+      cam.aspect = w / Math.max(1, h);
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  /** Switches what is drawn (null = back to the hangar). */
+  setView(scene: THREE.Scene | null, camera: THREE.PerspectiveCamera | null): void {
+    const sc = scene ?? this.scene;
+    const cam = camera ?? this.camera;
+    if (sc === this.viewScene && cam === this.viewCamera) return;
+    this.viewScene = sc;
+    this.viewCamera = cam;
+    cam.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    cam.updateProjectionMatrix();
+    if (this.composer) {
+      this.composer.setMainScene(sc);
+      this.composer.setMainCamera(cam);
+    }
+  }
+
+  get postEnabled(): boolean {
+    return this.composer !== null;
   }
 
   render(dt: number): void {
     this.renderer.info.reset();
     if (this.composer) this.composer.render(dt);
-    else this.renderer.render(this.scene, this.camera);
+    else this.renderer.render(this.viewScene, this.viewCamera);
   }
 }

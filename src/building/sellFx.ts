@@ -3,6 +3,7 @@
  * shrinks a little, then dissolves upwards into particles (~0.6 s) with a
  * soft whoosh. Owns every GPU resource it creates and frees them at the end.
  */
+import { patchLogDepth } from '../core/logdepth';
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { audio } from '../core/audio';
@@ -112,7 +113,7 @@ function edgesOf(g: THREE.BufferGeometry): THREE.EdgesGeometry {
 }
 
 function shellMaterial(line: boolean, minY: number, maxY: number): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return patchLogDepth(new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(CONFIG.colors.holo) },
       uTime: holoTime,
@@ -129,7 +130,7 @@ function shellMaterial(line: boolean, minY: number, maxY: number): THREE.ShaderM
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
-  });
+  }));
 }
 
 /** Number of sell effects currently playing (debug overlay). */
@@ -178,7 +179,7 @@ export function dissolvePart(scene: THREE.Scene, view: PartView, delay = 0): voi
   const sources = originals.map((m) => m.geometry.getAttribute('position')).filter(Boolean);
   const v = new THREE.Vector3();
   const centre = new THREE.Vector3();
-  const points = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
+  const points = new THREE.Points(new THREE.BufferGeometry(), patchLogDepth(new THREE.ShaderMaterial({
     uniforms: {
       uT: { value: -1 },
       uScale: { value: 420 },
@@ -190,7 +191,7 @@ export function dissolvePart(scene: THREE.Scene, view: PartView, delay = 0): voi
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-  }));
+  })));
   points.frustumCulled = false;
   points.renderOrder = 26;
   const pointMat = points.material as THREE.ShaderMaterial;
