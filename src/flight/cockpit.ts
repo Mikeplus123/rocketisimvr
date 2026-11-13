@@ -566,7 +566,7 @@ export class Cockpit {
         if (this.sepStuck) {
           this.sepStuck = false;
           audio.bang(0.4, 0.3);
-          if (sim.stage()) this.host.ruiz('Manual separation - good. It\'s gone.');
+          if (sim.stage()) this.host.call('sepManual');
         } else audio.tick(0.5);
         break;
     }
@@ -824,7 +824,7 @@ export class Cockpit {
         const p = sim.vehicle.list.find((q) => q.def.engine && q.attached && q.ignited && !q.dead);
         if (p) {
           p.dead = true;
-          this.host.ruiz('We lost an engine to the heat. Keep going on what you have.');
+          this.host.call('engineLost');
           audio.bang(0.5, 0.2);
         }
         this.engineTemp = 0.6;

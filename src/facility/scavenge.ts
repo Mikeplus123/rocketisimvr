@@ -132,6 +132,8 @@ export const FACILITY_NOTES: Array<ItemSpot & { note: string }> = [
   { id: 'note:southPole', note: 'southPole', x: 9.4, y: 0.02, z: 11.6 },
   { id: 'note:artemis', note: 'artemis', x: -12.6, y: 0.02, z: 14.4 },
   { id: 'note:workbench', note: 'workbench', x: -29.2, y: 0.955, z: 1.45 },
+  { id: 'note:partsMap', note: 'partsMap', x: -13.6, y: 0.02, z: 12.9 },
+  { id: 'note:cockpitKit', note: 'cockpitKit', x: 26.3, y: 0.31, z: 12.4 },
   { id: 'note:gravityTurn', note: 'gravityTurn', x: 26.3, y: 0.31, z: 11.0 },
   { id: 'note:maxQ', note: 'maxQ', x: 26.3, y: 0.31, z: 13.8 },
 ];

@@ -96,3 +96,9 @@
 .inv-dots span.has { background: rgba(255, 255, 255, 0.55); }
 .inv-dots span.cur { border-color: #ffb35a; box-shadow: 0 0 6px rgba(255, 170, 80, 0.8); }
 .inv-dots span.cur.has { background: #ffb35a; }
+
+/* waking up: eyelids closing from top and bottom over a blurred world */
+.lids { position: absolute; inset: 0; display: none; pointer-events: none; }
+.lid { position: absolute; left: -5%; width: 110%; background: #000; }
+.lid.top { top: 0; border-radius: 0 0 50% 50% / 0 0 26% 26%; box-shadow: 0 30px 60px 30px #000; }
+.lid.bottom { bottom: 0; border-radius: 50% 50% 0 0 / 26% 26% 0 0; box-shadow: 0 -30px 60px 30px #000; }

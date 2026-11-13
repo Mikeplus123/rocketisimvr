@@ -578,7 +578,7 @@ export class FlightMode {
       ambience: (wind) => story.ambience(wind),
     });
     story.cockpit.keyHelp('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk &nbsp; <kbd>Mouse</kbd> look &nbsp; <kbd>E</kbd> use');
-    story.cockpit.ruiz('The rocket is on the pad. Take the tower elevator to the top level, then cross the access arm to the hatch.');
+    story.cockpit.ruiz('Pad cameras have you. Tower elevator, then the access arm.');
   }
 
   /** Through the hatch: fade, the hatch closes with a heavy thud, the player is in the seat. */

@@ -9,7 +9,7 @@ import type { StoryState } from '../core/state';
 import { store } from '../core/store';
 import { StoryUI } from '../ui/storyUI';
 import { Radio, type RadioLine } from './radio';
-import { SCRIPT } from './script';
+import { META, SCRIPT } from './script';
 
 export interface StoryHost {
   /** The storm timer ran out before launch. */
@@ -43,20 +43,29 @@ export class StoryDirector {
     if (this.s) this.s.flags[name] = v;
   }
 
-  /** Plays a scripted call once per story run. */
+  /**
+   * Plays a scripted call once per story run. The call's META decides its
+   * priority, how long it may wait and where it is still relevant.
+   */
   call(key: string, force = false): void {
     const s = this.s;
     const lines = SCRIPT[key];
     if (!s || !lines) return;
     if (!force && s.flags[`said:${key}`]) return;
+    const m = META[key] ?? {};
     // Ruiz lines need the radio; don't mark them as said if they can't be heard yet
-    if (lines.some((l) => l.who === 'ruiz') && !s.flags.radio) {
+    if (lines.some((l) => l.who === 'ruiz') && !s.flags.radio && !m.open) {
       const own = lines.filter((l) => l.who !== 'ruiz');
       if (own.length) this.radio.say(own);
       return;
     }
     s.flags[`said:${key}`] = true;
-    this.radio.say(lines);
+    const loc = m.loc;
+    this.radio.say(lines, {
+      pri: m.pri ?? 1,
+      ttl: m.ttl ?? 30,
+      valid: loc ? () => this.s?.location === loc : undefined,
+    }, !!m.open);
   }
 
   say(lines: RadioLine | RadioLine[]): void {

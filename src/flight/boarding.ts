@@ -127,7 +127,7 @@ export class Boarding {
       if (k >= 1) {
         this.level = 'top';
         audio.liftStop();
-        this.once('top', () => this.host.ruiz('Top level. The access arm is straight ahead, the hatch is open. Go.'));
+        this.once('top', () => this.host.ruiz('Elevator reads top level. The hatch is across the arm.'));
       }
     } else {
       floor = site.crewY;

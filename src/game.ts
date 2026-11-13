@@ -87,8 +87,6 @@ export class Game {
   private wallTimer = 0;
   /** Act 0 field scene (created when the story first needs it). */
   private field: FieldWorld | null = null;
-  /** Wake-up camera sequence timer (< 0 = not playing). */
-  private wakeT = -1;
   /** Fading between the field and the facility: input blocked. */
   private transition = false;
   private showFps = false;
@@ -313,12 +311,10 @@ export class Game {
     this.installState(state);
     this.enterPlay();
     if (state.story) {
-      // Act 0: wake up in the field
+      // the opening: wake up inside the crashed car
       this.placeStoryPlayer();
-      this.wakeT = 0;
-      this.story.ui.setFade(1, 0);
-      window.setTimeout(() => this.story.ui.setFade(0, 2.5), 50);
-      this.story.call('wake', true);
+      this.ensureField().opening.begin(state.story, true);
+      this.story.ui.setFade(0, 0);
     }
     this.save();
   }
@@ -330,10 +326,15 @@ export class Game {
     if (s.location === 'field') {
       const f = this.ensureField();
       f.sync(s);
+      f.opening.begin(s, false);
       this.flashlight.attach(f.scene, (o, d, m) => f.beam(o, d, m));
-      if (s.pose) this.player.setPose(s.pose.x, s.pose.z, s.pose.yaw, 0, s.pose.y);
-      else this.player.setPose(FIELD.spawn.x, FIELD.spawn.z, FIELD.spawn.yaw);
+      if (s.flags.outOfCar) {
+        if (s.pose) this.player.setPose(s.pose.x, s.pose.z, s.pose.yaw, 0, s.pose.y);
+        else this.player.setPose(FIELD.spawn.x, FIELD.spawn.z, FIELD.spawn.yaw);
+      }
     } else {
+      this.player.sit(null);
+      this.story.ui.setBlink(1, 0);
       this.render.setView(null, null);
       this.flashlight.attach(this.render.scene, (o, d, m) => this.world.beam(o, d, m));
       if (s.pose) this.player.setPose(s.pose.x, s.pose.z, s.pose.yaw, 0, s.pose.y);
@@ -345,6 +346,7 @@ export class Game {
     if (!this.field) {
       this.field = new FieldWorld(this.render.camera, {
         story: this.story,
+        player: this.player,
         onFlashlight: () => {
           this.flashlight.on = true;
         },
@@ -650,13 +652,7 @@ export class Game {
   }
 
   private ruizEndingLines(): void {
-    const lines = [
-      'The signal is through. Artemis is repeating it on every channel it has.',
-      'Look at the night side... The grid controllers are waking up. Region by region.',
-      'There. The cities. We did it - you did it.',
-      'We still have a lot to rebuild. But we will see each other again. I will keep the radio on.',
-    ];
-    lines.forEach((text, i) => window.setTimeout(() => this.story.say({ who: 'ruiz', text }), 4000 + i * 7000));
+    ['end1', 'end2', 'end3', 'end4'].forEach((key, i) => window.setTimeout(() => this.story.call(key, true), 4000 + i * 7000));
   }
 
   private showGoodEnding(): void {
@@ -883,13 +879,11 @@ export class Game {
     const f = this.ensureField();
     const s = store.state.story!;
     const playing = this.mode === 'playing' && this.input.locked;
-    const WAKE = 5;
-    const waking = this.wakeT >= 0 && this.wakeT < WAKE;
     const noteOpen = this.story.ui.noteOpen;
-    const active = playing && !noteOpen && !waking && !this.transition;
+    const active = playing && !noteOpen && !f.opening.waking && !this.transition;
+    f.holdK = null;
     audio.ambientMute(true);
     this.player.update(dt, this.input, f, active);
-    if (waking && playing) this.wakeT += dt;
     if (active) {
       f.interaction.update();
       const it = f.interaction.focus?.interactable;
@@ -898,6 +892,7 @@ export class Game {
         audio.click();
         it.onInteract();
       }
+      if (it?.onHold && this.input.isDown('interact')) it.onHold(dt);
       if (this.input.wasPressed('flashlight')) this.flashlight.toggle(s);
     } else {
       this.hud.setPrompt({ text: '', tone: 'none' });
@@ -906,7 +901,8 @@ export class Game {
     this.inventoryFrame(dt, active);
     f.update(dt, time, this.player.position, playing && !this.transition);
     this.flashlight.update(dt, this.render.camera, s, playing);
-    this.story.ui.setObjective(f.objective(s));
+    this.story.ui.setProgress(f.holdK);
+    this.story.ui.setObjective(f.objective(s) || null);
     this.storyHud();
     this.render.setView(f.scene, this.render.camera);
     this.render.camera.updateMatrixWorld();
@@ -1213,7 +1209,10 @@ export class Game {
       story: () => store.state.story,
       storyFlag: (name: string, v = true) => this.story.setFlag(name, v),
       skipWake: () => {
-        this.wakeT = 99;
+        const st = store.state.story;
+        if (!st || st.location !== 'field') return;
+        this.ensureField().opening.skip(st);
+        this.player.setPose(FIELD.spawn.x, FIELD.spawn.z, FIELD.spawn.yaw);
       },
       flashlightOn: (on = true) => {
         this.flashlight.on = on;
@@ -1368,7 +1367,9 @@ export class Game {
       toFacility: () => {
         const s = store.state.story;
         if (!s) return;
-        s.flags.radio = s.flags.flashlight = s.flags.keycard = s.flags.gateOpen = true;
+        s.flags.radio = s.flags.flashlight = s.flags.keycard = s.flags.gateOpen = s.flags.outOfCar = true;
+        this.player.sit(null);
+        this.story.ui.setBlink(1, 0);
         this.enterFacility();
       },
       fps: () => ({ fps: this.loop.fps, ms: this.loop.frameMs, worst: this.loop.worstMs, calls: this.render.renderer.info.render.calls, tris: this.render.renderer.info.render.triangles }),

@@ -183,7 +183,66 @@ class StoryAudio {
     l.osc!.frequency.setTargetAtTime(60 + lv * 50, ctx.currentTime, 0.15);
   }
 
+  /** Ringing ears 0..1 (two close high tones beating against each other). */
+  setRinging(level: number): void {
+    const ctx = this.ctx;
+    const out = this.bus();
+    if (!ctx || !out) return;
+    let l = this.loops.ring;
+    if (!l) {
+      if (level <= 0) return;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      for (const f of [4180, 4236, 6270]) {
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.value = f;
+        const og = ctx.createGain();
+        og.gain.value = f > 6000 ? 0.25 : 0.5;
+        o.connect(og).connect(g);
+        o.start();
+      }
+      g.connect(out);
+      l = this.loops.ring = { gain: g };
+    }
+    this.set(l, level * 0.03, 0.3);
+  }
+
+  /** Fire: a low roar 0..1 (the crackles are one-shots fired by the scene). */
+  setFire(level: number): void {
+    const l = this.noiseLoop('fire', 'lowpass', 420, 0.6);
+    if (!l || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.set(l, level * 0.2 * (0.8 + 0.2 * Math.sin(t * 6.3) * Math.sin(t * 2.1)), 0.15);
+  }
+
   // ------------------------------------------------------------ one-shots
+  /** One heartbeat (lub-dub), felt more than heard. */
+  heartbeat(level = 1): void {
+    if (level <= 0.02) return;
+    audio.tone('sine', 62, 38, 0.16, 0.5 * level);
+    audio.tone('sine', 54, 34, 0.2, 0.36 * level, 0.24);
+  }
+
+  /** A heavy impact / distant explosion: thump with a long low tail. */
+  boom(level = 1): void {
+    audio.tone('sine', 90, 24, 1.4, 0.7 * level);
+    audio.burst(160, 0.5, 1.6, 0.45 * level, 0, 'lowpass');
+    audio.burst(900, 0.7, 0.25, 0.25 * level);
+  }
+
+  /** One click of a hand ratchet. */
+  ratchet(): void {
+    audio.burst(3200 + Math.random() * 500, 5, 0.025, 0.22);
+    audio.tone('square', 210, 160, 0.03, 0.04);
+  }
+
+  /** A chain-link gate rattling on its rollers. */
+  rattle(level = 1): void {
+    for (let i = 0; i < 4; i++) audio.burst(1500 + Math.random() * 2500, 2.5, 0.03, 0.06 * level, Math.random() * 0.15);
+    audio.tone('sawtooth', 70, 60, 0.18, 0.03 * level);
+  }
+
   /** Radio keyed: squelch burst and a short beep. */
   squelch(): void {
     audio.burst(2600, 0.8, 0.16, 0.12);

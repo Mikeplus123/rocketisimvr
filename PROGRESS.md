@@ -42,7 +42,15 @@ inventory, no CameraRig) - treated as NOT done and rebuilt here where this sessi
   `kit/car.ts` sedan (phase 1), `kit/items.ts` keycard (white, orange stripe, photo, red lanyard, glint when the beam hits).
   Moved: workbench -> west wall z=2 with a clear pad, workstation -> east wall (27.6, 12.4), pipe rack off the bunker rail,
   crate stacks off the pads. `scripts/scenes/heroes.mjs` shoots them and prints collider overlaps (only the crane booth's own chain).
-- [ ] Phase 4 – story: docs/STORY.md, rewritten radio lines + priority queue, dramatic opening
+- [x] Phase 4 – story. `docs/STORY.md` = bible (player = off-duty launch engineer, the keycard is their badge; Dr. Ruiz is at
+  remote Tracking Station 9 and only knows telemetry once power is back). `story/script.ts`: every line rewritten (<= 15 words,
+  1-2 lines per call, reacts to sensors; the "across the river" lines are gone), `META` per call (priority, ttl, location).
+  `story/radio.ts`: priority queue, a line always finishes, Ruiz at most every 22 s except events, stale / wrong-place calls
+  are dropped (`radio.dropped` lists them). Exposition moved into notes (`directive`, `partsMap`, `cockpitKit`).
+  Opening = `field/opening.ts`: heartbeat + ringing + eyelid blink in the car, smoke then fire, hold-E door shoves x3 with camera
+  kicks, pole falls across the road, first contact from the car radio, badge in the glovebox, transformer flash, satellite
+  impact, lights out section by section, dead reader + hand crank at the gate. All gated by flags (continue works).
+  Test: `GPU=1 node scripts/shot.mjs scripts/scenes/opening.mjs` plays every beat and prints the flags.
 - [ ] Phase 5 – facility: entry wing (checkpoint, lobby, rooms, service hallway, control room reveal), side corridors
 
 ### Session "kit / launch / cockpit" – checklist

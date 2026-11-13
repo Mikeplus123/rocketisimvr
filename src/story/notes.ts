@@ -12,6 +12,21 @@ export interface Note {
 }
 
 export const NOTES: Record<string, Note> = {
+  directive: {
+    id: 'directive', title: 'Site emergency directive 7', source: 'Folded page on the passenger seat',
+    text: 'If a G5 storm takes the grid down, the shielded Artemis relay base at the lunar south pole can broadcast the restart signal for the grid controllers - but only when a vehicle passes within 40,000 km of the Moon and asks for it. ' +
+      'Kennedy Ridge keeps flight hardware for exactly one such launch. Storms come in waves: after the first, expect a stronger second within the hour. Any certified launch engineer may assemble and fly.',
+  },
+  partsMap: {
+    id: 'partsMap', title: 'Where the flight hardware is', source: 'Floor plan taped up beside the power status board',
+    text: 'WAREHOUSE (west): kerosene tanks and the heavy kerosene engines. PROPULSION LAB (east): hydrogen tanks and the efficient hydrogen engine - light, but the lab draws a lot of power. STORAGE BUNKER (west): solid boosters, separators, fins, nose cones. ' +
+      'Heavy parts ride the rail carts to the assembly floor and are stacked with the crane; small parts are carried by hand. Each area is its own breaker - the generator cannot feed them all at once.',
+  },
+  cockpitKit: {
+    id: 'cockpitKit', title: 'Capsule fit-out checklist', source: 'Laminated card on the cockpit workstation',
+    text: 'A capsule cannot fly without four modules: pilot seat, control yoke, throttle lever unit and main switch panel. Fit them into the mock-up; the capsule takes them over from there. ' +
+      'Camera, fuel and navigation monitors and the guidance computer are optional: each one tells the pilot more and drains the capsule battery faster. Real spacecraft are power-budgeted the same way.',
+  },
   carrington: {
     id: 'carrington', title: 'Emergency broadcast transcript', source: 'Printed slip on the car seat',
     text: 'In 1859 the Carrington Event set telegraph lines sparking and painted auroras over the Caribbean. ' +

@@ -11,6 +11,7 @@
  * and the gate lamp (no shadows).
  */
 import * as THREE from 'three';
+import { audio } from '../core/audio';
 import { storyAudio, type Surface } from '../core/storyAudio';
 import type { StoryState } from '../core/state';
 import { GeoBatch, box, cyl, pipe, xform } from '../parts/geo';
@@ -24,6 +25,8 @@ import { crashedSedan, type Sedan } from '../kit/car';
 import { keycardModel, radioModel, flashlightModel } from '../kit/items';
 import { buildAuroraSky, NIGHT_HORIZON, type AuroraSky } from './aurora';
 import type { StoryDirector } from '../story/storyDirector';
+import type { PlayerController } from '../player/controller';
+import { Opening } from './opening';
 
 export const FIELD = {
   spawn: { x: 8.6, z: 10.4, yaw: 0.35 },
@@ -181,6 +184,7 @@ interface Pickup extends Interactable {
 
 export interface FieldHost {
   story: StoryDirector;
+  player: PlayerController;
   /** Picked up the flashlight (turns it on). */
   onFlashlight(): void;
   /** Walked through the open gate. */
@@ -204,7 +208,8 @@ export class FieldWorld implements WalkWorld {
   private groundLight: THREE.SpotLight;
   private gate: THREE.Group;
   private gateOpen = 0;
-  private gateOpening = false;
+  /** 0..1 progress of whatever E is being held on (door shove, crank). */
+  holdK: number | null = null;
   private led: THREE.Mesh;
   private beacons: THREE.Sprite[] = [];
   private hazardMat: THREE.MeshStandardMaterial;
@@ -214,6 +219,16 @@ export class FieldWorld implements WalkWorld {
   private entered = false;
   private radioCrackle = 0;
   private tmp = new THREE.Vector3();
+  opening!: Opening;
+  private hemi!: THREE.HemisphereLight;
+  private glows: THREE.Sprite[] = [];
+  private gateLamp!: THREE.PointLight;
+  private satGroup!: THREE.Object3D;
+  private crank = 0;
+  private crankHandle!: THREE.Object3D;
+  private crankClick = 0;
+  private readerBlink = 0;
+  private gateSpan = 0;
   /** The player's crashed car (hero model). */
   sedan!: Sedan;
   private cardGlint: THREE.Sprite | null = null;
@@ -229,7 +244,8 @@ export class FieldWorld implements WalkWorld {
 
     // light: the aurora and what is left of the dusk (no shadows)
     // (surfaces have real albedos now, so the fill is low and the flashlight makes a strong pool)
-    sc.add(new THREE.HemisphereLight(0x6a9a90, 0x2a2620, 0.5));
+    this.hemi = new THREE.HemisphereLight(0x6a9a90, 0x2a2620, 0.5);
+    sc.add(this.hemi);
     const fill = new THREE.DirectionalLight(0x86c8a8, 0.22);
     fill.position.set(-20, 40, -60);
     sc.add(fill);
@@ -270,6 +286,24 @@ export class FieldWorld implements WalkWorld {
     sc.add(this.groundLight, this.groundLight.target);
 
     this.buildPickups();
+    this.opening = new Opening({
+      scene: sc, sedan: this.sedan, story: host.story, player: host.player, aurora: this.sky, hemi: this.hemi, glows: this.glows,
+      gateLights: (on) => {
+        this.gateLamp.intensity = 22 * on;
+        (fieldMats().lampHead as THREE.MeshStandardMaterial).emissiveIntensity = 6 * on;
+      },
+      addInteractable: (i) => this.interaction.add(i),
+      spark: (x, y, z, level) => this.sparkAt(x, y, z, level),
+      satellite: (v) => {
+        this.satGroup.visible = v;
+      },
+    });
+  }
+
+  /** Point in the crashed car's local frame -> world. */
+  private carPoint(x: number, y: number, z: number): THREE.Vector3 {
+    this.sedan.group.updateMatrixWorld(true);
+    return new THREE.Vector3(x, y, z).applyMatrix4(this.sedan.group.matrixWorld);
   }
 
   // ------------------------------------------------------------ building
@@ -417,7 +451,8 @@ export class FieldWorld implements WalkWorld {
       const a = i * 2.4;
       b.add('ember', box(0.12 + (i % 3) * 0.05, 0.05, 0.1), { x: x + Math.cos(a) * (0.9 + (i % 4) * 0.4), y: 0.03, z: z + Math.sin(a) * (0.9 + (i % 4) * 0.4), ry: a });
     }
-    this.scene.add(b.build(fm, true));
+    this.satGroup = b.build(fm, true);
+    this.scene.add(this.satGroup);
     this.circles.push({ x, z, r: 1.4 }, { x: x - 2.3, z: z + 0.6, r: 1.2 });
   }
 
@@ -482,9 +517,30 @@ export class FieldWorld implements WalkWorld {
     const lamp = new THREE.PointLight(0xffa04a, 22, 28, 1.6);
     lamp.position.set(-6.8, 6.5, z + 1.5);
     this.scene.add(lamp);
+    this.gateLamp = lamp;
     this.colliders.push(boxAt(9.6, z + 4, 3.2, 3.2), boxAt(5.8, z + 2.6, 0.4, 0.4));
     for (const sx of [-1, 1]) this.colliders.push(boxAt(sx * 7.5, z + 1.5, 0.3, 0.3));
 
+    // hand crank on the gate post: gearbox, chain wheel, crank arm with a handle
+    const cb = new GeoBatch();
+    cb.add('darkMetal', box(0.34, 0.42, 0.24), { x: half + 0.3, y: 1.15, z: z + 0.32 });
+    cb.add('metal', cyl(0.16, 0.16, 0.05, 16), { x: half + 0.3, y: 1.15, z: z + 0.47, rx: Math.PI / 2 });
+    cb.add('hazard', box(0.3, 0.08, 0.02), { x: half + 0.3, y: 1.42, z: z + 0.45 });
+    this.scene.add(cb.build(fm, true));
+    const handle = new THREE.Group();
+    const hm = (g: THREE.BufferGeometry, k: string, x: number, y: number, zz: number) => {
+      const m = new THREE.Mesh(g, fm(k));
+      m.position.set(x, y, zz);
+      handle.add(m);
+      return m;
+    };
+    hm(new THREE.BoxGeometry(0.04, 0.3, 0.025), 'metal', 0, 0.13, 0.02);
+    hm(new THREE.CylinderGeometry(0.022, 0.022, 0.14, 8), 'tyre', 0, 0.27, 0.1).rotation.x = Math.PI / 2;
+    hm(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 10), 'metal', 0, 0, 0.02).rotation.x = Math.PI / 2;
+    handle.position.set(half + 0.3, 1.15, z + 0.5);
+    this.scene.add(handle);
+    this.crankHandle = handle;
+    this.gateSpan = half * 2 + 0.6;
     // the sliding gate leaf
     const leaf = new GeoBatch();
     const w = half * 2;
@@ -533,8 +589,8 @@ export class FieldWorld implements WalkWorld {
     // red aircraft warning beacons on top of the VAB
     for (const x of [-33, 33]) this.beacons.push(glow(0xff2a1a, 6, x, 55, -292));
     // sodium floodlights around the facility and the gate
-    for (const [x, y, z] of [[-20, 12, -262], [18, 10, -268], [48, 8, -238], [-44, 7, -232], [0, 16, -290]] as const) glow(0xffa050, 9, x, y, z, 0.8);
-    for (const sx of [-1, 1]) glow(0xffb060, 4, sx * 6.85, 6.9, FIELD.gateZ + 1.5, 0.9);
+    for (const [x, y, z] of [[-44, 7, -232], [48, 8, -238], [-20, 12, -262], [18, 10, -268], [0, 16, -290]] as const) this.glows.push(glow(0xffa050, 9, x, y, z, 0.8));
+    for (const sx of [-1, 1]) this.glows.push(glow(0xffb060, 4, sx * 6.85, 6.9, FIELD.gateZ + 1.5, 0.9));
   }
 
   private buildPickups(): void {
@@ -567,13 +623,14 @@ export class FieldWorld implements WalkWorld {
     rm.rotation.x = -Math.PI / 2;
     rm.position.y = 0.02;
     radio.add(rm);
-    radio.position.set(7.9, 0, 11.6);
-    radio.rotation.y = 0.7;
+    radio.position.copy(this.carPoint(0.36, 0.585, 0.06));
+    radio.rotation.y = 0.9;
     // bigger invisible hit box so it is easy to find in the grass
     const hit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.5), new THREE.MeshBasicMaterial({ visible: false }));
     hit.position.y = 0.1;
     radio.add(hit);
-    add('radio', radio, () => '[E] Pick up the radio', () => {
+    add('radio', radio, () => (story().flag('contact') ? '[E] Take the radio' : 'Site radio - silent'), () => {
+      if (!story().flag('contact')) return;
       take('radio');
       story().setFlag('radio');
       story().call('radioFound');
@@ -589,8 +646,10 @@ export class FieldWorld implements WalkWorld {
     const fhit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
     fhit.position.y = 0.1;
     fl.add(fhit);
-    fl.position.set(6.6, 0, 6.4);
-    fl.rotation.y = Math.atan2(6.4 + 2.5, -(6.6 - 1.0)) + Math.PI;
+    const flp = this.carPoint(-2.1, 0, 0.9);
+    fl.position.set(flp.x, 0, flp.z);
+    fl.rotation.y = Math.atan2(flp.z + 2.5, -(flp.x - 1.0)) + Math.PI;
+    this.groundLight.position.set(flp.x, 0.12, flp.z);
     add('flashlight', fl, () => '[E] Pick up the flashlight', () => {
       take('flashlight');
       story().setFlag('flashlight');
@@ -608,8 +667,10 @@ export class FieldWorld implements WalkWorld {
     this.cardObj = kc;
     const khit = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 0.6), new THREE.MeshBasicMaterial({ visible: false }));
     kc.add(khit);
-    kc.position.set(5.45, 1.22, 7.95);
-    add('keycard', kc, () => '[E] Take the keycard', () => {
+    kc.position.copy(this.carPoint(0.37, 0.765, -0.5));
+    kc.rotation.y = this.sedan.group.rotation.y;
+    add('keycard', kc, () => (story().flag('gloveOpen') ? '[E] Take your badge' : ''), () => {
+      if (!story().flag('gloveOpen')) return;
       take('keycard');
       story().setFlag('keycard');
       story().call('keycardFound');
@@ -628,7 +689,10 @@ export class FieldWorld implements WalkWorld {
         story().findNote(id);
       }, 3);
     };
-    note('carrington', 4.75, 1.24, 8.6);
+    const np = this.carPoint(0.1, 1.0, -0.82);
+    note('carrington', np.x, np.y, np.z);
+    const dp = this.carPoint(0.3, 0.6, 0.16);
+    note('directive', dp.x, dp.y, dp.z);
     note('satellite', 22.6, 0.45, -51.1, -1.1, 0.4);
     note('aurora', 2.2, 1.55, -66.68, -0.25);
     note('gic', 8.0, 1.25, FIELD.gateZ + 5.6, -1.2);
@@ -651,19 +715,30 @@ export class FieldWorld implements WalkWorld {
     battery('bat:van', 3.15, 0.47, -65.2);
     battery('bat:booth', 9.0, 0.95, FIELD.gateZ + 4.6);
 
-    // the card reader
+    // the card reader: the lock still answers a badge on its backup cell, the gate motor does not
     const reader: Interactable = {
       targets: [],
       range: 2.6,
-      label: () => (this.gateOpen > 0 || this.gateOpening ? 'Gate open' : story().flag('keycard') ? '[E] Swipe the keycard' : 'Card reader - locked'),
+      label: () => {
+        if (story().flag('gateOpen')) return '';
+        if (story().flag('readerTried')) return 'NO POWER - gate motor offline. Use the hand crank on the post.';
+        return story().flag('keycard') ? '[E] Swipe your badge' : 'Card reader';
+      },
       onInteract: () => {
-        if (this.gateOpening) return;
+        if (story().flag('gateOpen') || story().flag('readerTried')) return;
         if (!story().flag('keycard')) {
           storyAudio.lever(false);
           story().call('noKeycard', true);
           return;
         }
-        this.openGate();
+        story().setFlag('readerTried');
+        this.readerBlink = 2.4;
+        storyAudio.lever(true);
+        audio.tone('square', 240, 240, 0.12, 0.06, 0.1);
+        audio.tone('square', 240, 240, 0.12, 0.06, 0.4);
+        audio.tone('square', 180, 180, 0.3, 0.06, 0.7);
+        story().call('readerDead');
+        window.setTimeout(() => story().call('crankHint'), 5000);
       },
     };
     const rhit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
@@ -671,6 +746,35 @@ export class FieldWorld implements WalkWorld {
     this.scene.add(rhit);
     reader.targets.push(rhit);
     this.interaction.add(reader);
+    const chit = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 0.6), new THREE.MeshBasicMaterial({ visible: false }));
+    chit.position.set(FIELD.gateHalf + 0.3, 1.2, FIELD.gateZ + 0.5);
+    this.scene.add(chit);
+    this.interaction.add({
+      targets: [chit],
+      range: 2.6,
+      label: () => {
+        if (story().flag('gateOpen')) return '';
+        return story().flag('readerTried') ? `[Hold E] Turn the crank  ${Math.round(this.crank * 100)} %` : 'Hand crank - locked. The reader releases it.';
+      },
+      onHold: (dt) => {
+        if (!story().flag('readerTried') || story().flag('gateOpen')) return;
+        this.crank = Math.min(1, this.crank + dt / 11);
+        this.crankHandle.rotation.z -= dt * 5.5;
+        this.crankClick -= dt;
+        if (this.crankClick <= 0) {
+          this.crankClick = 0.17;
+          storyAudio.ratchet();
+          if (Math.random() < 0.4) storyAudio.rattle(0.8);
+        }
+        this.holdK = this.crank;
+        if (this.crank >= 1) {
+          story().setFlag('gateOpen');
+          storyAudio.rattle(1.5);
+          audio.clunk(0.6);
+          story().call('gateOpen');
+        }
+      },
+    });
 
     // the dead car: try the ignition
     const ign: Interactable = {
@@ -679,11 +783,12 @@ export class FieldWorld implements WalkWorld {
       label: () => '[E] Try the car',
       onInteract: () => {
         storyAudio.lever(true);
-        story().say({ who: 'self', text: 'Nothing. Not even the dashboard lights. The electronics are fried.' });
+        story().call('carTry', true);
       },
     };
     const ihit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.8), new THREE.MeshBasicMaterial({ visible: false }));
-    ihit.position.set(5.2, 1.05, 7.0);
+    ihit.position.copy(this.carPoint(-0.37, 0.9, -0.6));
+    ihit.scale.setScalar(0.5);
     this.scene.add(ihit);
     ign.targets.push(ihit);
     this.interaction.add(ign);
@@ -695,28 +800,18 @@ export class FieldWorld implements WalkWorld {
     // a note can be read again; only one-shot items hide
     for (const p of this.pickups) if (p.id.startsWith('note:')) p.group.visible = true;
     this.groundLight.intensity = s.flags.flashlight ? 0 : 22;
-    if (s.flags.gateOpen) {
-      this.gateOpen = 1;
-      this.gate.position.x = FIELD.gateHalf * 2 + 0.6;
-      this.led.material = fm('ledGreen');
-    }
+    this.led.visible = false;
+    this.crank = s.flags.gateOpen ? 1 : 0;
     this.entered = false;
-  }
-
-  private openGate(): void {
-    this.gateOpening = true;
-    this.led.material = fm('ledGreen');
-    storyAudio.unlock();
-    this.host.story.setFlag('gateOpen');
-    this.host.story.call('gateOpen');
   }
 
   /** Lines and objectives for the current progress. */
   objective(s: StoryState): string {
-    if (!s.flags.radio) return 'Find the crackling sound';
-    if (!s.flags.keycard) return 'Search the car';
-    if (!s.flags.gateOpen) return 'Follow the road to the facility lights';
-    return 'Enter the facility';
+    const o = this.opening.objective(s);
+    if (o !== null) return o;
+    if (s.flags.readerTried && !s.flags.gateOpen) return 'Crank the gate open by hand';
+    if (!s.flags.gateOpen) return s.flags.lightsOut ? 'Follow the road to the facility' : 'Follow the road to the facility lights';
+    return 'Go up to the entrance';
   }
 
   /** Flashlight beam probe: the ground and the box colliders (cars, booth). */
@@ -791,12 +886,17 @@ export class FieldWorld implements WalkWorld {
     const before = { x: p.x, z: p.z };
     p.x = Math.min(B.maxX, Math.max(B.minX, p.x));
     p.z = Math.min(B.maxZ, p.z);
-    const inGate = this.gateOpen > 0.8 && Math.abs(p.x) < FIELD.gateHalf - r;
+    // the leaf slides towards +x: the gap grows from the left post
+    const gapL = -FIELD.gateHalf + r;
+    const gapR = -FIELD.gateHalf + this.crank * this.gateSpan - r;
+    const inGate = gapR - gapL > 0.5 && p.x > gapL - 0.2 && p.x < gapR + 0.2;
     if (!inGate) p.z = Math.max(B.minZ, p.z);
-    else if (p.z < FIELD.gateZ + 1) p.x = Math.max(-FIELD.gateHalf + r, Math.min(FIELD.gateHalf - r, p.x));
-    if ((before.x !== p.x || before.z !== p.z) && (p.z > B.minZ + 1 || Math.abs(p.x) > 30) && this.boundsTimer <= 0) {
+    else if (p.z < FIELD.gateZ + 1) p.x = Math.max(gapL, Math.min(gapR, p.x));
+    const mz = this.opening.minZ;
+    if (mz !== null) p.z = Math.max(mz, p.z);
+    if ((before.x !== p.x || before.z !== p.z) && mz === null && (p.z > B.minZ + 1 || Math.abs(p.x) > 30) && this.boundsTimer <= 0) {
       this.boundsTimer = 25;
-      this.host.story.say({ who: 'self', text: 'Nothing out there but dark fields. The lights are that way.' });
+      this.host.story.say({ who: 'self', text: 'Nothing out there but dark fields. The facility is up the road.' });
     }
   }
 
@@ -808,16 +908,21 @@ export class FieldWorld implements WalkWorld {
     const s = story.s;
     // wind everywhere, louder in the open
     storyAudio.setWind(0.9);
-    // the radio crackles on the grass until it is picked up
-    if (s && !s.flags.radio) {
-      const d = player.distanceTo(this.tmp.set(7.9, 0, 11.6));
+    this.opening.update(dt, time, player, active);
+    if (this.opening.holdK !== null) this.holdK = this.opening.holdK;
+    // the car's radio crackles on the passenger seat from first contact until it is taken
+    if (s && s.flags.contact && !s.flags.radio) {
+      const d = player.distanceTo(this.carPoint(0.36, 0.6, 0.06));
       this.radioCrackle -= dt;
       if (this.radioCrackle <= 0) {
         this.radioCrackle = 1.4 + Math.random() * 2.2;
-        if (d < 14) storyAudio.squelch();
+        if (d < 16) storyAudio.squelch();
       }
-      storyAudio.setRadio(Math.max(0, 1 - d / 10) * 0.8);
+      storyAudio.setRadio(Math.max(0, 1 - d / 12) * 0.8);
+      if (player.z < -6) story.call('needFromCar', true);
     }
+    // dashboard: the instrument cluster flickers weakly
+    this.sedan.cluster.emissiveIntensity = Math.random() < 0.08 ? 0.05 : 0.35 + 0.3 * Math.sin(time * 13) * Math.sin(time * 3.1);
     // live wire buzz nearby; sparks every few seconds
     const dw = Math.hypot(player.x - FIELD.liveWire.x, player.z - FIELD.liveWire.z);
     storyAudio.setBuzz(Math.max(0, 1 - dw / 14) * 1.2);
@@ -825,6 +930,7 @@ export class FieldWorld implements WalkWorld {
     this.sparkTimer -= dt;
     if (this.sparkTimer <= 0) {
       this.sparkTimer = 2.5 + Math.random() * 6;
+      this.sparkLight.position.copy(FIELD.liveWire).y += 0.4;
       this.spark(Math.max(0.15, 1 - dw / 40));
       if (dw < 2.4 && active) story.say({ who: 'self', text: 'Too close!' });
     }
@@ -857,18 +963,26 @@ export class FieldWorld implements WalkWorld {
       gm.rotation = time * 0.6;
       this.cardGlint.scale.setScalar(0.1 + 0.14 * gm.opacity);
     }
-    // gate
-    if (this.gateOpening && this.gateOpen < 1) {
-      this.gateOpen = Math.min(1, this.gateOpen + dt / 3.2);
-      const k = this.gateOpen < 0.5 ? 2 * this.gateOpen * this.gateOpen : 1 - (-2 * this.gateOpen + 2) ** 2 / 2;
-      this.gate.position.x = k * (FIELD.gateHalf * 2 + 0.6);
-      storyAudio.setMotor(this.gateOpen < 1 ? 0.6 : 0);
+    // gate leaf follows the crank; the reader blinks red after a swipe
+    this.gateOpen += (this.crank - this.gateOpen) * Math.min(1, dt * 8);
+    this.gate.position.x = this.gateOpen * this.gateSpan + Math.sin(time * 40) * 0.004 * (Math.abs(this.crank - this.gateOpen) > 0.002 ? 1 : 0);
+    if (this.readerBlink > 0) {
+      this.readerBlink -= dt;
+      this.led.visible = Math.floor(this.readerBlink * 5) % 2 === 0 && this.readerBlink > 0.5;
     }
     if (s?.flags.gateOpen && !this.entered && player.z < FIELD.enterZ) {
       this.entered = true;
-      storyAudio.setMotor(0);
       this.host.onEnterFacility();
     }
+  }
+
+  /** A spark burst + flash anywhere (falling pole, satellite impact). */
+  sparkAt(x: number, y: number, z: number, level: number): void {
+    const keep = FIELD.liveWire.clone();
+    FIELD.liveWire.set(x, y, z);
+    this.sparkLight.position.set(x, y + 0.4, z);
+    this.spark(level);
+    FIELD.liveWire.copy(keep);
   }
 
   private spark(level: number): void {
@@ -878,7 +992,7 @@ export class FieldWorld implements WalkWorld {
     const n = pos.length / 3;
     for (let i = 0; i < n; i++) {
       pos[i * 3] = FIELD.liveWire.x;
-      pos[i * 3 + 1] = 0.12;
+      pos[i * 3 + 1] = Math.max(0.12, FIELD.liveWire.y);
       pos[i * 3 + 2] = FIELD.liveWire.z;
       const a = Math.random() * Math.PI * 2;
       const sp = 1 + Math.random() * 4;

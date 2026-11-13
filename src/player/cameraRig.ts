@@ -89,8 +89,13 @@ export class CameraRig {
     const cam = this.camera;
     this.time += dt;
     if (this.cinematic) {
-      if (this.cinematic(cam, dt)) return;
+      // cleared while it runs, so a cinematic may end itself by posing the player
+      const c = this.cinematic;
       this.cinematic = null;
+      if (c(cam, dt)) {
+        this.cinematic = c;
+        return;
+      }
     }
     const k = settings.headBob;
 
