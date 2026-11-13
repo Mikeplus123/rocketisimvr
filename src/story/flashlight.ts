@@ -38,8 +38,8 @@ export const FLASH = {
   range: 0,
   shadowFar: 35,
   /** Eye adaptation: the beam centre is never brighter than this illuminance. */
-  eMax: 60,
-  minScale: 0.2,
+  eMax: 30,
+  minScale: 0.02,
   /** Bounce light: candela at full output on a white surface, and how far off the surface it sits. */
   bounce: 16,
   bounceOffset: 1.4,

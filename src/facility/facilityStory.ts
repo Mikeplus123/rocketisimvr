@@ -25,6 +25,8 @@ import { BATTERIES, FACILITY_NOTES, FUEL_CANS, MODULE_SPOTS, PART_SPAWNS, WORKST
 import { MODULES, MODULE_IDS, type ModuleId } from '../flight/cockpit';
 import { ZONES, type Zone } from './zones';
 import type { Inventory } from '../player/inventory';
+import { moduleModel, moduleRest, workstationModel, type Workstation } from '../kit/cockpitKit';
+import { fuelCanModel } from '../kit/items';
 
 export interface FacilityHost {
   story: StoryDirector;
@@ -74,6 +76,9 @@ export class FacilityStory {
   private progress = 0;
   private lastRoom: RoomId | null = null;
   private genVib: THREE.Object3D | null = null;
+  private station!: Workstation;
+  /** A module sliding into its socket: slide, then four bolts. */
+  private installing: { id: ModuleId; obj: THREE.Object3D; t: number; from: THREE.Vector3; fromQ: THREE.Quaternion; toQ: THREE.Quaternion; bolts: number } | null = null;
 
   constructor(private h: FacilityHost) {
     const s = store.state.story;
@@ -121,9 +126,23 @@ export class FacilityStory {
         continue;
       }
       const unused = id.startsWith('can:') && FUEL_CANS.findIndex((c) => c.id === id) >= cans;
-      obj.visible = !!s && !s.taken.includes(id) && !unused;
+      const inst = id.startsWith('mod:') && !!s?.installed.includes(id.slice(4));
+      obj.visible = !!s && (inst || !s.taken.includes(id)) && !unused;
     }
     this.returnItems();
+    this.installing = null;
+    for (const id of MODULE_IDS) {
+      const obj = this.items.get(`mod:${id}`);
+      if (!obj) continue;
+      const model = obj.userData.model as THREE.Object3D;
+      if (s?.installed.includes(id)) this.seatModule(id, obj);
+      else {
+        const rest = moduleRest(id);
+        model.position.set(0, rest.y, 0);
+        model.rotation.set(rest.rx, 0, 0);
+      }
+    }
+    this.refreshStation();
     this.surgeTimer = this.nextSurge();
     this.vabLevel = 0;
     for (const d of Object.values(this.h.world.rooms.doors)) {
@@ -418,18 +437,8 @@ export class FacilityStory {
 
   private buildItems(): void {
     const std = (c: number, e = 0, ec = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, metalness: 0.2, emissive: ec, emissiveIntensity: e });
-    const canMat = std(0x9a1f14, 0.15, 0x400800);
     for (const c of FUEL_CANS) {
-      const g = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.46, 0.18), canMat);
-      body.position.y = 0.23;
-      const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8), std(0x222222));
-      spout.position.set(0.12, 0.5, 0);
-      spout.rotation.z = -0.5;
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.05), std(0x222222));
-      handle.position.y = 0.48;
-      g.add(body, spout, handle);
-      body.castShadow = true;
+      const g = fuelCanModel();
       g.position.set(c.x, c.y, c.z);
       g.rotation.y = c.x * 0.7;
       g.userData.home = { x: c.x, y: c.y, z: c.z, ry: c.x * 0.7 };
@@ -495,92 +504,139 @@ export class FacilityStory {
 
   // ------------------------------------------------------------ cockpit modules
   private buildModules(): void {
-    const std = (c: number, e = 0, ec = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.3, emissive: ec, emissiveIntensity: e });
     for (const m of MODULE_SPOTS) {
-      const g = new THREE.Group();
       const id = m.module as ModuleId;
-      if (id === 'seat') {
-        const s = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.5), std(0x3a3d40));
-        s.position.y = 0.35;
-        const b = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, 0.08), std(0x3a3d40));
-        b.position.set(0, 0.65, -0.22);
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.3, 8), std(0x222222));
-        leg.position.y = 0.15;
-        g.add(s, b, leg);
-      } else if (id === 'wheel') {
-        const t = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.015, 8, 24, Math.PI * 1.5), std(0x2b2b2b));
-        t.rotation.x = -Math.PI / 2;
-        t.position.y = 0.02;
-        g.add(t);
-      } else {
-        const screen = id === 'camera' || id === 'fuel' || id === 'nav' || id === 'guidance';
-        const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 0.16), std(0x2a2e33));
-        box.position.y = 0.15;
-        g.add(box);
-        const face = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.22), std(0x051008, screen ? 0.9 : 0.4, screen ? 0x20a050 : 0xa06020));
-        face.position.set(0, 0.15, 0.081);
-        g.add(face);
-      }
-      for (const c of g.children) c.castShadow = true;
+      const g = new THREE.Group();
+      const model = moduleModel(id);
+      const rest = moduleRest(id);
+      model.position.y = rest.y;
+      model.rotation.x = rest.rx;
+      g.add(model);
       const hit = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), new THREE.MeshBasicMaterial({ visible: false }));
-      hit.position.y = 0.25;
+      hit.position.y = 0.3;
       g.add(hit);
       g.position.set(m.x, m.y, m.z);
       g.rotation.y = m.x * 0.4;
       g.userData.home = { x: m.x, y: m.y, z: m.z, ry: m.x * 0.4 };
+      g.userData.model = model;
       this.group.add(g);
       this.items.set(m.id, g);
       this.addInteractable(g, {
         range: 2.8,
-        label: () => (this.h.inventory.full ? 'Hands full (Q drops the item in hand)' : `[E] Pick up: ${MODULES[id].name} (cockpit module${MODULES[id].required ? ', required' : ''})`),
+        label: () => {
+          if (this.h.story.s?.installed.includes(id)) return `${MODULES[id].name} - installed`;
+          return this.h.inventory.full ? 'Hands full (Q drops the item in hand)' : `[E] Pick up: ${MODULES[id].name} (cockpit module${MODULES[id].required ? ', required' : ''})`;
+        },
         onInteract: () => {
-          if (!g.visible) return;
+          if (!g.visible || this.h.story.s?.installed.includes(id)) return;
           if (this.carry(m.id, g)) this.h.story.call('moduleFound');
         },
       });
     }
-    // the workstation: a desk with a cockpit mock-up
+    // the workstation: a capsule mock-up frame with a labelled socket per module
     const w = WORKSTATION;
-    const desk = new THREE.Group();
-    const top = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 1.1), std(0x4a4f55));
-    top.position.y = 0.92;
-    desk.add(top);
-    for (const [dx, dz] of [[-1.1, -0.45], [1.1, -0.45], [-1.1, 0.45], [1.1, 0.45]]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.92, 0.06), std(0x222222));
-      leg.position.set(dx, 0.46, dz);
-      desk.add(leg);
-    }
-    const frame = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.04, 6, 24, Math.PI), std(0xc9a227));
-    frame.position.set(0, 0.96, 0);
-    desk.add(frame);
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.5), std(0x020a06, 1.0, 0x1a7040));
-    scr.position.set(0, 1.45, -0.5);
-    desk.add(scr);
-    desk.position.set(w.x, 0, w.z);
-    this.group.add(desk);
-    this.h.world.addCollider(w.x, w.z, 2.5, 1.2, 1.0);
-    const hit = this.hitBox(2.6, 1.6, 1.4, w.x, 0.9, w.z);
+    this.station = workstationModel();
+    const st = this.station.group;
+    st.position.set(w.x, 0, w.z);
+    st.rotation.y = w.yaw;
+    this.group.add(st);
+    this.h.world.addCollider(w.x - 0.1, w.z, this.station.half.z * 2 - 0.4, this.station.half.x * 2);
+    const hit = this.hitBox(3.2, 2.6, 3.2, w.x, 1.4, w.z);
     this.addInteractable(hit, {
-      range: 3,
+      range: 4.2,
       label: () => {
         const s = this.h.story.s;
         if (!s) return '';
+        if (this.installing) return 'Installing...';
         if (this.carryId?.startsWith('mod:')) return `[E] Install the ${MODULES[this.carryId.slice(4) as ModuleId].name}`;
         const missing = MODULE_IDS.filter((m) => MODULES[m].required && !s.installed.includes(m)).map((m) => MODULES[m].name);
         const opt = MODULE_IDS.filter((m) => !MODULES[m].required && s.installed.includes(m)).length;
-        return missing.length ? `Cockpit workstation - missing: ${missing.join(', ')}` : `Cockpit ready  (${opt} of 4 optional monitors)`;
+        return missing.length ? `Cockpit workstation - missing: ${missing.join(', ')}` : `Cockpit ready  (${opt} of 4 optional modules)`;
       },
       onInteract: () => {
         const s = this.h.story.s;
-        if (!s || !this.carryId?.startsWith('mod:')) return;
-        const id = this.carryId.slice(4);
-        if (!s.installed.includes(id)) s.installed.push(id);
-        this.dropCarry(true);
-        audio.clunk(0.2);
-        this.h.story.call('moduleInstalled');
-        if (MODULE_IDS.every((m) => !MODULES[m].required || s.installed.includes(m))) this.h.story.call('cockpitReady');
+        if (!s || this.installing || !this.carryId?.startsWith('mod:')) return;
+        this.beginInstall(this.carryId.slice(4) as ModuleId);
       },
     });
+  }
+
+  /** Puts a module object into its socket pose (workstation-local). */
+  private seatModule(id: ModuleId, obj: THREE.Object3D): void {
+    const sk = this.station.sockets[id];
+    const model = obj.userData.model as THREE.Object3D;
+    model.position.set(0, 0, 0);
+    model.rotation.set(0, 0, 0);
+    this.station.group.add(obj);
+    obj.scale.setScalar(1);
+    obj.position.copy(sk.pos);
+    obj.rotation.copy(sk.rot);
+    obj.visible = true;
+  }
+
+  private refreshStation(): void {
+    const installed = this.h.story.s?.installed ?? [];
+    for (const id of MODULE_IDS) this.station.sockets[id].set(installed.includes(id) && this.installing?.id !== id);
+    this.station.drawChecklist(installed.filter((i) => this.installing?.id !== i), MODULES);
+  }
+
+  private beginInstall(id: ModuleId): void {
+    const s = this.h.story.s!;
+    const obj = this.items.get(`mod:${id}`);
+    if (!obj) return;
+    this.h.inventory.remove(`mod:${id}`);
+    if (!s.installed.includes(id)) s.installed.push(id);
+    s.taken.push(`mod:${id}`);
+    this.seatModule(id, obj);
+    const sk = this.station.sockets[id];
+    // start: held out in front of the open side, turned a little; it slides and rotates home
+    const toQ = obj.quaternion.clone();
+    const from = sk.pos.clone().add(new THREE.Vector3(-0.25, 0.3, 1.5));
+    const fromQ = toQ.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.35, 0.9, 0.2)));
+    obj.position.copy(from);
+    obj.quaternion.copy(fromQ);
+    this.installing = { id, obj, t: 0, from, fromQ, toQ, bolts: 0 };
+    audio.tone('sine', 220, 140, 0.5, 0.06);
+  }
+
+  /** Slide (1.1 s), seat with a clunk, then four bolts tightened one after another. */
+  private updateInstall(dt: number): void {
+    const a = this.installing;
+    if (!a) return;
+    const SLIDE = 1.1;
+    const before = a.t;
+    a.t += dt;
+    const sk = this.station.sockets[a.id];
+    if (before < SLIDE) {
+      const k = Math.min(1, a.t / SLIDE);
+      const e = k * k * (3 - 2 * k);
+      a.obj.position.lerpVectors(a.from, sk.pos, e);
+      a.obj.position.y += Math.sin(e * Math.PI) * 0.12;
+      a.obj.quaternion.slerpQuaternions(a.fromQ, a.toQ, e);
+      if (a.t >= SLIDE) {
+        a.obj.position.copy(sk.pos);
+        a.obj.quaternion.copy(a.toQ);
+        audio.clunk(0.5);
+        audio.burst(900, 2, 0.08, 0.2);
+      }
+      return;
+    }
+    // bolts: a ratchet burst every 0.42 s, the module settles a hair with each
+    const n = Math.floor((a.t - SLIDE - 0.15) / 0.42) + 1;
+    while (a.bolts < Math.min(4, n)) {
+      a.bolts++;
+      for (let i = 0; i < 5; i++) audio.burst(2600 + i * 120, 6, 0.03, 0.16, i * 0.05);
+      audio.tone('square', 190, 150, 0.05, 0.05, 0.27);
+      a.obj.position.copy(sk.pos).add(new THREE.Vector3(0, -0.004 * (4 - a.bolts) * 0, 0));
+    }
+    if (a.bolts >= 4 && a.t > SLIDE + 0.15 + 0.42 * 3 + 0.35) {
+      this.installing = null;
+      audio.tone('sine', 660, 880, 0.14, 0.1);
+      this.refreshStation();
+      const s = this.h.story.s!;
+      this.h.story.call('moduleInstalled');
+      if (MODULE_IDS.every((m) => !MODULES[m].required || s.installed.includes(m))) this.h.story.call('cockpitReady');
+    }
   }
 
   /** Are all required cockpit modules installed? */
@@ -808,7 +864,7 @@ export class FacilityStory {
         door.setLamp(on ? this.lampGreen : this.lampRed);
       }
     }
-    this.h.world.updateLights(dt, time, this.h.playerPos(), (z) => this.levels[z.id] ?? 0);
+    this.h.world.updateLights(dt, time, this.h.playerPos(), (z) => this.levels[z.id] ?? 0, (id) => (P.powered(id) ? 1 : 0));
 
     // panel levers + lamps
     for (const c of CONFIG.power.circuits) {
@@ -822,6 +878,9 @@ export class FacilityStory {
     this.mainHandle.rotation.z += (mainWant - this.mainHandle.rotation.z) * Math.min(1, dt * 16);
 
     this.updateCarts(active ? dt : 0);
+    this.updateInstall(active ? dt : 0);
+    const bench = P.powered('workbench') ? 1 : 0;
+    if (rooms.workbenchBulb) rooms.workbenchBulb.emissiveIntensity = bench * 5;
 
     // sounds: generator drone + vibration, hum near powered equipment
     const pp = this.h.playerPos();

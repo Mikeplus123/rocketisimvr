@@ -59,7 +59,7 @@ export function buildProps(): Props {
   const r = rng(1234);
 
   // crate stacks along the left wall
-  const stacks: Array<[number, number]> = [[-25.5, 30], [-25.8, 22], [-22.5, 27], [-25.5, -4], [-26, -32], [-21, -36]];
+  const stacks: Array<[number, number]> = [[-26.4, 31.5], [-26.6, 22.5], [-22.6, 27.2], [-21.5, -10.5], [-26.4, -33], [-21, -40]];
   for (const [x, z] of stacks) {
     const w = 2 + r() * 1.4;
     const d = 1.8 + r() * 1.2;
@@ -72,9 +72,9 @@ export function buildProps(): Props {
     colliders.push(boxAt(x, z, w + 0.3, d + 0.3, second ? h * 1.7 : h));
   }
   // long pipe rack
-  for (let i = 0; i < 6; i++) b.add(i % 2 ? 'aluminum' : 'steel', xform(cyl(0.16, 0.16, 9, 12), { rx: Math.PI / 2, x: -26.6 + (i % 3) * 0.36, y: 0.6 + Math.floor(i / 3) * 0.34, z: 10 }));
-  for (const z of [6.5, 13.5]) b.add('craneYellow', xform(box(1.5, 1.3, 0.14), { x: -26.2, y: 0.65, z }));
-  colliders.push(boxAt(-26.2, 10, 1.7, 9.2, 1.3));
+  for (let i = 0; i < 6; i++) b.add(i % 2 ? 'aluminum' : 'steel', xform(cyl(0.16, 0.16, 9, 12), { rx: Math.PI / 2, x: -27.6 + (i % 3) * 0.36, y: 0.6 + Math.floor(i / 3) * 0.34, z: -14 }));
+  for (const z of [-17.5, -10.5]) b.add('craneYellow', xform(box(1.5, 1.3, 0.14), { x: -27.2, y: 0.65, z }));
+  colliders.push(boxAt(-27.2, -14, 1.7, 9.2, 1.3));
 
   // barrels
   for (let i = 0; i < 7; i++) {

@@ -21,9 +21,9 @@ interface Pose {
 }
 
 const POSES: Record<string, Pose> = {
-  flashlight: { x: 0.17, y: -0.125, z: -0.36, rx: 0.06, ry: 0.1, rz: 0, fit: 0 },
-  radio: { x: 0.18, y: -0.16, z: -0.38, rx: -0.15, ry: -0.5, rz: 0.08, fit: 0 },
-  keycard: { x: 0.15, y: -0.12, z: -0.33, rx: 1.1, ry: -0.35, rz: 0.1, fit: 0 },
+  flashlight: { x: 0.25, y: -0.2, z: -0.58, rx: 0.04, ry: 0.06, rz: 0, fit: 0 },
+  radio: { x: 0.24, y: -0.22, z: -0.55, rx: -0.15, ry: -0.5, rz: 0.08, fit: 0 },
+  keycard: { x: 0.2, y: -0.15, z: -0.45, rx: 1.1, ry: -0.35, rz: 0.1, fit: 0 },
   can: { x: 0.3, y: -0.5, z: -0.62, rx: 0.05, ry: -0.5, rz: 0, fit: 0 },
   module: { x: 0.27, y: -0.3, z: -0.6, rx: 0.12, ry: -0.55, rz: 0, fit: 0.3 },
 };
@@ -107,7 +107,14 @@ export class Viewmodel {
     m.scale.setScalar(1);
     this.fitScale = 1;
     if (pose.fit > 0) {
-      const box = new THREE.Box3().setFromObject(m);
+      // size of the visible meshes only (carried world items bring an invisible hit box along)
+      const box = new THREE.Box3();
+      m.updateWorldMatrix(true, true);
+      m.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh && (mesh.material as THREE.Material).visible !== false) box.expandByObject(mesh);
+      });
+      box.applyMatrix4(m.matrixWorld.clone().invert());
       const size = box.getSize(new THREE.Vector3());
       this.fitScale = pose.fit / Math.max(size.x, size.y, size.z, 0.01);
       const c = box.getCenter(new THREE.Vector3());

@@ -68,7 +68,7 @@ export class LightRig {
    * @param visible zones whose lights may be on (own zone first)
    * @param lit power level 0..1 per zone (already flickered)
    */
-  update(dt: number, time: number, p: THREE.Vector3, own: Zone | null, visible: Zone[], lit: (z: Zone) => number): void {
+  update(dt: number, time: number, p: THREE.Vector3, own: Zone | null, visible: Zone[], lit: (z: Zone) => number, circuit: (id: string) => number = () => 0): void {
     if (!this.active) return;
     this.frame++;
     for (const z of ZONES) applyZoneGlow(z.id, lit(z), 0.75 + 0.25 * Math.sin(time * 2.1 + z.x0));
@@ -79,15 +79,16 @@ export class LightRig {
     for (const z of visible) {
       const k = lit(z);
       for (const def of z.lights) {
-        if (factor(def, k) < 0.02) continue;
+        if ((def.circuit ? circuit(def.circuit) : factor(def, k)) < 0.02) continue;
         const d = Math.hypot(def.x - p.x, def.z - p.z) + (z === own ? 0 : 60);
         (def.kind === 'key' ? keyWant : accWant).push({ def, zone: z, score: d });
       }
     }
     keyWant.sort((a, b) => a.score - b.score);
     accWant.sort((a, b) => a.score - b.score);
-    this.assign(this.keys, keyWant.slice(0, KEYS), dt, time, lit);
-    this.assign(this.accents, accWant.slice(0, ACCENTS), dt, time, lit);
+    const level = (d: LightDef, z: Zone) => (d.circuit ? circuit(d.circuit) : factor(d, lit(z)));
+    this.assign(this.keys, keyWant.slice(0, KEYS), dt, time, level);
+    this.assign(this.accents, accWant.slice(0, ACCENTS), dt, time, level);
     // shadow maps of the key lights: one of them per frame (the room is static apart from doors and parts)
     const s = this.keys[this.frame % KEYS];
     if (s.def && s.light.intensity > 0) s.light.shadow.needsUpdate = true;
@@ -102,7 +103,7 @@ export class LightRig {
     this.ambient.sky.lerp(this.tmpColor, rate);
   }
 
-  private assign(slots: Slot[], want: Array<{ def: LightDef; zone: Zone }>, dt: number, time: number, lit: (z: Zone) => number): void {
+  private assign(slots: Slot[], want: Array<{ def: LightDef; zone: Zone }>, dt: number, time: number, level: (d: LightDef, z: Zone) => number): void {
     const left = want.slice();
     for (const s of slots) {
       const i = s.def ? left.findIndex((w) => w.def === s.def) : -1;
@@ -149,7 +150,7 @@ export class LightRig {
         const w = 0.5 + 0.5 * Math.sin(time * (d.pulse >= 1 ? 5.5 : 2.1) + d.x * 1.7 + d.z);
         pulse = d.pulse >= 1 ? (w > 0.55 ? 1 : 0.04) : 1 - d.pulse * w;
       }
-      s.light.intensity = d.cd * factor(d, lit(s.zone)) * s.k * pulse;
+      s.light.intensity = d.cd * level(d, s.zone) * s.k * pulse;
     }
   }
 }

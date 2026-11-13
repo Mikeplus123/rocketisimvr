@@ -35,7 +35,13 @@ inventory, no CameraRig) - treated as NOT done and rebuilt here where this sessi
   E pick up, Q drop), `player/viewmodel.ts` (overlay pass in `core/renderer.ts`, spring sway), `ui/inventoryHud.ts`
   (icon + 4 dots, fades after 2 s), `kit/items.ts` (flashlight, radio, keycard, fuel can models). Cans / modules now go
   into slots instead of "hands".
-- [ ] Phase 3 – hero models: workbench, cockpit workstation + modules, install animation, car, keycard, placement
+- [x] Phase 3 – hero models (no `public/assets/models` exist, so all procedural). `kit/benches.ts` repair workbench (worn
+  wood top, pegboard shadow board with tools, vise, clamp lamp = real light on the Workbench circuit, power strip, stains),
+  `kit/cockpitKit.ts` eight detailed modules + capsule mock-up workstation with labelled sockets and a checklist screen,
+  install animation in `facilityStory.ts` (slide / rotate in, clunk, four ratchet bolts, label turns green, "n/4 REQUIRED"),
+  `kit/car.ts` sedan (phase 1), `kit/items.ts` keycard (white, orange stripe, photo, red lanyard, glint when the beam hits).
+  Moved: workbench -> west wall z=2 with a clear pad, workstation -> east wall (27.6, 12.4), pipe rack off the bunker rail,
+  crate stacks off the pads. `scripts/scenes/heroes.mjs` shoots them and prints collider overlaps (only the crane booth's own chain).
 - [ ] Phase 4 – story: docs/STORY.md, rewritten radio lines + priority queue, dramatic opening
 - [ ] Phase 5 – facility: entry wing (checkpoint, lobby, rooms, service hallway, control room reveal), side corridors
 

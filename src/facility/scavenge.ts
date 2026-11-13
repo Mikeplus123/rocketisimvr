@@ -100,7 +100,7 @@ export const FUEL_CANS: ItemSpot[] = [
 
 /** Flashlight batteries inside the facility. */
 export const BATTERIES: ItemSpot[] = [
-  { id: 'bat:bench', x: -27.3, y: 1.0, z: -4.2 },
+  { id: 'bat:bench', x: -29.15, y: 0.96, z: 3.05 },
   { id: 'bat:bunker', x: -41.2, y: 0, z: 18.6 },
   { id: 'bat:lab', x: 44.2, y: 0.95, z: 10.2 },
 ];
@@ -117,8 +117,8 @@ export const MODULE_SPOTS: Array<ItemSpot & { module: string }> = [
   { id: 'mod:guidance', module: 'guidance', x: -9.6, y: 0, z: 12.6 },
 ];
 
-/** Cockpit workstation (VAB, next to where the capsule waits). */
-export const WORKSTATION = { x: -20.5, z: 19.5 };
+/** Cockpit workstation: capsule mock-up against the VAB east wall, open side facing the hall. */
+export const WORKSTATION = { x: 27.6, z: 12.4, yaw: -Math.PI / 2 };
 
 /** Notes in the facility. */
 export const FACILITY_NOTES: Array<ItemSpot & { note: string }> = [
@@ -131,7 +131,7 @@ export const FACILITY_NOTES: Array<ItemSpot & { note: string }> = [
   { id: 'note:solid', note: 'solid', x: -34.3, y: 0.96, z: 9.5 },
   { id: 'note:southPole', note: 'southPole', x: 9.4, y: 0.02, z: 11.6 },
   { id: 'note:artemis', note: 'artemis', x: -12.6, y: 0.02, z: 14.4 },
-  { id: 'note:workbench', note: 'workbench', x: -27.5, y: 1.0, z: -7.6 },
-  { id: 'note:gravityTurn', note: 'gravityTurn', x: -20.9, y: 0.95, z: 19.0 },
-  { id: 'note:maxQ', note: 'maxQ', x: -20.1, y: 0.95, z: 20.1 },
+  { id: 'note:workbench', note: 'workbench', x: -29.2, y: 0.955, z: 1.45 },
+  { id: 'note:gravityTurn', note: 'gravityTurn', x: 26.3, y: 0.31, z: 11.0 },
+  { id: 'note:maxQ', note: 'maxQ', x: 26.3, y: 0.31, z: 13.8 },
 ];

@@ -76,6 +76,7 @@ export class Game {
   readonly inventory = new Inventory();
   readonly viewmodel = new Viewmodel();
   private invHud!: InventoryHud;
+  private beamDir = new THREE.Vector3();
   private lastYaw = 0;
   private lastPitch = 0;
   /** Story logic of the facility (power, carts, scavenging). Hidden in sandbox. */
@@ -348,6 +349,7 @@ export class Game {
           this.flashlight.on = true;
         },
         onEnterFacility: () => this.enterFacility(),
+        beamState: () => ({ on: this.flashlight.on, pos: this.flashlight.light.position, dir: this.render.camera.getWorldDirection(this.beamDir) }),
       });
     }
     return this.field;
@@ -1217,6 +1219,7 @@ export class Game {
         this.flashlight.on = on;
       },
       facility: () => this.facility,
+      field: () => this.field,
       /** Dev: sit in the crashed car's driver seat (false = stand up). */
       carSeat: (on = true) => {
         const f = this.ensureField();
@@ -1273,6 +1276,7 @@ export class Game {
         const s = store.state.story;
         if (!s) return;
         s.installed = ['seat', 'wheel', 'throttle', 'switches', 'camera', 'fuel', 'nav', 'guidance'];
+        this.facility.sync();
         this.facility.debugPowerUp();
         const p = this.facility.power;
         for (const k of Object.keys(p.switches)) p.switches[k] = false;

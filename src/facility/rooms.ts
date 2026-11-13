@@ -16,6 +16,7 @@ import { paintAspect, tileUV, worldMaterial } from '../world/worldMaterials';
 import { DOOR_W, POWER_ROOM, ROOM_LIST, ROOM_SIDE_DOORS, SHARED_WALL, VAB_HALF_W, WORKBENCH, type RoomDef, type RoomId } from './layout';
 import { slab, wallSlabs } from '../world/slab';
 import { zoneGlow } from './zones';
+import { workbenchModel } from '../kit/benches';
 
 export interface Rect {
   minX: number;
@@ -398,22 +399,24 @@ export class FacilityRooms {
     this.group.add(b.build(() => zoneGlow('vab', 0xff1a0a, 2.6, 'always'), false));
   }
 
+  /** Lamp bulb of the repair workbench (glows with the Workbench circuit). */
+  workbenchBulb: THREE.MeshStandardMaterial | null = null;
+
   private buildWorkbench(): void {
     const w = WORKBENCH;
+    const model = workbenchModel();
+    model.group.position.set(w.x, 0, w.z);
+    model.group.rotation.y = w.yaw;
+    this.group.add(model.group);
+    this.workbenchBulb = model.bulb;
+    // repair pad on the clear floor in front of it
     const b = new GeoBatch();
-    b.add('steel', box(1.2, 0.08, 3.4), { x: w.x, y: 0.95, z: w.z });
-    for (const dz of [-1.5, 1.5]) for (const dx of [-0.5, 0.5]) b.add('beamDark', box(0.08, 0.95, 0.08), { x: w.x + dx, y: 0.47, z: w.z + dz });
-    b.add('genDark', box(1.0, 0.5, 0.6), { x: w.x, y: 1.25, z: w.z - 1.1 });
-    b.add('panelGrey', box(0.2, 1.4, 2.6), { x: w.x - 0.65, y: 1.7, z: w.z });
-    b.add('redCan', cyl(0.12, 0.12, 0.9, 10), { x: w.x + 0.3, y: 1.4, z: w.z + 1.3 });
-    // repair pad
     const t = 'REPAIR PAD';
     const a = paintAspect(t, '#e9b20a');
     b.add('lineYellow', xform(new THREE.RingGeometry(w.padR - 0.12, w.padR, 48), { rx: -Math.PI / 2, x: w.padX, y: 0.013, z: w.padZ }));
-    b.add(`paint:${t}|#e9b20a`, floorQuad(0.45 * a, 0.45, w.padX, w.padZ + w.padR + 0.5, 0.015));
-    const g = b.build(mat, true);
-    this.group.add(g);
-    this.colliders.push(boxAt(w.x, w.z, 1.3, 3.5, 1.0));
+    b.add(`paint:${t}|#e9b20a`, xform(new THREE.PlaneGeometry(0.45 * a, 0.45), { rx: -Math.PI / 2, ry: Math.PI / 2, x: w.padX + w.padR + 0.5, y: 0.015, z: w.padZ }));
+    this.group.add(b.build(mat, false));
+    this.colliders.push(boxAt(w.x, w.z, 1.0, 2.8, 2.0), boxAt(w.x + 1.0, w.z - 0.55, 0.4, 0.4, 0.7));
     const anchor = new THREE.Object3D();
     anchor.position.set(w.x, 1.2, w.z);
     this.anchors.workbench = anchor;

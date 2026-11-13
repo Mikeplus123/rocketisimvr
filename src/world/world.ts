@@ -178,9 +178,9 @@ export class World implements WalkWorld {
   }
 
   /** Story lights: assigns the pooled lights and the ambient fill for where the player is. */
-  updateLights(dt: number, time: number, p: THREE.Vector3, lit: (z: Zone) => number): void {
+  updateLights(dt: number, time: number, p: THREE.Vector3, lit: (z: Zone) => number, circuit: (id: string) => number): void {
     const own = this.zoneOf(p);
-    this.rig.update(dt, time, p, own, this.visibleZones(own), lit);
+    this.rig.update(dt, time, p, own, this.visibleZones(own), lit, circuit);
     this.lighting.setAmbient(this.rig.ambient.intensity, this.rig.ambient.sky);
   }
 

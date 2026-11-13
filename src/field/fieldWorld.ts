@@ -21,6 +21,7 @@ import { boxAt, resolveBox, resolveCircle, type BoxCollider, type CircleCollider
 import { paintAspect, worldMaterial } from '../world/worldMaterials';
 import { car } from '../kit/props';
 import { crashedSedan, type Sedan } from '../kit/car';
+import { keycardModel, radioModel, flashlightModel } from '../kit/items';
 import { buildAuroraSky, NIGHT_HORIZON, type AuroraSky } from './aurora';
 import type { StoryDirector } from '../story/storyDirector';
 
@@ -184,6 +185,8 @@ export interface FieldHost {
   onFlashlight(): void;
   /** Walked through the open gate. */
   onEnterFacility(): void;
+  /** The player's flashlight: is it on, where is it and where does it point. */
+  beamState(): { on: boolean; pos: THREE.Vector3; dir: THREE.Vector3 };
 }
 
 export class FieldWorld implements WalkWorld {
@@ -213,6 +216,8 @@ export class FieldWorld implements WalkWorld {
   private tmp = new THREE.Vector3();
   /** The player's crashed car (hero model). */
   sedan!: Sedan;
+  private cardGlint: THREE.Sprite | null = null;
+  cardObj: THREE.Object3D | null = null;
 
   constructor(camera: THREE.Camera, private host: FieldHost) {
     this.interaction = new InteractionSystem(camera);
@@ -558,10 +563,10 @@ export class FieldWorld implements WalkWorld {
     };
     // radio: on the grass next to where the player wakes
     const radio = new THREE.Group();
-    radio.add(mesh(new THREE.BoxGeometry(0.08, 0.2, 0.05), 'radio', 0, 0.04, 0, 0).rotateX(-Math.PI / 2));
-    radio.add(mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 4), 'darkMetal', 0, 0.05, -0.17).rotateX(-Math.PI / 2));
-    const rled = mesh(new THREE.BoxGeometry(0.015, 0.01, 0.015), 'ledGreen', 0.02, 0.07, 0.06);
-    radio.add(rled);
+    const rm = radioModel();
+    rm.rotation.x = -Math.PI / 2;
+    rm.position.y = 0.02;
+    radio.add(rm);
     radio.position.set(7.9, 0, 11.6);
     radio.rotation.y = 0.7;
     // bigger invisible hit box so it is easy to find in the grass
@@ -576,8 +581,11 @@ export class FieldWorld implements WalkWorld {
 
     // flashlight: lying on the ground by the car, still on
     const fl = new THREE.Group();
-    fl.add(mesh(new THREE.CylinderGeometry(0.025, 0.02, 0.22, 10), 'flashBody', 0, 0.03, 0).rotateZ(Math.PI / 2));
-    fl.add(mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.04, 10), 'flashLens', -0.12, 0.035, 0).rotateZ(Math.PI / 2));
+    const fm2 = flashlightModel();
+    fm2.lens.emissiveIntensity = 5;
+    fm2.group.rotation.y = Math.PI / 2;
+    fm2.group.position.y = 0.03;
+    fl.add(fm2.group);
     const fhit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
     fhit.position.y = 0.1;
     fl.add(fhit);
@@ -593,7 +601,11 @@ export class FieldWorld implements WalkWorld {
 
     // keycard on the passenger seat (small blinking chip)
     const kc = new THREE.Group();
-    kc.add(mesh(new THREE.BoxGeometry(0.09, 0.005, 0.055), 'keycard', 0, 0, 0, 0.4));
+    const card = keycardModel();
+    card.group.rotation.y = 0.5;
+    kc.add(card.group);
+    this.cardGlint = card.glint;
+    this.cardObj = kc;
     const khit = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 0.6), new THREE.MeshBasicMaterial({ visible: false }));
     kc.add(khit);
     kc.position.set(5.45, 1.22, 7.95);
@@ -829,7 +841,22 @@ export class FieldWorld implements WalkWorld {
     this.embers.emissiveIntensity = 1.6 + Math.sin(time * 2.3) * 0.5 + Math.sin(time * 7.1) * 0.25;
     const blink = Math.sin(time * 2.2) > 0.2 ? 1 : 0.15;
     for (const b of this.beacons) (b.material as THREE.SpriteMaterial).opacity = blink;
-    // keycard chip blinks
+    // the keycard glints when the flashlight beam sweeps over it
+    if (this.cardGlint && this.cardObj) {
+      const bs = this.host.beamState();
+      let k = 0;
+      if (bs.on && this.cardObj.visible) {
+        this.cardObj.getWorldPosition(this.tmp);
+        const to = this.tmp.sub(bs.pos);
+        const d = to.length();
+        const cos = to.normalize().dot(bs.dir);
+        k = d < 12 ? THREE.MathUtils.smoothstep(cos, 0.9, 0.985) : 0;
+      }
+      const gm = this.cardGlint.material;
+      gm.opacity += (k * (0.6 + 0.4 * Math.sin(time * 9) * Math.sin(time * 2.3)) - gm.opacity) * Math.min(1, dt * 10);
+      gm.rotation = time * 0.6;
+      this.cardGlint.scale.setScalar(0.1 + 0.14 * gm.opacity);
+    }
     // gate
     if (this.gateOpening && this.gateOpen < 1) {
       this.gateOpen = Math.min(1, this.gateOpen + dt / 3.2);

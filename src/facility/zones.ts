@@ -10,7 +10,7 @@
  * "well lit", E ~ 0.3 as "dim".
  */
 import * as THREE from 'three';
-import { ROOMS } from './layout';
+import { ROOMS, WORKBENCH } from './layout';
 
 export interface LightDef {
   /** 'key' = the shadow-casting ceiling light of a zone; 'accent' = small practical, no shadow, aimed at the floor. */
@@ -30,6 +30,8 @@ export interface LightDef {
   when: 'lit' | 'dark' | 'always';
   /** > 0: slow breathing / flicker amount. */
   pulse?: number;
+  /** Own circuit (default: the zone's lighting). */
+  circuit?: string;
 }
 
 export interface Zone {
@@ -77,6 +79,13 @@ function vabLights(): LightDef[] {
   // red emergency strips along both long walls and the back wall (battery backed)
   for (const sx of [-1, 1]) for (let z = -36; z <= 48; z += 12) out.push(accent(sx * 29.3, 3.1, z, sx * 25.5, 0, z, 34, RED, 'dark', 0.95, 0.25));
   for (let x = -24; x <= 24; x += 12) out.push(accent(x, 3.1, -47.3, x, 0, -43.5, 34, RED, 'dark', 0.95, 0.25));
+  // the repair workbench's clamp lamp (Workbench circuit)
+  const c = Math.cos(WORKBENCH.yaw);
+  const sn = Math.sin(WORKBENCH.yaw);
+  const w = (x: number, z: number): [number, number] => [WORKBENCH.x + x * c + z * sn, WORKBENCH.z - x * sn + z * c];
+  const [lx, lz] = w(0.4, -0.09);
+  const [ax, az] = w(0.1, 0.2);
+  out.push({ ...accent(lx, 1.58, lz, ax, 0.95, az, 16, WARM, 'always', 0.95), circuit: 'workbench' });
   return out;
 }
 

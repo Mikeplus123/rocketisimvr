@@ -48,8 +48,8 @@ export function roomAt(x: number, z: number): RoomDef | null {
   return null;
 }
 
-/** Workbench (VAB, west side between the Warehouse and Bunker doors) and its repair pad. */
-export const WORKBENCH = { x: -27.6, z: -6, padX: -23.5, padZ: -6, padR: 3.4 };
+/** Repair workbench: against the VAB west wall (pegboard to the wall), with clear floor and the repair pad in front. */
+export const WORKBENCH = { x: -29.3, z: 2, yaw: Math.PI / 2, padX: -25.3, padZ: 2, padR: 2.9 };
 
 /** Free-standing power status board in the VAB. */
 export const STATUS_BOARD = { x: -14.5, z: 12, yaw: 0.3 };
