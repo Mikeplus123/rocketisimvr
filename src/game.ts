@@ -315,12 +315,12 @@ export class Game {
     if (s.location === 'field') {
       const f = this.ensureField();
       f.sync(s);
-      this.flashlight.attach(f.scene);
+      this.flashlight.attach(f.scene, (o, d, m) => f.beam(o, d, m));
       if (s.pose) this.player.setPose(s.pose.x, s.pose.z, s.pose.yaw, 0, s.pose.y);
       else this.player.setPose(FIELD.spawn.x, FIELD.spawn.z, FIELD.spawn.yaw);
     } else {
       this.render.setView(null, null);
-      this.flashlight.attach(this.render.scene);
+      this.flashlight.attach(this.render.scene, (o, d, m) => this.world.beam(o, d, m));
       if (s.pose) this.player.setPose(s.pose.x, s.pose.z, s.pose.yaw, 0, s.pose.y);
     }
     this.flashlight.on = !!s.flags.flashlight && s.flashlight > 0;
@@ -350,7 +350,7 @@ export class Game {
       s.pose = undefined;
       this.facility.populate(s);
       this.render.setView(null, null);
-      this.flashlight.attach(this.render.scene);
+      this.flashlight.attach(this.render.scene, (o, d, m) => this.world.beam(o, d, m));
       const sp = CONFIG.world.spawn;
       this.player.setPose(sp.x, sp.z, sp.yaw);
       audio.ambientMute(false);
@@ -1178,6 +1178,14 @@ export class Game {
         this.flashlight.on = on;
       },
       facility: () => this.facility,
+      /** Dev: sit in the crashed car's driver seat (false = stand up). */
+      carSeat: (on = true) => {
+        const f = this.ensureField();
+        if (!on) return this.player.sit(null);
+        f.sedan.group.updateMatrixWorld(true);
+        const eye = f.sedan.eye.clone().applyMatrix4(f.sedan.group.matrixWorld);
+        this.player.sit({ eye, yaw: f.sedan.group.rotation.y + 0.25, pitch: -0.12, yawRange: 2.4, pitchMin: -1.2, pitchMax: 1.0 });
+      },
       powerUp: () => this.facility.debugPowerUp(),
       surge: (trip = false) => this.facility.surge(trip),
       /** Story: jump straight into the facility (skips the field). */

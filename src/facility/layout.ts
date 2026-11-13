@@ -4,6 +4,8 @@
  * columns). Rooms are small and detailed rather than large and empty.
  */
 
+import type { WallOpening } from '../world/slab';
+
 export type RoomId = 'power' | 'lab' | 'warehouse' | 'bunker';
 
 export interface RoomDef {
@@ -58,3 +60,20 @@ export const POWER_ROOM = {
   battery: { x: 39.6, z: 19.5 },
   panel: { x: 41.86, z: 24.5 },
 };
+
+/** Thickness of the wall between the VAB and a side room (hangar half + room half). */
+export const SHARED_WALL = 0.3;
+
+/** Extra holes in the VAB side walls (personnel doors, the control room window). Filled by the entry wing. */
+export const VAB_EXTRA_OPENINGS: Record<1 | -1, WallOpening[]> = { 1: [], [-1]: [] };
+
+/** Every hole in a VAB side wall: the cargo doorways plus the extras (`a` = z). */
+export function vabOpenings(side: 1 | -1): WallOpening[] {
+  return [
+    ...ROOM_LIST.filter((r) => r.side === side).map((r) => ({ a0: r.doorZ - DOOR_W / 2, a1: r.doorZ + DOOR_W / 2, y0: 0, y1: r.doorH })),
+    ...VAB_EXTRA_OPENINGS[side],
+  ];
+}
+
+/** Side doors of the rooms (personnel doors from the corridors), per room wall. Filled by the entry wing. */
+export const ROOM_SIDE_DOORS: Partial<Record<RoomId, Array<{ wall: 'x0' | 'x1' | 'z0' | 'z1'; a0: number; a1: number; y1: number }>>> = {};

@@ -17,6 +17,8 @@ export interface Lighting {
    */
   setStory(on: boolean): void;
   setVab(k: number): void;
+  /** Story: hemisphere fill of the zone the player is in (the light rig drives it). */
+  setAmbient(intensity: number, sky: THREE.Color): void;
 }
 
 export function setupLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Lighting {
@@ -34,16 +36,18 @@ export function setupLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer)
 
   // warm overhead key light - the single shadow caster
   const key = new THREE.DirectionalLight(0xfff0dc, 2.0);
-  key.position.set(16, 70, 18);
-  key.target.position.set(0, 0, -6);
+  // nearly straight down: the thick side walls cast shadows now, a low angle would shade half the floor
+  key.position.set(7, 80, 9);
+  key.target.position.set(0, 0, 0);
   key.castShadow = true;
   const cam = key.shadow.camera;
-  cam.left = -46;
-  cam.right = 46;
-  cam.top = 58;
-  cam.bottom = -58;
+  // covers the side rooms and the entry wing too: their ceilings must block this light
+  cam.left = -62;
+  cam.right = 62;
+  cam.top = 60;
+  cam.bottom = -78;
   cam.near = 5;
-  cam.far = 130;
+  cam.far = 140;
   key.shadow.bias = -0.0004;
   key.shadow.normalBias = 0.06;
   key.shadow.radius = 3;
@@ -74,13 +78,20 @@ export function setupLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer)
       key.shadow.map = null;
     }
   };
+  const keyDark = new THREE.Color(0x7fd8b4);
+  const keyLit = new THREE.Color(0xfff0dc);
   const setVab = (k: number) => {
     if (!story) return;
-    hemi.intensity = 0.16 + 0.9 * k;
-    hemi.color.setHex(0x9fb4c8);
-    hemi.groundColor.setHex(0x5a5650);
-    key.intensity = 1.15 * k;
-    scene.environmentIntensity = 0.04 + 0.3 * k;
+    // dark: a trace of aurora light through the clerestory windows, so the hall reads as silhouettes
+    key.intensity = 0.035 + 1.15 * k;
+    key.color.copy(keyDark).lerp(keyLit, Math.min(1, k * 3));
+  };
+  const setAmbient = (intensity: number, sky: THREE.Color) => {
+    if (!story) return;
+    hemi.intensity = intensity;
+    hemi.color.copy(sky);
+    hemi.groundColor.copy(sky).multiplyScalar(0.45);
+    scene.environmentIntensity = 0.02 + 0.32 * Math.min(1, intensity);
   };
   const setStory = (on: boolean) => {
     story = on;
@@ -88,8 +99,11 @@ export function setupLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer)
     back.intensity = on ? 0 : 0.35;
     scene.fog = on ? fogNight : fogDay;
     scene.background = on ? new THREE.Color(0x020304) : HORIZON_COLOR.clone();
-    if (on) setVab(0);
-    else {
+    if (on) {
+      setVab(0);
+      hemi.intensity = 0.07;
+    } else {
+      key.color.copy(keyLit);
       hemi.intensity = 1.9;
       hemi.color.setHex(0xe2eeff);
       hemi.groundColor.setHex(0xb0aa9e);
@@ -98,5 +112,5 @@ export function setupLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer)
       applyQuality(quality);
     }
   };
-  return { key, environment, applyQuality, setStory, setVab };
+  return { key, environment, applyQuality, setStory, setVab, setAmbient };
 }

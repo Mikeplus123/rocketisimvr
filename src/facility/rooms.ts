@@ -3,16 +3,19 @@
  * lights, emergency lighting, cart rails and colliders. Purely physical:
  * the story logic (power, carts, pickups) lives in facilityStory.ts.
  *
- * Lights: one non-shadow point light per room (red emergency glow when the
- * circuit is dead, white when powered) and three red emergency lights in the
- * VAB. Emissive strips + bloom do the rest.
+ * No lights are created here: every room is a zone (zones.ts) whose practical
+ * lights are driven by the light rig. This file only builds the fixtures
+ * (emissive panels / strips whose glow follows the zone's power) and thick,
+ * shadow-casting walls.
  */
 import * as THREE from 'three';
 import { GeoBatch, box, cyl, xform } from '../parts/geo';
 import { boxAt, type BoxCollider } from '../world/colliders';
 import { LIB } from '../world/materials';
 import { paintAspect, tileUV, worldMaterial } from '../world/worldMaterials';
-import { DOOR_W, POWER_ROOM, ROOM_LIST, VAB_HALF_W, WORKBENCH, type RoomDef, type RoomId } from './layout';
+import { DOOR_W, POWER_ROOM, ROOM_LIST, ROOM_SIDE_DOORS, SHARED_WALL, VAB_HALF_W, WORKBENCH, type RoomDef, type RoomId } from './layout';
+import { slab, wallSlabs } from '../world/slab';
+import { zoneGlow } from './zones';
 
 export interface Rect {
   minX: number;
@@ -28,7 +31,7 @@ function mat(key: string): THREE.Material {
   let m: THREE.Material | undefined;
   switch (key) {
     case 'emergency': m = std({ color: 0x200000, emissive: 0xff1a0a, emissiveIntensity: 2.6, roughness: 0.6 }); break;
-    case 'exitSign': m = std({ color: 0x002000, emissive: 0x30ff70, emissiveIntensity: 1.8, roughness: 0.6 }); break;
+    case 'exitSign': m = std({ color: 0x002000, emissive: 0x30ff70, emissiveIntensity: 0.9, roughness: 0.6 }); break;
     case 'labWhite': m = LIB().enamelGrime; break;
     case 'bunkerWall': m = LIB().concrete; break;
     case 'genYellow': m = LIB().safetyYellow; break;
@@ -47,6 +50,10 @@ function mat(key: string): THREE.Material {
 function wall(w: number, h: number, x: number, y: number, z: number, dir: '+x' | '-x' | '+z' | '-z'): THREE.BufferGeometry {
   const ry = dir === '+z' ? 0 : dir === '-z' ? Math.PI : dir === '+x' ? Math.PI / 2 : -Math.PI / 2;
   return xform(tileUV(new THREE.PlaneGeometry(w, h), w / 4, h / 4), { ry, x, y, z });
+}
+
+function rawBoxGeo(w: number, h: number, d: number): THREE.BufferGeometry {
+  return new THREE.BoxGeometry(w, h, d);
 }
 
 function floorQuad(w: number, d: number, x: number, z: number, y = 0.006): THREE.BufferGeometry {
@@ -135,9 +142,6 @@ export class FacilityRooms {
   readonly colliders: BoxCollider[] = [];
   readonly doors: Partial<Record<RoomId, SlidingDoor>> = {};
   readonly carts: Partial<Record<RoomId, RailCart>> = {};
-  readonly roomLights: Record<RoomId, THREE.PointLight> = {} as Record<RoomId, THREE.PointLight>;
-  readonly roomPanels: Record<RoomId, THREE.MeshStandardMaterial> = {} as Record<RoomId, THREE.MeshStandardMaterial>;
-  readonly vabEmergency: THREE.PointLight[] = [];
   /** Room interiors (hidden when the player cannot see into the room). */
   readonly interiors: Partial<Record<RoomId, THREE.Group>> = {};
   /** Things the story wires up (generator, panel, battery bank). */
@@ -165,41 +169,42 @@ export class FacilityRooms {
     const wallMat = r.id === 'bunker' ? 'bunkerWall' : r.id === 'lab' ? 'labWhite' : 'wall';
     const floor = r.id === 'lab' ? 'floor' : r.id === 'bunker' ? 'padConcrete' : 'floor';
     b.add(floor, floorQuad(w, d, cx, cz));
-    b.add(wallMat, xform(new THREE.PlaneGeometry(w, d), { rx: Math.PI / 2, x: cx, y: r.h, z: cz }));
-    // far wall + side walls
+    // thick walls + ceiling (shadow casters; `shell` goes into the interior group)
+    const T = 0.15;
+    const shell = new GeoBatch();
+    const side = ROOM_SIDE_DOORS[r.id] ?? [];
+    const ops = (wl: string) => side.filter((o) => o.wall === wl).map((o) => ({ a0: o.a0, a1: o.a1, y0: 0, y1: o.y1 }));
+    shell.add(wallMat, slab(r.x0 - T, r.x1 + T, r.h, r.h + T, r.z0 - T, r.z1 + T));
     const farX = r.side > 0 ? r.x1 : r.x0;
-    b.add(wallMat, wall(d, r.h, farX, r.h / 2, cz, r.side > 0 ? '-x' : '+x'));
-    b.add(wallMat, wall(w, r.h, cx, r.h / 2, r.z0, '+z'));
-    b.add(wallMat, wall(w, r.h, cx, r.h / 2, r.z1, '-z'));
-    // shared wall (room side) with the door gap
-    const sx = r.side * VAB_HALF_W + r.side * 0.05;
-    const inward = r.side > 0 ? '+x' : '-x';
-    const g0 = r.doorZ - DOOR_W / 2;
-    const g1 = r.doorZ + DOOR_W / 2;
-    b.add(wallMat, wall(g0 - r.z0, r.h, sx, r.h / 2, (r.z0 + g0) / 2, inward));
-    b.add(wallMat, wall(r.z1 - g1, r.h, sx, r.h / 2, (g1 + r.z1) / 2, inward));
-    if (r.h > r.doorH) b.add(wallMat, wall(DOOR_W, r.h - r.doorH, sx, (r.doorH + r.h) / 2, r.doorZ, inward));
+    const f0 = r.side > 0 ? r.x1 : r.x0 - T;
+    for (const g of wallSlabs('z', f0, f0 + T, r.z0 - T, r.z1 + T, 0, r.h, ops(r.side > 0 ? 'x1' : 'x0'))) shell.add(wallMat, g);
+    for (const g of wallSlabs('x', r.z0 - T, r.z0, r.x0, r.x1, 0, r.h, ops('z0'))) shell.add(wallMat, g);
+    for (const g of wallSlabs('x', r.z1, r.z1 + T, r.x0, r.x1, 0, r.h, ops('z1'))) shell.add(wallMat, g);
+    // room half of the wall shared with the VAB, with the cargo doorway
+    const sx = r.side * (VAB_HALF_W + SHARED_WALL);
+    const s0 = r.side > 0 ? VAB_HALF_W + T : -VAB_HALF_W - SHARED_WALL;
+    const cargo = [{ a0: r.doorZ - DOOR_W / 2, a1: r.doorZ + DOOR_W / 2, y0: 0, y1: r.doorH }];
+    for (const g of wallSlabs('z', s0, s0 + T, r.z0, r.z1, 0, r.h, cargo)) shell.add(wallMat, g);
     // skirting band
     for (const [z, len] of [[r.z0 + 0.06, w], [r.z1 - 0.06, w]] as const) b.add('wallBase', box(len, 0.9, 0.1), { x: cx, y: 0.45, z });
     b.add('wallBase', box(0.1, 0.9, d), { x: farX - r.side * 0.06, y: 0.45, z: cz });
 
-    // the lit ceiling panels of the room (own material so each room can switch)
-    const panel = new THREE.MeshStandardMaterial({ color: 0x777777, emissive: 0xfff2dd, emissiveIntensity: 0, roughness: 0.6 });
-    this.roomPanels[r.id] = panel;
-    const pg = new GeoBatch();
+    // fixtures: ceiling light housings with panels that glow with the circuit, emergency strip, exit sign
+    const fx = new GeoBatch();
+    const low = r.h < 6;
     for (let i = 0; i < 2; i++) {
       const pz = r.z0 + d * (0.3 + 0.4 * i);
-      pg.add('p', box(Math.min(5, w * 0.4), 0.06, 0.6), { x: cx, y: r.h - 0.05, z: pz });
+      const pw = Math.min(5, w * 0.4);
+      b.add('beamDark', box(pw + 0.3, 0.14, 0.9), { x: cx, y: r.h - 0.08, z: pz });
+      if (!low) for (const dx of [-pw / 2, pw / 2]) b.add('beamDark', cyl(0.02, 0.02, 0.5, 6), { x: cx + dx, y: r.h - 0.25, z: pz });
+      fx.add('panel', rawBoxGeo(pw, 0.05, 0.6), { x: cx, y: r.h - (low ? 0.17 : 0.52), z: pz });
+      if (!low) b.add('beamDark', box(pw + 0.2, 0.08, 0.8), { x: cx, y: r.h - 0.46, z: pz });
     }
-    const panelMesh = pg.build(() => panel, false);
-    this.group.add(panelMesh);
-    const light = new THREE.PointLight(0xff3020, 0, Math.max(w, d) * 1.3, 1.4);
-    light.position.set(cx, r.h - 0.6, cz);
-    this.group.add(light);
-    this.roomLights[r.id] = light;
-    // emergency strip over the inner door and an exit sign
-    b.add('emergency', box(0.06, 0.08, 1.4), { x: sx + r.side * 0.06, y: r.doorH + 0.3, z: r.doorZ });
-    b.add('exitSign', box(0.05, 0.25, 0.6), { x: sx + r.side * 0.06, y: r.doorH + 0.65, z: r.doorZ });
+    fx.add('strip', rawBoxGeo(0.06, 0.08, 1.4), { x: sx - r.side * 0.04, y: r.doorH + 0.3, z: r.doorZ });
+    if (r.id === 'lab') fx.add('window', rawBoxGeo(7, 1.3, 0.06), { x: 39, y: 9.9, z: r.z0 + 0.03 });
+    if (r.id === 'warehouse') fx.add('window', rawBoxGeo(7, 1.3, 0.06), { x: -40, y: 10, z: r.z0 + 0.03 });
+    const fixtures = fx.build((k) => (k === 'panel' ? zoneGlow(r.id, 0xfff2dd, 2.6, 'lit') : k === 'strip' ? zoneGlow(r.id, 0xff1a0a, 3, 'dark') : zoneGlow(r.id, 0x7fe0b4, 1.3, 'always')), false);
+    b.add('exitSign', box(0.05, 0.25, 0.6), { x: sx - r.side * 0.04, y: r.doorH + 0.65, z: r.doorZ });
 
     // walls as colliders (thin boxes just outside the interior)
     const t = 0.3;
@@ -257,7 +262,7 @@ export class FacilityRooms {
 
     this.buildProps(r, b);
     const g = b.build(mat, true);
-    g.traverse((o) => (o.receiveShadow = true));
+    g.add(...shell.build(mat, true).children, ...fixtures.children);
     this.group.add(g);
     this.interiors[r.id] = g;
   }
@@ -390,13 +395,7 @@ export class FacilityRooms {
       for (let z = -42; z <= 42; z += 12) b.add('emergency', box(0.08, 0.1, 2.2), { x: sx * (VAB_HALF_W - 0.25), y: 3.2, z: z + 6 });
     }
     for (let x = -24; x <= 24; x += 12) b.add('emergency', box(2.2, 0.1, 0.08), { x, y: 3.2, z: -47.7 });
-    this.group.add(b.build(mat, false));
-    for (const [x, y, z] of [[-24, 5, -6], [24, 5, 6], [0, 7, 36]] as const) {
-      const l = new THREE.PointLight(0xff2a14, 4, 34, 1.3);
-      l.position.set(x, y, z);
-      this.group.add(l);
-      this.vabEmergency.push(l);
-    }
+    this.group.add(b.build(() => zoneGlow('vab', 0xff1a0a, 2.6, 'always'), false));
   }
 
   private buildWorkbench(): void {
@@ -424,7 +423,9 @@ export class FacilityRooms {
   walkRects(r: number): Rect[] {
     const out: Rect[] = [];
     for (const room of ROOM_LIST) {
-      out.push({ minX: room.x0 + r, maxX: room.x1 - r, minZ: room.z0 + r, maxZ: room.z1 - r });
+      const in0 = room.side > 0 ? SHARED_WALL : 0;
+      const in1 = room.side < 0 ? SHARED_WALL : 0;
+      out.push({ minX: room.x0 + in0 + r, maxX: room.x1 - in1 - r, minZ: room.z0 + r, maxZ: room.z1 - r });
       const door = this.doors[room.id];
       const p = door ? door.passage(r) : {
         minX: room.side * VAB_HALF_W - 1.6, maxX: room.side * VAB_HALF_W + 1.6,

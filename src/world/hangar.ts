@@ -7,16 +7,17 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { GeoBatch, box, cyl, xform } from '../parts/geo';
 import { paintAspect, tileUV, worldMaterial } from './worldMaterials';
-import { DOOR_W, ROOM_LIST } from '../facility/layout';
+import { vabOpenings } from '../facility/layout';
+import { slab, wallSlabs } from './slab';
 
-/** Pieces [z0, z1] of a side wall between the facility doorways. */
+/** Pieces [z0, z1] of a side wall between the floor-level doorways. */
 function sideSegments(side: 1 | -1): Array<[number, number]> {
-  const gaps = ROOM_LIST.filter((r) => r.side === side).map((r) => r.doorZ).sort((a, b) => a - b);
+  const gaps = vabOpenings(side).filter((o) => o.y0 < 0.5).sort((a, b) => a.a0 - b.a0);
   const out: Array<[number, number]> = [];
   let z = -L;
   for (const g of gaps) {
-    out.push([z, g - DOOR_W / 2]);
-    z = g + DOOR_W / 2;
+    out.push([z, g.a0]);
+    z = g.a1;
   }
   out.push([z, L]);
   return out;
@@ -62,25 +63,29 @@ function floorText(b: GeoBatch, text: string, x: number, z: number, heightM: num
   b.add(`paint:${text}|${color}`, floorQuad(heightM * a, heightM, x, z, 0.014));
 }
 
-function buildShell(b: GeoBatch): void {
+/** Height up to which the walls are shadow casters (above it there is only sky behind them). */
+const CAST_H = 14;
+const WALL_T = 0.15;
+
+function buildShell(b: GeoBatch, cast: GeoBatch): void {
   // floor + roof
   b.add('floor', tileUV(floorQuad(W * 2, L * 2, 0, 0, 0), (W * 2) / 6, (L * 2) / 6));
   b.add('roof', xform(wallPlane(W * 2, L * 2), { rx: Math.PI / 2, y: HT }));
-  // walls
-  b.add('wall', xform(wallPlane(W * 2, HT), { y: HT / 2, z: -L }));
+  // walls: thick boxes (the lower part casts shadows for the flashlight and the room lights)
+  cast.add('wall', slab(-W - WALL_T, W + WALL_T, 0, CAST_H, -L - WALL_T, -L));
+  b.add('wall', slab(-W - WALL_T, W + WALL_T, CAST_H, HT, -L - WALL_T, -L));
   for (const side of [-1, 1] as const) {
-    for (const [z0, z1] of sideSegments(side)) {
-      b.add('wall', xform(wallPlane(z1 - z0, HT), { ry: -side * Math.PI / 2, x: side * W, y: HT / 2, z: (z0 + z1) / 2 }));
-    }
-    for (const r of ROOM_LIST.filter((q) => q.side === side)) {
-      b.add('wall', xform(wallPlane(DOOR_W, HT - r.doorH), { ry: -side * Math.PI / 2, x: side * W, y: r.doorH + (HT - r.doorH) / 2, z: r.doorZ }));
-    }
+    const t0 = side > 0 ? W : -W - WALL_T;
+    for (const g of wallSlabs('z', t0, t0 + WALL_T, -L, L, 0, CAST_H, vabOpenings(side))) cast.add('wall', g);
+    b.add('wall', slab(t0, t0 + WALL_T, CAST_H, HT, -L, L));
   }
   const side = W - H.doorWidth / 2;
   for (const sx of [-1, 1]) {
-    b.add('wall', xform(wallPlane(side, HT), { ry: Math.PI, x: sx * (W - side / 2), y: HT / 2, z: L }));
+    const x0 = sx > 0 ? W - side : -W;
+    cast.add('wall', slab(x0, x0 + side, 0, CAST_H, L, L + WALL_T));
+    b.add('wall', slab(x0, x0 + side, CAST_H, HT, L, L + WALL_T));
   }
-  b.add('wall', xform(wallPlane(H.doorWidth, HT - H.doorHeight), { ry: Math.PI, y: H.doorHeight + (HT - H.doorHeight) / 2, z: L }));
+  b.add('wall', slab(-H.doorWidth / 2, H.doorWidth / 2, H.doorHeight, HT, L, L + WALL_T));
   // door frame
   for (const sx of [-1, 1]) b.add('beamDark', xform(box(1.0, H.doorHeight, 1.6), { x: sx * (H.doorWidth / 2 + 0.5), y: H.doorHeight / 2, z: L }));
   b.add('beamDark', xform(box(H.doorWidth + 2, 1.4, 1.6), { y: H.doorHeight + 0.7, z: L }));
@@ -342,6 +347,8 @@ export class HangarDoors {
   private leaves: THREE.Group[] = [];
   /** 0 = building position (gap of CONFIG.world.doorGap), 1 = fully open. */
   open = 0;
+  /** Story: the doors are shut (no power, storm outside) until the rollout. */
+  shut = false;
 
   constructor() {
     const half = H.doorWidth / 2;
@@ -353,8 +360,7 @@ export class HangarDoors {
       for (let i = 0; i <= 4; i++) b.add('beamDark', xform(box(0.5, H.doorHeight, 0.62), { x: -half / 2 + (half * i) / 4, y: H.doorHeight / 2 }));
       for (const y of [0.3, H.doorHeight / 3, (H.doorHeight * 2) / 3, H.doorHeight - 0.3]) b.add('beamDark', xform(box(half, 0.5, 0.62), { y }));
       b.add('hazard', tileUV(xform(box(0.5, H.doorHeight, 0.66), { x: (-sx * half) / 2, y: H.doorHeight / 2 }), 1, 30));
-      const leaf = b.build(worldMaterial, false);
-      leaf.traverse((o) => (o.receiveShadow = true));
+      const leaf = b.build(worldMaterial, true);
       leaf.position.z = L + 1.15;
       this.leaves.push(leaf);
       this.group.add(leaf);
@@ -370,7 +376,8 @@ export class HangarDoors {
   set(open: number): void {
     this.open = Math.min(1, Math.max(0, open));
     const half = H.doorWidth / 2;
-    const gap = CONFIG.world.doorGap + (H.doorWidth - CONFIG.world.doorGap) * this.open;
+    const base = this.shut ? 0 : CONFIG.world.doorGap;
+    const gap = base + (H.doorWidth - base) * this.open;
     this.leaves[0].position.x = -(gap / 2 + half / 2);
     this.leaves[1].position.x = gap / 2 + half / 2;
   }
@@ -386,12 +393,13 @@ export function buildHangar(): Hangar {
   const group = new THREE.Group();
   group.name = 'hangar';
 
-  // big surfaces receive shadows but never cast (the roof would shade everything)
+  // big surfaces receive shadows; only the lower walls cast (the roof would shade everything)
   const shell = new GeoBatch();
-  buildShell(shell);
+  const shellCast = new GeoBatch();
+  buildShell(shell, shellCast);
   const shellGroup = shell.build(worldMaterial, false);
   shellGroup.traverse((o) => (o.receiveShadow = true));
-  group.add(shellGroup);
+  group.add(shellGroup, shellCast.build(worldMaterial, true));
 
   const marks = new GeoBatch();
   buildMarkings(marks);

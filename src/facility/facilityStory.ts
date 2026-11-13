@@ -23,6 +23,7 @@ import { POWER_ROOM, ROOMS, ROOM_LIST, STATUS_BOARD, WORKBENCH, roomAt, type Roo
 import { RailCart } from './rooms';
 import { BATTERIES, FACILITY_NOTES, FUEL_CANS, MODULE_SPOTS, PART_SPAWNS, WORKSTATION, isHeavy, rollDamage } from './scavenge';
 import { MODULES, MODULE_IDS, type ModuleId } from '../flight/cockpit';
+import { ZONES, type Zone } from './zones';
 
 export interface FacilityHost {
   story: StoryDirector;
@@ -60,6 +61,8 @@ export class FacilityStory {
   private surgeTimer = 200;
   private flickerT = 0;
   private vabLevel = 0;
+  /** Smoothed power level 0..1 of every zone (lights, fixtures). */
+  private levels: Record<string, number> = {};
   private vabStart = 0;
   private repairing = 0;
   private repairTarget: string | null = null;
@@ -756,21 +759,19 @@ export class FacilityStory {
       this.h.story.call('firstPower');
     }
 
-    // rooms: white light when powered, red emergency glow when not
+    // zone power levels with a fluorescent start-up flicker; the light rig reads them
     const rooms = this.h.world.rooms;
+    this.levels.vab = this.vabLevel;
+    for (const z of ZONES) {
+      if (z.id === 'vab') continue;
+      const on = this.zoneOn(z);
+      let want = on ? 1 : 0;
+      if (on && this.flicker > 0 && Math.random() < 0.3) want = 0.2;
+      const cur = this.levels[z.id] ?? 0;
+      this.levels[z.id] = cur + (want - cur) * Math.min(1, dt * (want > cur ? 14 : 9));
+    }
     for (const r of ROOM_LIST) {
       const on = r.circuit ? P.powered(r.circuit) : P.live && P.running;
-      const light = rooms.roomLights[r.id];
-      const fl = on && this.flicker > 0 && Math.random() < 0.3 ? 0.2 : 1;
-      if (on) {
-        light.color.setHex(0xfff0dc);
-        light.intensity = 26 * fl;
-        rooms.roomPanels[r.id].emissiveIntensity = 2.4 * fl;
-      } else {
-        light.color.setHex(0xff2a14);
-        light.intensity = 2.2 + 0.8 * Math.sin(time * 2 + r.doorZ);
-        rooms.roomPanels[r.id].emissiveIntensity = 0;
-      }
       const door = rooms.doors[r.id];
       if (door) {
         // the door motor needs power; without it the door stays where it is
@@ -779,7 +780,7 @@ export class FacilityStory {
         door.setLamp(on ? this.lampGreen : this.lampRed);
       }
     }
-    for (const [i, l] of rooms.vabEmergency.entries()) l.intensity = (vabOn ? 1.2 : 3.4) * (0.75 + 0.25 * Math.sin(time * 1.8 + i * 2.1));
+    this.h.world.updateLights(dt, time, this.h.playerPos(), (z) => this.levels[z.id] ?? 0);
 
     // panel levers + lamps
     for (const c of CONFIG.power.circuits) {
@@ -843,6 +844,14 @@ export class FacilityStory {
       this.drawBoard(s);
       this.drawPanelScreen();
     }
+  }
+
+  /** Is this zone's lighting circuit live? */
+  private zoneOn(z: Zone): boolean {
+    const P = this.power;
+    if (z.power === 'none') return false;
+    if (z.power === 'gen') return P.live && P.running;
+    return P.powered(z.power);
   }
 
   private lampGreenMat: THREE.Material | null = null;

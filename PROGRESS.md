@@ -16,6 +16,22 @@ The game is being pivoted into a story-driven survival / horror rocket game. The
 | 5 Cockpit + first-person flight | DONE (core) |
 | 6 Acts + endings | next |
 
+### Session "playtest fixes" – checklist
+Previous "overhaul" phases: nothing of it is in the repo or in this file (no viewmodels, no 4-slot
+inventory, no CameraRig) - treated as NOT done and rebuilt here where this session needs it.
+- [x] Phase 1 – lighting. three r187 = physical units. Why it leaked: walls were single planes (never in a shadow map),
+  room lights were unshadowed point lights and ONE hemisphere light brightened every room at once. Now: `world/slab.ts`
+  thick wall boxes everywhere (VAB walls cast up to 14 m), `facility/zones.ts` = every room is a zone with ambient, tint and
+  practical lights, `world/lightRig.ts` = fixed pool (2 shadowed key spots + 6 floor-aimed accents) given only to the player's
+  zone and zones behind an open doorway; ambient follows the player's zone. `story/flashlight.ts`: 1200 cd, 25 deg, decay 2,
+  shadow 0.1-35 m, near-field dimming (`FLASH.eMax`), warm bounce light from an analytic beam probe (`World.beam`, `FieldWorld.beam`).
+  Field albedos raised (asphalt mid-dark grey), fill lowered. New hero car `kit/car.ts` (hollow shell, full interior).
+  Verified: `GPU=1 node scripts/shot.mjs scripts/scenes/lighting.mjs` -> L1 dark lab, L2 lit lab behind a wall, L3 car interior, L4 lab powered.
+- [ ] Phase 2 – movement: one CameraRig, mass feel, viewmodels + 4-slot inventory
+- [ ] Phase 3 – hero models: workbench, cockpit workstation + modules, install animation, car, keycard, placement
+- [ ] Phase 4 – story: docs/STORY.md, rewritten radio lines + priority queue, dramatic opening
+- [ ] Phase 5 – facility: entry wing (checkpoint, lobby, rooms, service hallway, control room reveal), side corridors
+
 ### Session "kit / launch / cockpit" – checklist
 - [x] Part 1 – one model kit: style guide, material library, trim sheet, kit models, `?gallery`
 - [x] Part 2 – launch sequence: rollout cutscene, boarding, countdown, ignition, ascent, plume

@@ -19,6 +19,32 @@ import { buildTerminal } from './terminal';
 import { SurfaceProbe } from './surfaces';
 import type { WalkWorld } from '../player/controller';
 import type { Surface } from '../core/storyAudio';
+import { LightRig } from './lightRig';
+import { ZONES, zoneAt, zoneById, type Zone } from '../facility/zones';
+import { DOOR_W, ROOM_LIST, VAB_HALF_W } from '../facility/layout';
+
+/** A doorway between two zones: lights and the flashlight bounce pass through it while it is open. */
+export interface Portal {
+  a: string;
+  b: string;
+  /** 'z' = the wall runs along z (constant x = at), 'x' = runs along x (constant z = at). */
+  axis: 'x' | 'z';
+  at: number;
+  c0: number;
+  c1: number;
+  y0: number;
+  y1: number;
+  open: () => number;
+}
+
+/** What the flashlight beam hits (analytic: zone boxes + colliders, no mesh raycast). */
+export interface BeamHit {
+  dist: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  color: number;
+}
 
 export class World implements WalkWorld {
   readonly surfaces = new SurfaceProbe();
@@ -29,6 +55,8 @@ export class World implements WalkWorld {
   readonly mount: THREE.Group;
   readonly launchConsole: LaunchConsole;
   readonly rooms: FacilityRooms;
+  readonly rig: LightRig;
+  readonly portals: Portal[] = [];
   private colliders: BoxCollider[] = [];
   /** Story-only props (crane booth, status board, cart consoles). */
   private storyColliders: BoxCollider[] = [];
@@ -49,8 +77,16 @@ export class World implements WalkWorld {
     this.aurora = buildAuroraSky(0.8);
     this.aurora.mesh.visible = false;
     scene.add(this.aurora.mesh);
+    this.rig = new LightRig(scene);
     this.rooms = new FacilityRooms();
     scene.add(this.rooms.group);
+    for (const r of ROOM_LIST) {
+      const door = this.rooms.doors[r.id];
+      this.portals.push({
+        a: 'vab', b: r.id, axis: 'z', at: r.side * VAB_HALF_W, c0: r.doorZ - DOOR_W / 2, c1: r.doorZ + DOOR_W / 2, y0: 0, y1: r.doorH,
+        open: () => (door ? door.open : 0.28),
+      });
+    }
     this.colliders.push(...this.rooms.colliders, ...sideWallColliders());
     for (const m of this.rooms.metalMeshes) this.surfaces.tag(m, 'metal');
     for (const c of Object.values(this.rooms.carts)) this.surfaces.tag(c!.group, 'metal');
@@ -103,18 +139,14 @@ export class World implements WalkWorld {
     this.lighting.setStory(on);
     (this.envGroup.children[0] as THREE.Object3D).visible = !on;
     this.aurora.mesh.visible = on;
-    for (const l of this.rooms.vabEmergency) l.intensity = on ? 4 : 0;
+    this.rig.setActive(on);
+    this.doors.shut = on;
+    this.doors.set(0);
     const lamp = materials().lampGlow as THREE.MeshStandardMaterial;
     lamp.emissiveIntensity = on ? 0 : 3.2;
     const win = worldMaterialRef('window');
     win.emissiveIntensity = on ? 0.05 : 1.25;
-    if (!on) {
-      for (const id of Object.keys(this.rooms.roomLights) as Array<keyof FacilityRooms['roomLights']>) {
-        this.rooms.roomLights[id].intensity = 0;
-        this.rooms.roomPanels[id].emissiveIntensity = 0;
-      }
-      for (const d of Object.values(this.rooms.doors)) d!.target = 0;
-    }
+    if (!on) for (const d of Object.values(this.rooms.doors)) d!.target = 0;
   }
 
   get storyMode(): boolean {
@@ -126,6 +158,110 @@ export class World implements WalkWorld {
     this.lighting.setVab(k);
     const lamp = materials().lampGlow as THREE.MeshStandardMaterial;
     lamp.emissiveIntensity = 3.2 * k;
+  }
+
+  /** Zone of a point (the VAB when in doubt). */
+  zoneOf(p: { x: number; y: number; z: number }): Zone {
+    return zoneAt(p.x, p.z, p.y) ?? ZONES[0];
+  }
+
+  /** The player's zone first, then every zone behind an open doorway of it. */
+  visibleZones(own: Zone): Zone[] {
+    const out = [own];
+    for (const pt of this.portals) {
+      if (pt.a !== own.id && pt.b !== own.id) continue;
+      if (pt.open() < 0.03) continue;
+      const other = zoneById(pt.a === own.id ? pt.b : pt.a);
+      if (other && !out.includes(other)) out.push(other);
+    }
+    return out;
+  }
+
+  /** Story lights: assigns the pooled lights and the ambient fill for where the player is. */
+  updateLights(dt: number, time: number, p: THREE.Vector3, lit: (z: Zone) => number): void {
+    const own = this.zoneOf(p);
+    this.rig.update(dt, time, p, own, this.visibleZones(own), lit);
+    this.lighting.setAmbient(this.rig.ambient.intensity, this.rig.ambient.sky);
+  }
+
+  /**
+   * What a ray hits, for the flashlight bounce and its near-field dimming:
+   * floor / ceiling / walls of the zone (continuing through open doorways) and box colliders.
+   */
+  beam(o: THREE.Vector3, d: THREE.Vector3, max = 40): BeamHit | null {
+    let zone = this.zoneOf({ x: o.x, y: o.y - 1, z: o.z });
+    let ox = o.x;
+    let oy = o.y;
+    let oz = o.z;
+    let travelled = 0;
+    for (let hop = 0; hop < 4; hop++) {
+      let t = max - travelled;
+      let nx = 0;
+      let ny = 0;
+      let nz = 0;
+      let color = zone.tint;
+      let wall = '';
+      const tryT = (tt: number, x: number, y: number, z: number, c: number, w: string) => {
+        if (tt > 0.001 && tt < t) {
+          t = tt;
+          nx = x;
+          ny = y;
+          nz = z;
+          color = c;
+          wall = w;
+        }
+      };
+      if (d.y < -1e-4) tryT((zone.y0 - oy) / d.y, 0, 1, 0, 0x6a6c6e, '');
+      if (d.y > 1e-4) tryT((zone.y0 + zone.h - oy) / d.y, 0, -1, 0, zone.tint, '');
+      if (d.x < -1e-4) tryT((zone.x0 - ox) / d.x, 1, 0, 0, zone.tint, 'x');
+      if (d.x > 1e-4) tryT((zone.x1 - ox) / d.x, -1, 0, 0, zone.tint, 'x');
+      if (d.z < -1e-4) tryT((zone.z0 - oz) / d.z, 0, 0, 1, zone.tint, 'z');
+      if (d.z > 1e-4) tryT((zone.z1 - oz) / d.z, 0, 0, -1, zone.tint, 'z');
+      // props
+      const top = zone.y0 + zone.h;
+      const lists = this.story ? [this.colliders, this.storyColliders] : [this.colliders];
+      for (const list of lists) {
+        for (const c of list) {
+          const y1 = Math.min(c.maxY ?? top, top);
+          const hit = rayBox(ox, oy, oz, d, c.minX, c.minY ?? 0, c.minZ, c.maxX, y1, c.maxZ);
+          if (hit && hit.t < t) {
+            t = hit.t;
+            nx = hit.nx;
+            ny = hit.ny;
+            nz = hit.nz;
+            color = 0x7a7d80;
+            wall = '';
+          }
+        }
+      }
+      if (t >= max - travelled) return null;
+      const hx = ox + d.x * t;
+      const hy = oy + d.y * t;
+      const hz = oz + d.z * t;
+      if (wall) {
+        // through an open doorway? continue in the next zone
+        const w = wall;
+        const id = zone.id;
+        const pt = this.portals.find((q) => {
+          if (q.a !== id && q.b !== id) return false;
+          if (q.open() < 0.5) return false;
+          const along = q.axis === 'z' ? hz : hx;
+          const across = q.axis === 'z' ? hx : hz;
+          return (w === 'x') === (q.axis === 'z') && Math.abs(across - q.at) < 0.8 && along > q.c0 && along < q.c1 && hy > q.y0 && hy < q.y1;
+        });
+        const next = pt ? zoneById(pt.a === id ? pt.b : pt.a) : undefined;
+        if (next) {
+          travelled += t + 0.7;
+          ox = hx + d.x * 0.7;
+          oy = hy + d.y * 0.7;
+          oz = hz + d.z * 0.7;
+          zone = next;
+          continue;
+        }
+      }
+      return { dist: travelled + t, nx, ny, nz, color };
+    }
+    return null;
   }
 
   groundAt(x: number, z: number, feetY: number): number {
@@ -181,9 +317,10 @@ export class World implements WalkWorld {
     const half = CONFIG.world.doorGap / 2 - 0.9;
     const rects: Rect[] = [
       { minX: -H.halfWidth + 0.7, maxX: H.halfWidth - 0.7, minZ: -H.halfLength + 0.7, maxZ: H.halfLength - 0.7 },
-      { minX: -half, maxX: half, minZ: H.halfLength - 2, maxZ: H.halfLength + 5 },
       ...this.rooms.walkRects(r),
     ];
+    // sandbox: the big doors stand open
+    if (!this.story) rects.push({ minX: -half, maxX: half, minZ: H.halfLength - 2, maxZ: H.halfLength + 5 });
     clampToRects(p, rects);
   }
 
@@ -240,4 +377,41 @@ function clampToRects(p: { x: number; z: number }, rects: Rect[]): void {
 
 function worldMaterialRef(key: string): THREE.MeshStandardMaterial {
   return worldMaterial(key) as THREE.MeshStandardMaterial;
+}
+
+/** Ray against an axis-aligned box (slab test). Returns the entry distance and face normal. */
+function rayBox(
+  ox: number, oy: number, oz: number, d: THREE.Vector3,
+  x0: number, y0: number, z0: number, x1: number, y1: number, z1: number,
+): { t: number; nx: number; ny: number; nz: number } | null {
+  let tmin = -Infinity;
+  let tmax = Infinity;
+  let axis = 0;
+  let sign = 0;
+  const o = [ox, oy, oz];
+  const dir = [d.x, d.y, d.z];
+  const lo = [x0, y0, z0];
+  const hi = [x1, y1, z1];
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(dir[i]) < 1e-6) {
+      if (o[i] < lo[i] || o[i] > hi[i]) return null;
+      continue;
+    }
+    let t1 = (lo[i] - o[i]) / dir[i];
+    let t2 = (hi[i] - o[i]) / dir[i];
+    let s = -1;
+    if (t1 > t2) {
+      [t1, t2] = [t2, t1];
+      s = 1;
+    }
+    if (t1 > tmin) {
+      tmin = t1;
+      axis = i;
+      sign = s;
+    }
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+  if (tmin <= 0.001) return null;
+  return { t: tmin, nx: axis === 0 ? sign : 0, ny: axis === 1 ? sign : 0, nz: axis === 2 ? sign : 0 };
 }

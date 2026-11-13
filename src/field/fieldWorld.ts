@@ -20,6 +20,7 @@ import type { WalkWorld } from '../player/controller';
 import { boxAt, resolveBox, resolveCircle, type BoxCollider, type CircleCollider } from '../world/colliders';
 import { paintAspect, worldMaterial } from '../world/worldMaterials';
 import { car } from '../kit/props';
+import { crashedSedan, type Sedan } from '../kit/car';
 import { buildAuroraSky, NIGHT_HORIZON, type AuroraSky } from './aurora';
 import type { StoryDirector } from '../story/storyDirector';
 
@@ -63,12 +64,12 @@ function speckle(c: CanvasRenderingContext2D, s: number, base: string, colors: s
 function fieldMats(): Record<string, THREE.Material> {
   if (mats) return mats;
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
-  const grass = tex((c, s) => speckle(c, s, '#2c3226', ['#3b4330', '#23281d', '#4a4a35', '#1c2017', '#55503a'], 9000, 3, 4), 512);
+  const grass = tex((c, s) => speckle(c, s, '#59634a', ['#6b7655', '#4a533c', '#7c7a58', '#3d4532', '#8a8262'], 9000, 3, 4), 512);
   grass.repeat.set(60, 60);
   const asphalt = tex((c, s) => {
-    speckle(c, s, '#2b2c2e', ['#38393b', '#202123', '#454547', '#1a1a1b'], 14000, 9, 2);
+    speckle(c, s, '#6a6b6e', ['#7a7b7e', '#58595c', '#868789', '#4c4d50'], 14000, 9, 2);
     const r = rng(4);
-    c.strokeStyle = 'rgba(10,10,10,0.6)';
+    c.strokeStyle = 'rgba(30,30,32,0.7)';
     c.lineWidth = 1.5;
     for (let i = 0; i < 9; i++) {
       c.beginPath();
@@ -84,7 +85,7 @@ function fieldMats(): Record<string, THREE.Material> {
     }
   }, 512);
   asphalt.repeat.set(1, 26);
-  const gravel = tex((c, s) => speckle(c, s, '#4a4740', ['#615c52', '#36332e', '#77716a', '#2a2824'], 16000, 5, 3), 256);
+  const gravel = tex((c, s) => speckle(c, s, '#7c776c', ['#918a7c', '#625d54', '#a39c92', '#524e46'], 16000, 5, 3), 256);
   gravel.repeat.set(1, 70);
   const fence = tex((c, s) => {
     c.clearRect(0, 0, s, s);
@@ -101,10 +102,10 @@ function fieldMats(): Record<string, THREE.Material> {
   }, 256);
   fence.repeat.set(1, 1);
   mats = {
-    grass: std({ map: grass, color: 0x9aa088, roughness: 1, metalness: 0 }),
-    asphalt: std({ map: asphalt, color: 0xa0a0a0, roughness: 0.92, metalness: 0 }),
-    gravel: std({ map: gravel, color: 0xa8a8a8, roughness: 1, metalness: 0 }),
-    paintLine: std({ color: 0x8c8a78, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    grass: std({ map: grass, color: 0xffffff, roughness: 1, metalness: 0 }),
+    asphalt: std({ map: asphalt, color: 0xffffff, roughness: 0.92, metalness: 0 }),
+    gravel: std({ map: gravel, color: 0xffffff, roughness: 1, metalness: 0 }),
+    paintLine: std({ color: 0xd8d4c0, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     carRed: std({ color: 0x6a302a, roughness: 0.5, metalness: 0.15 }),
     carGrey: std({ color: 0x5f6368, roughness: 0.5, metalness: 0.15 }),
     carWhite: std({ color: 0x9a9c98, roughness: 0.55, metalness: 0.1 }),
@@ -135,7 +136,7 @@ function fieldMats(): Record<string, THREE.Material> {
     flashBody: std({ color: 0x1a1a1a, roughness: 0.4, metalness: 0.6 }),
     flashLens: std({ color: 0xffffff, emissive: 0xfff0d0, emissiveIntensity: 3 }),
     tree: std({ color: 0x1a1714, roughness: 1 }),
-    tuft: std({ color: 0x3a4229, roughness: 1, side: THREE.DoubleSide }),
+    tuft: std({ color: 0x6f7c50, roughness: 1, side: THREE.DoubleSide }),
     vabWall: new THREE.MeshBasicMaterial({ color: 0x020304, fog: false }),
   };
   return mats;
@@ -210,6 +211,8 @@ export class FieldWorld implements WalkWorld {
   private entered = false;
   private radioCrackle = 0;
   private tmp = new THREE.Vector3();
+  /** The player's crashed car (hero model). */
+  sedan!: Sedan;
 
   constructor(camera: THREE.Camera, private host: FieldHost) {
     this.interaction = new InteractionSystem(camera);
@@ -220,11 +223,12 @@ export class FieldWorld implements WalkWorld {
     sc.add(this.sky.mesh);
 
     // light: the aurora and what is left of the dusk (no shadows)
-    sc.add(new THREE.HemisphereLight(0x6a9a90, 0x2a2620, 2.4));
-    const fill = new THREE.DirectionalLight(0x86c8a8, 0.9);
+    // (surfaces have real albedos now, so the fill is low and the flashlight makes a strong pool)
+    sc.add(new THREE.HemisphereLight(0x6a9a90, 0x2a2620, 0.5));
+    const fill = new THREE.DirectionalLight(0x86c8a8, 0.22);
     fill.position.set(-20, 40, -60);
     sc.add(fill);
-    const dusk = new THREE.DirectionalLight(0xa0583a, 0.45);
+    const dusk = new THREE.DirectionalLight(0xa0583a, 0.12);
     dusk.position.set(-80, 6, 30);
     sc.add(dusk);
 
@@ -347,7 +351,8 @@ export class FieldWorld implements WalkWorld {
   private buildVehicles(): void {
     const sc = this.scene;
     // the car the player woke up next to: passenger door open
-    const c1 = car('grayGrime', 1.05, true);
+    this.sedan = crashedSedan(1.05);
+    const c1 = this.sedan.group;
     c1.position.set(5.1, 0, 8.2);
     c1.rotation.y = 0.18;
     sc.add(c1);
@@ -700,6 +705,46 @@ export class FieldWorld implements WalkWorld {
     if (!s.flags.keycard) return 'Search the car';
     if (!s.flags.gateOpen) return 'Follow the road to the facility lights';
     return 'Enter the facility';
+  }
+
+  /** Flashlight beam probe: the ground and the box colliders (cars, booth). */
+  beam(o: THREE.Vector3, d: THREE.Vector3, max: number): { dist: number; nx: number; ny: number; nz: number; color: number } | null {
+    let t = max;
+    let nx = 0;
+    let ny = 1;
+    let nz = 0;
+    let color = 0;
+    if (d.y < -1e-4) {
+      const tg = -o.y / d.y;
+      if (tg < t) {
+        t = tg;
+        const ax = Math.abs(o.x + d.x * tg);
+        color = ax < 4 ? 0x5a5b5e : ax < 5.6 ? 0x6a665e : 0x4a5238;
+      }
+    }
+    for (const c of this.colliders) {
+      const h = c.maxY ?? 1.5;
+      // inside something (sitting in the car): the beam lands on the cabin right in front
+      if (o.x > c.minX && o.x < c.maxX && o.z > c.minZ && o.z < c.maxZ && o.y < h) return { dist: 0.9, nx: -d.x, ny: 0.3, nz: -d.z, color: 0x4a4038 };
+      // entry through the side faces only (good enough for a soft fill light)
+      for (const [axis, plane, s] of [['x', c.minX, -1], ['x', c.maxX, 1], ['z', c.minZ, -1], ['z', c.maxZ, 1]] as const) {
+        const dd = axis === 'x' ? d.x : d.z;
+        if (dd * s >= 0) continue;
+        const tt = (plane - (axis === 'x' ? o.x : o.z)) / dd;
+        if (tt <= 0.01 || tt >= t) continue;
+        const y = o.y + d.y * tt;
+        const q = axis === 'x' ? o.z + d.z * tt : o.x + d.x * tt;
+        const q0 = axis === 'x' ? c.minZ : c.minX;
+        const q1 = axis === 'x' ? c.maxZ : c.maxX;
+        if (y < 0 || y > h || q < q0 || q > q1) continue;
+        t = tt;
+        nx = axis === 'x' ? s : 0;
+        ny = 0;
+        nz = axis === 'z' ? s : 0;
+        color = 0x8a8d90;
+      }
+    }
+    return t < max ? { dist: t, nx, ny, nz, color } : null;
   }
 
   // ------------------------------------------------------------ WalkWorld

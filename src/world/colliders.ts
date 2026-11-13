@@ -7,6 +7,8 @@ export interface BoxCollider {
   maxZ: number;
   /** Only blocks while the player's feet are below this height. */
   maxY?: number;
+  /** Upper floors: only blocks while the player's feet are at or above this height. */
+  minY?: number;
 }
 
 export interface CircleCollider {
