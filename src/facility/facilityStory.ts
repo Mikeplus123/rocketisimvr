@@ -24,6 +24,7 @@ import { RailCart } from './rooms';
 import { BATTERIES, FACILITY_NOTES, FUEL_CANS, MODULE_SPOTS, PART_SPAWNS, WORKSTATION, isHeavy, rollDamage } from './scavenge';
 import { MODULES, MODULE_IDS, type ModuleId } from '../flight/cockpit';
 import { ZONES, type Zone } from './zones';
+import type { Inventory } from '../player/inventory';
 
 export interface FacilityHost {
   story: StoryDirector;
@@ -32,6 +33,7 @@ export interface FacilityHost {
   views: PartViews;
   interaction: InteractionSystem;
   camera: THREE.PerspectiveCamera;
+  inventory: Inventory;
   playerPos(): THREE.Vector3;
 }
 
@@ -56,8 +58,6 @@ export class FacilityStory {
   private panelScreen: { tex: THREE.CanvasTexture; ctx: CanvasRenderingContext2D };
   private boardTimer = 0;
   private items = new Map<string, THREE.Object3D>();
-  private carrying: THREE.Object3D | null = null;
-  private carryId: string | null = null;
   private surgeTimer = 200;
   private flickerT = 0;
   private vabLevel = 0;
@@ -123,7 +123,7 @@ export class FacilityStory {
       const unused = id.startsWith('can:') && FUEL_CANS.findIndex((c) => c.id === id) >= cans;
       obj.visible = !!s && !s.taken.includes(id) && !unused;
     }
-    this.dropCarry(false);
+    this.returnItems();
     this.surgeTimer = this.nextSurge();
     this.vabLevel = 0;
     for (const d of Object.values(this.h.world.rooms.doors)) {
@@ -432,13 +432,14 @@ export class FacilityStory {
       body.castShadow = true;
       g.position.set(c.x, c.y, c.z);
       g.rotation.y = c.x * 0.7;
+      g.userData.home = { x: c.x, y: c.y, z: c.z, ry: c.x * 0.7 };
       this.group.add(g);
       this.items.set(c.id, g);
       this.addInteractable(g, {
         range: 2.6,
-        label: () => (this.carryId ? 'Hands full' : `[E] Pick up the fuel can (${CONFIG.story.fuelCanLitres} L)`),
+        label: () => (this.h.inventory.full ? 'Hands full (Q drops the item in hand)' : `[E] Pick up the fuel can (${CONFIG.story.fuelCanLitres} L)`),
         onInteract: () => {
-          if (this.carryId || !g.visible) return;
+          if (!g.visible) return;
           this.carry(c.id, g);
         },
       });
@@ -526,15 +527,15 @@ export class FacilityStory {
       g.add(hit);
       g.position.set(m.x, m.y, m.z);
       g.rotation.y = m.x * 0.4;
+      g.userData.home = { x: m.x, y: m.y, z: m.z, ry: m.x * 0.4 };
       this.group.add(g);
       this.items.set(m.id, g);
       this.addInteractable(g, {
         range: 2.8,
-        label: () => (this.carryId ? 'Hands full' : `[E] Pick up: ${MODULES[id].name} (cockpit module${MODULES[id].required ? ', required' : ''})`),
+        label: () => (this.h.inventory.full ? 'Hands full (Q drops the item in hand)' : `[E] Pick up: ${MODULES[id].name} (cockpit module${MODULES[id].required ? ', required' : ''})`),
         onInteract: () => {
-          if (this.carryId || !g.visible) return;
-          this.carry(m.id, g);
-          this.h.story.call('moduleFound');
+          if (!g.visible) return;
+          if (this.carry(m.id, g)) this.h.story.call('moduleFound');
         },
       });
     }
@@ -589,28 +590,39 @@ export class FacilityStory {
   }
 
   // ------------------------------------------------------------ carrying (fuel cans, modules)
-  private carry(id: string, obj: THREE.Object3D): void {
-    this.carryId = id;
-    this.carrying = obj;
+  /** The can / module in the player's hand (null when the hand holds something else). */
+  private get carryId(): string | null {
+    const h = this.h.inventory.held;
+    return h && (h.startsWith('can:') || h.startsWith('mod:')) ? h : null;
+  }
+
+  /** Into the inventory: the world object disappears, the viewmodel shows it in the hand. */
+  private carry(id: string, obj: THREE.Object3D): boolean {
+    if (!this.h.inventory.add(id)) {
+      this.h.story.say({ who: 'self', text: 'My hands are full.' });
+      return false;
+    }
     storyAudio.pickup();
-    this.h.camera.add(obj);
-    obj.position.set(0.32, -0.42, -0.62);
-    obj.rotation.set(0.1, -0.4, 0);
-    if (id.startsWith('mod:')) obj.scale.setScalar(0.55);
+    obj.visible = false;
+    return true;
   }
 
   get hands(): string | null {
     return this.carryId;
   }
 
-  /** Drop the carried can at the feet (or consume it when poured). */
+  /** Model for the viewmodel (modules are shown as themselves). */
+  viewModel(id: string): THREE.Object3D | null {
+    return this.items.get(id) ?? null;
+  }
+
+  /** Drop the item in hand at the feet (or consume it when poured / installed). */
   dropCarry(consumed: boolean): void {
-    const obj = this.carrying;
     const id = this.carryId;
+    const obj = id ? this.items.get(id) : null;
     if (!obj || !id) return;
-    this.carrying = null;
-    this.carryId = null;
-    this.group.attach(obj);
+    this.h.inventory.remove(id);
+    this.group.add(obj);
     obj.scale.setScalar(1);
     if (consumed) {
       obj.visible = false;
@@ -618,9 +630,26 @@ export class FacilityStory {
       return;
     }
     const p = this.h.playerPos();
-    obj.position.set(p.x + 0.4, p.y, p.z + 0.4);
-    obj.rotation.set(0, 0.3, 0);
+    const yaw = this.h.camera.rotation.y;
+    obj.position.set(p.x - Math.sin(yaw) * 0.7, p.y, p.z - Math.cos(yaw) * 0.7);
+    obj.rotation.set(0, yaw + 0.3, 0);
+    obj.visible = true;
     audio.drop(0.1);
+  }
+
+  /** New game / load: every carried item goes back to where it lies in the world. */
+  private returnItems(): void {
+    for (const [id, obj] of this.items) {
+      if (!id.startsWith('can:') && !id.startsWith('mod:')) continue;
+      this.h.inventory.remove(id);
+      const home = obj.userData.home as { x: number; y: number; z: number; ry: number } | undefined;
+      if (obj.parent !== this.group) this.group.add(obj);
+      obj.scale.setScalar(1);
+      if (home) {
+        obj.position.set(home.x, home.y, home.z);
+        obj.rotation.set(0, home.ry, 0);
+      }
+    }
   }
 
   // ------------------------------------------------------------ heavy parts + carts
@@ -633,7 +662,6 @@ export class FacilityStory {
     const item = s.items[uid];
     if (!item) return null;
     if (item.found === false) item.found = true;
-    if (this.carryId) return { label: 'Hands full' };
     const def = getDef(item.defId);
     const dmg = item.damage ? `  (damaged ${Math.round(item.damage * 100)} %)` : '';
     if (!isHeavy(def)) return item.damage ? { label: `${def.name}${dmg} - [E] Pick up`, act: () => this.h.life.pickUp(uid) && this.pickedUp(uid) } : null;
@@ -994,7 +1022,7 @@ export class FacilityStory {
   setActive(on: boolean): void {
     this.group.visible = on;
     if (!on) {
-      this.dropCarry(false);
+      this.returnItems();
       this.power = new PowerSystem('normal');
     }
   }

@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import {
-  BloomEffect, EffectComposer, EffectPass, RenderPass, SMAAEffect, SMAAPreset,
+  BloomEffect, ClearPass, EffectComposer, EffectPass, RenderPass, SMAAEffect, SMAAPreset,
   ToneMappingEffect, ToneMappingMode, VignetteEffect,
 } from 'postprocessing';
 import { CONFIG, type Quality } from '../config';
@@ -19,6 +19,11 @@ export class RenderSystem {
   private composer: EffectComposer | null = null;
   private quality: Quality = 'medium';
   private qualityListeners: Array<(q: Quality) => void> = [];
+  /** Held-item overlay (own scene + camera, drawn over the world after a depth clear). */
+  private overlay: { scene: THREE.Scene; camera: THREE.PerspectiveCamera } | null = null;
+  private overlayPasses: Array<{ enabled: boolean }> = [];
+  private overlayPass: RenderPass | null = null;
+  overlayOn = false;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -67,6 +72,18 @@ export class RenderSystem {
       this.renderer.toneMapping = THREE.NoToneMapping;
       const composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType });
       composer.addPass(new RenderPass(this.viewScene, this.viewCamera));
+      this.overlayPasses = [];
+      if (this.overlay) {
+        const clear = new ClearPass(false, true, false);
+        const pass = new RenderPass(this.overlay.scene, this.overlay.camera);
+        pass.clear = false;
+        pass.ignoreBackground = true;
+        pass.skipShadowMapUpdate = true;
+        composer.addPass(clear);
+        composer.addPass(pass);
+        this.overlayPasses = [clear, pass];
+        this.overlayPass = pass;
+      }
       const b = CONFIG.graphics.bloom;
       const bloom = new BloomEffect({
         intensity: b.intensity,
@@ -102,6 +119,10 @@ export class RenderSystem {
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.composer?.setSize(w, h);
+    if (this.overlay) {
+      this.overlay.camera.aspect = w / Math.max(1, h);
+      this.overlay.camera.updateProjectionMatrix();
+    }
     for (const cam of this.viewCamera === this.camera ? [this.camera] : [this.camera, this.viewCamera]) {
       cam.aspect = w / Math.max(1, h);
       cam.updateProjectionMatrix();
@@ -120,7 +141,17 @@ export class RenderSystem {
     if (this.composer) {
       this.composer.setMainScene(sc);
       this.composer.setMainCamera(cam);
+      // the composer hands the main scene to every pass: give the overlay pass its own back
+      if (this.overlayPass && this.overlay) {
+        this.overlayPass.mainScene = this.overlay.scene;
+        this.overlayPass.mainCamera = this.overlay.camera;
+      }
     }
+  }
+
+  /** Registers the viewmodel overlay (before applyQuality builds the effect chain). */
+  setOverlay(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    this.overlay = { scene, camera };
   }
 
   get postEnabled(): boolean {
@@ -129,7 +160,17 @@ export class RenderSystem {
 
   render(dt: number): void {
     this.renderer.info.reset();
+    const ov = this.overlayOn && !!this.overlay;
+    for (const p of this.overlayPasses) p.enabled = ov;
     if (this.composer) this.composer.render(dt);
-    else this.renderer.render(this.viewScene, this.viewCamera);
+    else {
+      this.renderer.render(this.viewScene, this.viewCamera);
+      if (ov && this.overlay) {
+        this.renderer.autoClear = false;
+        this.renderer.clearDepth();
+        this.renderer.render(this.overlay.scene, this.overlay.camera);
+        this.renderer.autoClear = true;
+      }
+    }
   }
 }

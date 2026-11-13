@@ -35,6 +35,9 @@ import { renderPartIcons } from './parts/icons';
 import { warmUpParts } from './parts/partFactory';
 import { PlayerController } from './player/controller';
 import { InteractionSystem } from './player/interaction';
+import { Inventory, KEY_ITEMS } from './player/inventory';
+import { Viewmodel } from './player/viewmodel';
+import { InventoryHud } from './ui/inventoryHud';
 import { FlightMode } from './flight/flightMode';
 import type { CamMode } from './flight/cameras';
 import { launchCheck } from './sim/launchCheck';
@@ -69,6 +72,12 @@ export class Game {
   readonly loop: Loop;
   readonly story: StoryDirector;
   readonly flashlight = new Flashlight();
+  /** Story: four item slots, the item in hand (viewmodel overlay) and its small HUD. */
+  readonly inventory = new Inventory();
+  readonly viewmodel = new Viewmodel();
+  private invHud!: InventoryHud;
+  private lastYaw = 0;
+  private lastPitch = 0;
   /** Story logic of the facility (power, carts, scavenging). Hidden in sandbox. */
   readonly facility: FacilityStory;
   /** Story: the assembly crane and its control booth. */
@@ -123,6 +132,7 @@ export class Game {
       views: this.views,
       interaction: this.interaction,
       camera,
+      inventory: this.inventory,
       playerPos: () => this.player.position,
     });
 
@@ -180,6 +190,9 @@ export class Game {
       },
     });
 
+    this.invHud = new InventoryHud(this.story.ui.root);
+    this.viewmodel.external = (id) => this.facility.viewModel(id);
+    this.render.setOverlay(this.viewmodel.scene, this.viewmodel.camera);
     this.render.onQualityChange((q) => this.world.applyQuality(q));
     this.render.applyQuality(settings.quality);
 
@@ -255,6 +268,7 @@ export class Game {
   /** Replace the whole game state and rebuild everything derived from it. */
   private installState(state: GameState): void {
     store.state = state;
+    this.inventory.clear();
     this.assembly.reset();
     this.world.elevator.reset();
     this.parkLiftLoad(state);
@@ -835,6 +849,7 @@ export class Game {
     if (store.state.story) this.crane.update(dt, active);
 
     if (active && !seated) this.interaction.update();
+    if (store.state.story) this.inventoryFrame(dt, active && !seated && !this.assembly.heldDef());
     this.assembly.update(dt, active && !seated);
     this.life.update(dt);
     this.story.update(dt, this.mode === 'playing' && this.input.locked, this.mode !== 'playing');
@@ -843,7 +858,6 @@ export class Game {
       this.facility.update(dt, time, this.mode === 'playing' && this.input.locked);
       this.story.ui.setProgress(this.facility.repairProgress);
       this.story.ui.setObjective(this.facilityObjective());
-      if (active && this.facility.hands && this.input.wasPressed('interact') && !this.interaction.focus) this.facility.dropCarry(false);
       this.wallTimer -= dt;
       if (this.wallTimer <= 0) {
         this.wallTimer = 1.5;
@@ -873,15 +887,7 @@ export class Game {
     const active = playing && !noteOpen && !waking && !this.transition;
     audio.ambientMute(true);
     this.player.update(dt, this.input, f, active);
-    if (waking && playing) {
-      this.wakeT += dt;
-      // lying in the grass looking at the sky, then getting up
-      const k = Math.min(1, Math.max(0, (this.wakeT - 1.6) / 2.6));
-      const e = k * k * (3 - 2 * k);
-      const cam = this.render.camera;
-      cam.position.y = this.player.position.y + 0.3 + (CONFIG.player.eyeHeight - 0.3) * e;
-      cam.rotation.set(1.15 * (1 - e) + this.player.pitch * e, this.player.yaw, 0.45 * (1 - e), 'YXZ');
-    }
+    if (waking && playing) this.wakeT += dt;
     if (active) {
       f.interaction.update();
       const it = f.interaction.focus?.interactable;
@@ -895,12 +901,51 @@ export class Game {
       this.hud.setPrompt({ text: '', tone: 'none' });
       if (noteOpen && this.input.wasPressed('interact')) this.story.ui.hideNote();
     }
+    this.inventoryFrame(dt, active);
     f.update(dt, time, this.player.position, playing && !this.transition);
     this.flashlight.update(dt, this.render.camera, s, playing);
     this.story.ui.setObjective(f.objective(s));
     this.storyHud();
     this.render.setView(f.scene, this.render.camera);
     this.render.camera.updateMatrixWorld();
+  }
+
+  /**
+   * Story inventory: slot keys / wheel / Q, the viewmodel in the overlay pass and the small HUD.
+   * @param input the player may switch and drop right now
+   */
+  private inventoryFrame(dt: number, input: boolean): void {
+    const s = store.state.story;
+    const inv = this.inventory;
+    if (!s) return;
+    inv.syncFlags(s.flags);
+    if (input) {
+      for (let i = 0; i < 4; i++) if (this.input.wasPressed(`slot${i + 1}` as 'slot1')) inv.select(i);
+      const wheel = this.input.consumeWheel();
+      if (wheel) inv.cycle(Math.sign(wheel));
+      if (this.input.wasPressed('symmetry')) {
+        const held = inv.held;
+        if (!held) {
+          /* empty hand */
+        } else if (KEY_ITEMS.includes(held)) this.story.say({ who: 'self', text: 'Better keep that.' });
+        else this.facility.dropCarry(false);
+      }
+    }
+    const walking = this.mode === 'playing' && !this.player.seat;
+    this.viewmodel.set(walking || this.player.seat ? inv.held : null);
+    const yawRate = dt > 0 ? Math.atan2(Math.sin(this.player.yaw - this.lastYaw), Math.cos(this.player.yaw - this.lastYaw)) / dt : 0;
+    const pitchRate = dt > 0 ? (this.player.pitch - this.lastPitch) / dt : 0;
+    this.lastYaw = this.player.yaw;
+    this.lastPitch = this.player.pitch;
+    const inField = s.location === 'field';
+    this.viewmodel.update(dt, {
+      yawRate, pitchRate, bobY: this.player.rig.bobY, steps: this.player.rig.steps,
+      move: Math.min(1, this.player.speed / CONFIG.player.walkSpeed),
+      ambient: inField ? 0.35 : this.world.rig.ambient.intensity,
+      flashOn: this.flashlight.on,
+    });
+    this.render.overlayOn = this.viewmodel.visible && this.mode !== 'menu';
+    this.invHud.update(dt, this.mode === 'playing' ? inv : null, s.flashlight, this.flashlight.on);
   }
 
   /** The stats board's advisor speaks as Dr. Ruiz (new problems only, throttled). */
@@ -950,14 +995,7 @@ export class Game {
   private storyHud(): void {
     const s = store.state.story;
     if (!s) return;
-    const parts: string[] = [];
-    if (s.flags.flashlight) {
-      const pct = Math.round(s.flashlight * 100);
-      parts.push(`<span>LIGHT${this.flashlight.on ? '' : ' OFF'}<span class="bat${pct < 25 ? ' low' : ''}"><i style="width:${Math.max(0, pct - 4)}%"></i></span></span>`);
-    }
-    if (s.flags.radio) parts.push('<span>RADIO</span>');
-    if (s.flags.keycard) parts.push('<span>KEYCARD</span>');
-    this.story.ui.setItems(parts.length ? parts.join('') : null);
+    this.story.ui.setItems(null);
     if (s.flashlight < 0.15 && s.flags.flashlight) this.story.call('batteryLow');
     const st = this.player.staminaUi();
     this.hud.setStamina(st.k, this.mode === 'playing' ? st.alpha : 0, st.low);
@@ -969,6 +1007,7 @@ export class Game {
 
   private tick(rawDt: number, time: number): void {
     const dt = rawDt * this.timeScale;
+    if (this.inFlight || this.mode === 'menu' || !store.state.story) this.render.overlayOn = false;
     if (this.inFlight) {
       const draw = this.flightFrame(dt, time);
       if (this.input.wasPressed('fps')) {

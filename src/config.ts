@@ -141,48 +141,34 @@ export const CONFIG = {
   player: {
     eyeHeight: 1.72,
     radius: 0.42,
-    walkSpeed: 5.2,
-    sprintSpeed: 9.5,
-    accel: 9.0,
-    decel: 7.0,
+    walkSpeed: 3.2,
+    sprintSpeed: 5.5,
+    /** Mass feel: seconds from rest to full speed, from full speed to rest, and how much slower a change of direction is. */
+    accelTime: 0.35,
+    decelTime: 0.25,
+    turnFactor: 0.6,
     baseFov: 68,
-    sprintFovBoost: 6,
+    sprintFovBoost: 3.5,
     fovLerp: 6,
     /**
-     * Movement feel (phase 1.5). Bob is driven by distance walked, not time.
-     * Too strong? lower bob* / sway* / roll* (or the Head bob slider in Settings);
-     * too weak? raise them. Angles are in degrees.
+     * Camera rig (player/cameraRig.ts): the only camera motion besides mouse look.
+     * Bob amplitudes are peak to peak, in metres; the Head bob slider scales them.
      */
-    feel: {
-      /** Metres per step when walking / sprinting (sets the step rhythm). */
-      stepWalk: 0.75,
-      stepSprint: 1.05,
-      /** Vertical dip per step (m). */
-      bobWalk: 0.035,
-      bobSprint: 0.06,
-      /** Sideways sway, once per two steps (m). */
-      swayWalk: 0.02,
-      swaySprint: 0.035,
-      /** Roll with the sway (deg). */
-      rollWalk: 0.4,
-      rollSprint: 0.8,
-      /** 0 = plain sine, 1 = sharp cusp at foot-down. */
-      footSharpness: 0.6,
-      /** How fast the bob fades in with speed (1/s). */
-      bobFadeIn: 7,
-      /** Time for the camera to settle back to centre after stopping (s). */
-      settleTime: 0.3,
-      /** Roll into a strafe (deg). */
-      strafeRollWalk: 1.5,
-      strafeRollSprint: 2.5,
-      /** Smoothing rate of all tilts (1/s). */
-      tiltRate: 6,
-      /** Forward pitch dip per m/s^2 of forward acceleration (deg) and its limit. */
-      pitchDip: 0.11,
-      pitchDipMax: 0.8,
-      /** Extra lean when turning fast while sprinting (deg per rad/s) and its limit. */
-      turnLean: 0.6,
-      turnLeanMax: 2.0,
+    rig: {
+      /** Metres per step when walking / sprinting (sets the step rhythm and the footsteps). */
+      stepWalk: 0.74,
+      stepSprint: 1.08,
+      bobWalk: 0.012,
+      bobSprint: 0.025,
+      /** Low-pass of the bob (1/s). */
+      lowPass: 60,
+      /** Extra dip on each foot contact (m) and the stiffness of its spring (rad/s). */
+      contactDip: 0.004,
+      contactDipSprint: 0.008,
+      dipFreq: 24,
+      /** Bob fade in while speeding up / settle when stopping (1/s). */
+      fadeIn: 5,
+      settle: 4.5,
       /** How much of the bob a held part follows (0 = none, 1 = all of it). */
       heldBobFollow: 0.45,
     },

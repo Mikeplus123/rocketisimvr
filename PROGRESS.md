@@ -27,7 +27,14 @@ inventory, no CameraRig) - treated as NOT done and rebuilt here where this sessi
   shadow 0.1-35 m, near-field dimming (`FLASH.eMax`), warm bounce light from an analytic beam probe (`World.beam`, `FieldWorld.beam`).
   Field albedos raised (asphalt mid-dark grey), fill lowered. New hero car `kit/car.ts` (hollow shell, full interior).
   Verified: `GPU=1 node scripts/shot.mjs scripts/scenes/lighting.mjs` -> L1 dark lab, L2 lit lab behind a wall, L3 car interior, L4 lab powered.
-- [ ] Phase 2 – movement: one CameraRig, mass feel, viewmodels + 4-slot inventory
+- [x] Phase 2 – movement. All bob / sway / roll / tilt / pitch-dip / turn-lean code deleted from `player/controller.ts`;
+  `player/cameraRig.ts` is the only writer of the camera transform (roll asserted 0 in `?debug`). Walk 3.2, sprint 5.5 m/s,
+  0.35 s to speed, 0.25 s to stop, slower reversals (`CONFIG.player.accelTime / decelTime / turnFactor`, `CONFIG.player.rig`).
+  Footsteps are fired by the rig at the foot contact. Measured (`scripts/scenes/feel.mjs`, rig recorder, 4 s each):
+  walk 0.0113 m peak-to-peak, sprint 0.0228 m, max |roll| 0, stop 0.25 s. New: `player/inventory.ts` (4 slots, 1-4 / wheel,
+  E pick up, Q drop), `player/viewmodel.ts` (overlay pass in `core/renderer.ts`, spring sway), `ui/inventoryHud.ts`
+  (icon + 4 dots, fades after 2 s), `kit/items.ts` (flashlight, radio, keycard, fuel can models). Cans / modules now go
+  into slots instead of "hands".
 - [ ] Phase 3 – hero models: workbench, cockpit workstation + modules, install animation, car, keycard, placement
 - [ ] Phase 4 – story: docs/STORY.md, rewritten radio lines + priority queue, dramatic opening
 - [ ] Phase 5 – facility: entry wing (checkpoint, lobby, rooms, service hallway, control room reveal), side corridors

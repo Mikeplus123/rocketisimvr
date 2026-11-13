@@ -321,7 +321,7 @@ export class Assembly {
     const target = dir.multiplyScalar(clear.dist).add(cam.position);
     target.y = clear.y;
     // follow the head bob only partly: moves with you, does not shake
-    target.addScaledVector(this.d.player.bobOffset, -(1 - CONFIG.player.feel.heldBobFollow));
+    target.addScaledVector(this.d.player.bobOffset, -(1 - CONFIG.player.rig.heldBobFollow));
 
     // riding the lift: the part moves with the deck exactly, like the player
     if (this.d.player.onLift) this.holdPos.y += this.d.liftDy();
