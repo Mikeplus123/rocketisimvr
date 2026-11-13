@@ -31,7 +31,7 @@ export type KitMat =
   | 'enamelWhite' | 'paintGray' | 'graphite' | 'brushedSteel' | 'darkMetal' | 'rubber' | 'glass' | 'glassClear'
   | 'screen' | 'warnLight' | 'lampWarm' | 'ledStrip' | 'concrete' | 'asphalt' | 'foamOrange' | 'hazard' | 'fabric'
   | 'safetyOrange' | 'safetyYellow' | 'emergencyRed' | 'accentBlue' | 'enamelGrime' | 'grayGrime'
-  | 'trim' | 'trimGray' | 'trimGraphite' | 'chainlink' | 'emblem';
+  | 'trim' | 'trimGray' | 'trimGraphite' | 'chainlink' | 'emblem' | 'cabinWhite' | 'cabinGray';
 
 // ---------------------------------------------------------------- trim sheet
 const S = 1024;
@@ -367,6 +367,9 @@ export function LIB(): Record<KitMat, THREE.Material> {
     trim: std({ color: 0xffffff, map: trim.map, normalMap: trim.normalMap, normalScale: ns, roughness: 0.5, metalness: 0.1 }),
     trimGray: std({ color: P.lightGray, map: trim.map, normalMap: trim.normalMap, normalScale: ns, roughness: 0.55, metalness: 0.25 }),
     trimGraphite: std({ color: 0x565c64, map: trim.map, normalMap: trim.normalMap, normalScale: ns, roughness: 0.6, metalness: 0.35 }),
+    // capsule interior: the same enamel, darker albedo (outside lights shine through the hull unshadowed)
+    cabinWhite: std({ color: 0x7c7f82, map: panel.map, normalMap: panel.normalMap, roughness: 0.5, metalness: 0.05 }),
+    cabinGray: std({ color: 0x45494e, roughness: 0.6, metalness: 0.2 }),
     chainlink: std({ color: 0xffffff, map: chainTex(), transparent: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.4 }),
     emblem: std({ color: 0xffffff, map: emblemTex(), transparent: true, alphaTest: 0.3, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
   };

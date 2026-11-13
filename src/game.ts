@@ -1100,6 +1100,9 @@ export class Game {
       flight: () => this.flightMode,
       flightSkip: () => this.flightMode?.skipRollout(),
       flightBoard: () => this.flightMode?.skipToCountdown(),
+      feedFull: (i: number | null) => {
+        if (this.flightMode) this.flightMode.debugFeed = i;
+      },
       flightShot: (p: [number, number, number] | null, t?: [number, number, number], fov?: number) => this.flightMode?.setShot(p, t, fov),
       flightLiftoff: () => this.flightMode?.liftoffNow(),
       flightAutopilot: (on = true) => this.flightMode?.setAutopilot(on),

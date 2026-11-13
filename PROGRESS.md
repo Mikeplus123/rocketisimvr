@@ -19,7 +19,7 @@ The game is being pivoted into a story-driven survival / horror rocket game. The
 ### Session "kit / launch / cockpit" – checklist
 - [x] Part 1 – one model kit: style guide, material library, trim sheet, kit models, `?gallery`
 - [x] Part 2 – launch sequence: rollout cutscene, boarding, countdown, ignition, ascent, plume
-- [ ] Part 3 – cockpit: camera feeds fixed, rebuilt capsule interior, three displays, screen shader
+- [x] Part 3 – cockpit: camera feeds fixed, rebuilt capsule interior, three displays, screen shader
 
 **Part 1 (done).** `docs/STYLE.md` = the rules. `src/world/materials.ts` = THE material library
 (`LIB()`, ~15 base materials + grime / trim variants, one trim-sheet canvas, `conformModel()` for
@@ -43,6 +43,37 @@ fuel colour and tints nearby smoke (`ParticleSystem.glow*`), gone above 2 km. St
 advances pad particles (vents, ignition smoke were frozen before). Debug: `__game.launch(true)` skips
 rollout + walk, `flightBoard()`, `flightShot([x,y,z],[tx,ty,tz],fov)`, `flight().boarding.debug('lift'|'hatch')`.
 Shot: `GPU=1 node scripts/shot.mjs scripts/scenes/launch.mjs`. Flight physics untouched.
+
+**Part 3 (done).** Why the monitor was dead / dark: the feed camera was placed with `len * 0.5`
+(layout y is not centred), the target was tagged sRGB although three renders linear into targets, the
+Earth / sky shader was only set up for the main camera, and story pre-launch never advanced particles.
+Now `flight/feeds.ts` (`CameraFeeds`): TAIL, ENGINE, INTERSTAGE, PAD, FORWARD at real mount points,
+512 px half-float targets, ~14 fps round-robin over the visible feeds only, rendered before the main
+render through `FlightScene.renderFeed()` (re-points the Earth shader per camera); label + mission
+clock overlay, NO SIGNAL for the pad camera far away. Cabin = layer 1, feed cameras see layer 0 only.
+Dev: F9 (in `?debug`) or `__game.feedFull(i|null)` shows a feed full screen.
+`flight/screens.ts` = display shader (scanlines, chromatic aberration, noise, glass, surge glitches;
+a surge now tears the picture for ~1 s before the breaker trips). `cockpit.ts` cabin rebuilt with the
+kit: wide 3-pane window, dashboard with CAMERAS (buttons below it, V cycles incl. quad view), FLIGHT
+and MISSION MAP (ascent profile + phase bar; whole-Earth / lunar pages later), switch console with
+backlit labels and 3D levers / buttons / stage guard on small springs, LED strips, seat edges.
+Shot: `GPU=1 node scripts/shot.mjs scripts/scenes/cockpit-feeds.mjs`.
+
+**Known issues / left after this session**
+- Changed after the last screenshot and NOT looked at again: dashboard moved back so it no longer
+  covers the top of the displays, dimmer cabin (`cabinWhite` / `cabinGray`), smoke lighting at night.
+  FLIGHT / MISSION MAP page layouts have only been seen half-hidden. Check all three shots first.
+- Kit props (lockers, desks, consoles, generator...) exist in the gallery but are not placed in the
+  facility rooms yet; fence / gate / guard booth / poles in the field are still the old meshes
+  (they did get the palette and bevels). No downloaded textures / .glb in the repo (`conformModel` unused).
+- Rollout: a rocket taller than ~38 m clips the VAB door header; the crawler drives through the pad
+  pedestals; the walk has no collision with the tower legs. Boarding and rollout were checked by state
+  log + one frame only, not played by hand. `flight-check.mjs` / `flight-shots.mjs` were not re-run
+  (rollout timing and the Sandbox rollout shots changed; flight physics did not).
+- Cabin walls are lit through the hull by the pad floodlights (no spot shadows) - compensated with
+  darker cabin materials. The aurora dome shows faint banding near the horizon.
+- Story launch is now at night: scripted "coast to the night side" shots in `scenes/cockpit.mjs` start
+  in darkness. The story retry now goes back into the cockpit (was an external-camera flight).
 
 ### Phase 1 (done)
 - Main menu: **Story** (Continue / New Normal / New Hard) and **Sandbox** (Continue / New),

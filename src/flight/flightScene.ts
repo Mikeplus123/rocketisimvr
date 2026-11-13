@@ -305,8 +305,36 @@ export class FlightScene {
 
   /** Call after the camera has been placed for this frame. */
   updateSky(time: number, viewportHeight: number): void {
+    this.skyTime = time;
+    this.skyH = viewportHeight;
     this.camera.updateMatrixWorld(true);
     this.earth.update(this.camera, this.frame, time, viewportHeight);
+  }
+
+  private skyTime = 0;
+  private skyH = 720;
+
+  /**
+   * Renders the flight scene from another camera into a render target (cockpit
+   * camera feeds). The Earth / sky shader is set up per camera, so it is
+   * pointed at the feed camera for this pass and back at the main camera after.
+   * Call before the main render.
+   */
+  renderFeed(renderer: THREE.WebGLRenderer, cam: THREE.PerspectiveCamera, target: THREE.WebGLRenderTarget): void {
+    cam.updateMatrixWorld(true);
+    this.earth.update(cam, this.frame, this.skyTime, target.height);
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    renderer.clear();
+    renderer.render(this.scene, cam);
+    renderer.setRenderTarget(prev);
+    this.camera.updateMatrixWorld(true);
+    this.earth.update(this.camera, this.frame, this.skyTime, this.skyH);
+  }
+
+  /** How much sunlight falls on the rocket, 0 (night / Earth's shadow) .. 1. */
+  get sunLevel(): number {
+    return Math.min(1, this.sun.intensity / 2.2);
   }
 
   // ---------------------------------------------------------------- debris

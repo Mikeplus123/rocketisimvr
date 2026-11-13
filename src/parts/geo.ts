@@ -179,7 +179,7 @@ export function rawBox(w: number, h: number, d: number): THREE.BufferGeometry {
 export function bevelBox(w: number, h: number, d: number, bevel?: number): THREE.BufferGeometry {
   const m = Math.min(w, h, d);
   const r = bevel ?? Math.min(0.04, Math.max(0.008, m * 0.12));
-  if (m < 0.15 || r <= 0) return new THREE.BoxGeometry(w, h, d);
+  if (r <= 0 || (bevel === undefined && m < 0.15)) return new THREE.BoxGeometry(w, h, d);
   return new RoundedBoxGeometry(w, h, d, 1, r);
 }
 

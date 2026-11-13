@@ -20,7 +20,12 @@ import { CONFIG } from '../config';
 import { audio } from '../core/audio';
 import type { Input } from '../core/input';
 import { storyAudio } from '../core/storyAudio';
+import { Kit } from '../kit/kit';
+import { bevelBox, lathe, rawBox } from '../parts/geo';
 import { makeCanvas } from '../parts/textures';
+import { LIB, drawEmblem } from '../world/materials';
+import { CameraFeeds, FEEDS } from './feeds';
+import { screenMaterial, type ScreenMat } from './screens';
 import { moonPosition, type FlightSim } from '../sim/flight/flightSim';
 import type { FlightScene } from './flightScene';
 
@@ -54,7 +59,7 @@ export interface CockpitHost {
   keyHelp(html: string | null): void;
 }
 
-type Ctl = 'main' | 'pumps' | 'guide' | 'arm' | 'ignite' | 'assist' | 'monitors' | 'breaker' | 'coast' | 'cover' | 'stage' | 'sep' | 'cam';
+type Ctl = 'main' | 'pumps' | 'guide' | 'arm' | 'ignite' | 'assist' | 'monitors' | 'breaker' | 'coast' | 'cover' | 'stage' | 'sep' | 'cam' | 'cam0' | 'cam1' | 'cam2' | 'cam3' | 'cam4' | 'camq';
 
 interface Control {
   id: Ctl;
@@ -87,7 +92,11 @@ const CONTROLS: Control[] = [
   { id: 'sep', label: 'MANUAL SEP', key: 'H', x: 724, y: 214, w: 140, h: 136 },
 ];
 
-const CAM_VIEWS = ['TAIL', 'ENGINE', 'TRACKING', 'SEPARATION'] as const;
+/** Buttons under the CAMERAS display (rects on its 512 x 64 canvas). */
+const CAM_BUTTONS: Control[] = [
+  ...FEEDS.map((f, i) => ({ id: `cam${i}` as Ctl, label: `CAMERA ${i + 1} - ${f}`, key: '', x: 4 + i * 85, y: 4, w: 81, h: 56 })),
+  { id: 'camq', label: 'ALL CAMERAS', key: '', x: 429, y: 4, w: 79, h: 56 },
+];
 
 function canvasTex(w: number, h: number): { tex: THREE.CanvasTexture; ctx: CanvasRenderingContext2D } {
   const [c, ctx] = makeCanvas(w, h);
@@ -128,7 +137,6 @@ export class Cockpit {
   /** Overheat malfunction: extra heating that fades over ~40 s. */
   private heatBoost = 0;
   private alignT = 0;
-  private camView = 0;
   // look
   private yaw = 0;
   private pitch = 0.04;
@@ -136,16 +144,29 @@ export class Cockpit {
   // meshes
   private panel: { tex: THREE.CanvasTexture; ctx: CanvasRenderingContext2D; mesh: THREE.Mesh };
   private clip: { tex: THREE.CanvasTexture; ctx: CanvasRenderingContext2D };
-  private mon: Record<'fuel' | 'nav' | 'guidance', { tex: THREE.CanvasTexture; ctx: CanvasRenderingContext2D; mesh: THREE.Mesh }>;
-  private camMon: THREE.Mesh;
-  private rt: THREE.WebGLRenderTarget;
-  private extCam = new THREE.PerspectiveCamera(70, 4 / 3, 0.3, 4e6);
+  /** The three displays: CAMERAS, FLIGHT, MISSION MAP (canvas pages behind the screen shader). */
+  private disp = {} as Record<'cam' | 'flight' | 'map', { tex: THREE.CanvasTexture; ctx: CanvasRenderingContext2D; mesh: THREE.Mesh; s: ScreenMat }>;
+  private camBar: { tex: THREE.CanvasTexture; ctx: CanvasRenderingContext2D; mesh: THREE.Mesh };
+  /** External cameras (render targets shown on the CAMERAS display). */
+  readonly feeds: CameraFeeds;
+  private ledMat: THREE.MeshStandardMaterial;
+  /** Physical controls on the console: a small spring per control animates the click. */
+  private sw: Partial<Record<Ctl, { obj: THREE.Object3D; pos: number; vel: number; kind: 'toggle' | 'push' | 'guard' | 'pull'; z0: number }>> = {};
+  private kick: Partial<Record<Ctl, number>> = {};
+  /** Storm interference on the displays 0..1; a surge glitches them before the breaker trips. */
+  private glitch = 0;
+  private surgeT = 0;
+  private glitchT = 6;
+  private glitchPulse = 0;
+  /** Flown path for the mission map: [downrange km, altitude km]. */
+  private trail: Array<[number, number]> = [];
+  private trailT = 0;
+  private time = 0;
   private wheel = new THREE.Group();
   private lever = new THREE.Group();
   private light: THREE.PointLight;
   private eye = new THREE.Vector3(-0.38, -0.3, 0);
   private drawT = 0;
-  private camT = 0;
   private malT = 30;
   private leakUid: string | null = null;
   private alarmT = 0;
@@ -153,7 +174,6 @@ export class Cockpit {
   private basis = new THREE.Quaternion();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
-  private v = new THREE.Vector3();
   private said = new Set<string>();
   /** Time warp wanted by the COAST switch. */
   warp = 1;
@@ -166,155 +186,210 @@ export class Cockpit {
 
   constructor(fs: FlightScene, private host: CockpitHost) {
     this.fs = fs;
-    this.rt = new THREE.WebGLRenderTarget(320, 240);
-    this.rt.texture.colorSpace = THREE.SRGBColorSpace;
     this.panel = { ...canvasTex(PANEL_W, PANEL_H), mesh: null as unknown as THREE.Mesh };
     this.clip = canvasTex(256, 360);
-    this.mon = {
-      fuel: { ...canvasTex(320, 240), mesh: null as unknown as THREE.Mesh },
-      nav: { ...canvasTex(320, 240), mesh: null as unknown as THREE.Mesh },
-      guidance: { ...canvasTex(320, 240), mesh: null as unknown as THREE.Mesh },
-    };
-    this.light = new THREE.PointLight(0xffd2a0, 0, 4, 1.5);
-    this.camMon = new THREE.Mesh();
+    this.camBar = { ...canvasTex(512, 64), mesh: null as unknown as THREE.Mesh };
+    this.feeds = new CameraFeeds(fs);
+    // cabin LEDs follow the bus power, so they need their own (single, shared) instance
+    this.ledMat = (LIB().ledStrip as THREE.MeshStandardMaterial).clone();
+    this.light = new THREE.PointLight(0xdfeaff, 0, 4, 1.5);
+    this.ray.layers.enable(1);
     this.build();
     fs.scene.add(this.light);
   }
 
   // ------------------------------------------------------------ build
+  /** Inner wall radius of the capsule at height y (a cone, like the hull). */
+  private wallR(y: number): number {
+    return 1.2 - 0.78 * ((y + 1.25) / 2.35);
+  }
+
+  /**
+   * The cabin, built with the model kit: white curved panels, a wide window of
+   * three large panes, a dashboard with three displays, the switch console,
+   * wheel, throttle and the edges of the seat. Capsule frame: +Y = nose,
+   * +X = the window side.
+   */
   private build(): void {
     const r = this.root;
-    const std = (c: number, p: Partial<THREE.MeshStandardMaterialParameters> = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75, metalness: 0.15, ...p });
-    // inner shell with window cut-outs (alpha-tested canvas)
-    const shellTex = canvasTex(1024, 512);
-    {
-      const c = shellTex.ctx;
-      c.fillStyle = '#2b2e31';
-      c.fillRect(0, 0, 1024, 512);
-      c.strokeStyle = '#1c1e20';
-      c.lineWidth = 3;
-      for (let x = 0; x < 1024; x += 64) {
-        c.beginPath();
-        c.moveTo(x, 0);
-        c.lineTo(x, 512);
-        c.stroke();
-      }
-      for (let y = 0; y < 512; y += 48) {
-        c.beginPath();
-        c.moveTo(0, y);
-        c.lineTo(1024, y);
-        c.stroke();
-      }
-      // windows: u = theta / 2pi (theta from +Z toward +X), centred around +X (u = 0.25)
-      const vOf = (y: number) => 512 * (1 - (y + 1.25) / 2.35);
-      for (const a of [-0.5, 0, 0.5]) {
-        const uc = (0.25 + a / (Math.PI * 2)) * 1024;
-        const yT = vOf(0.45);
-        const yB = vOf(-0.1);
-        const wT = 0.024 * 1024;
-        const wB = 0.034 * 1024;
-        c.fillStyle = '#121314';
-        c.beginPath();
-        c.moveTo(uc - wB - 10, yB + 10);
-        c.lineTo(uc + wB + 10, yB + 10);
-        c.lineTo(uc + wT + 10, yT - 10);
-        c.lineTo(uc - wT - 10, yT - 10);
-        c.closePath();
-        c.fill();
-        c.save();
-        c.globalCompositeOperation = 'destination-out';
-        c.beginPath();
-        c.moveTo(uc - wB, yB);
-        c.lineTo(uc + wB, yB);
-        c.lineTo(uc + wT, yT);
-        c.lineTo(uc - wT, yT);
-        c.closePath();
-        c.fill();
-        c.restore();
-      }
-      shellTex.tex.needsUpdate = true;
+    const L = LIB();
+    const R = (y: number): number => this.wallR(y);
+    const YS = -0.4; // window sill
+    const YH = 0.52; // window header
+    const WA = 1.0; // half angle of the window
+    const X = Math.PI / 2; // lathe angle of the capsule's +X
+    const k = new Kit();
+    // ---- shell (profiles run top-down = facing inward), with the window opening
+    k.add('cabinGray', lathe([[R(-0.78), -0.78], [1.2, -1.25]], { segments: 48, uvScale: 2 }));
+    k.add('cabinWhite', lathe([[R(YS), YS], [R(-0.78), -0.78]], { segments: 48, uvScale: 2 }));
+    k.add('cabinWhite', lathe([[R(YH), YH], [R(YS), YS]], { segments: 36, uvScale: 2, arc: Math.PI * 2 - 2 * WA, arcStart: X + WA }));
+    k.add('cabinWhite', lathe([[0.42, 1.1], [R(YH), YH]], { segments: 48, uvScale: 2 }));
+    k.add('graphite', new THREE.CircleGeometry(1.2, 40), { rx: -Math.PI / 2, y: -1.24 });
+    k.add('cabinGray', new THREE.CircleGeometry(0.42, 24), { rx: Math.PI / 2, y: 1.09 });
+    k.add('graphite', lathe([[R(-0.78) - 0.01, -0.76], [R(-0.78) - 0.01, -0.8]], { segments: 48 }));
+    // slim window frame: sill, header, two end posts and two mullions = three large panes
+    for (const y of [YS, YH]) {
+      k.add('graphite', lathe([[R(y) - 0.025, y + 0.035], [R(y) - 0.025, y - 0.035]], { segments: 30, arc: 2 * WA + 0.08, arcStart: X - WA - 0.04 }));
     }
-    const shell = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 1.2, 2.35, 48, 1, true),
-      new THREE.MeshStandardMaterial({ map: shellTex.tex, alphaTest: 0.5, side: THREE.BackSide, roughness: 0.9, metalness: 0 }),
-    );
-    shell.position.y = -0.075;
-    r.add(shell);
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(1.2, 32), std(0x202224));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -1.24;
-    r.add(floor);
-    const ceil = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24), std(0x202224));
-    ceil.rotation.x = Math.PI / 2;
-    ceil.position.y = 1.09;
-    r.add(ceil);
+    const tilt = -Math.atan2(R(YS) - R(YH), YH - YS);
+    const postLen = Math.hypot(R(YS) - R(YH), YH - YS) + 0.05;
+    const rm = (R(YS) + R(YH)) / 2 - 0.02;
+    for (const [th, w] of [[X - WA, 0.07], [X + WA, 0.07], [X - WA / 3, 0.028], [X + WA / 3, 0.028]]) {
+      k.add('graphite', rawBox(w, postLen, 0.05), { x: Math.sin(th) * rm, y: (YS + YH) / 2, z: Math.cos(th) * rm, ry: th, rx: tilt });
+    }
+    // ---- dashboard under the sill: glare shield + a face that wraps around the pilot
+    const rs = R(YS);
+    k.add('graphite', lathe(
+      [[rs - 0.01, YS - 0.03], [rs - 0.15, YS - 0.04], [rs - 0.19, YS - 0.09], [rs - 0.2, -0.92], [rs - 0.12, -1.24]],
+      { segments: 30, arc: 2.6, arcStart: X - 1.3, sharp: 0.6 },
+    ));
+    // side consoles and the seat (only its edges are in view)
+    for (const sz of [-1, 1]) {
+      k.t('trimGraphite', 'panel', 0.62, 0.44, 0.2, -0.05, -1.0, sz * 0.46).b('graphite', 0.66, 0.03, 0.24, -0.05, -0.775, sz * 0.46);
+      k.b('fabric', 0.46, 0.05, 0.08, -0.42, -0.72, sz * 0.3).b('graphite', 0.05, 0.2, 0.05, -0.3, -0.83, sz * 0.3);
+    }
+    k.b('fabric', 0.5, 0.1, 0.48, -0.5, -0.92, 0).b('fabric', 0.12, 0.85, 0.48, -0.82, -0.5, 0, { rz: -0.12 }).b('fabric', 0.1, 0.22, 0.3, -0.74, 0.02, 0);
+    k.b('graphite', 0.2, 0.08, 0.14, -0.1, -0.74, 0.46).raw('accentBlue', 0.12, 0.01, 0.08, -0.1, -0.698, 0.46);
+    // bezels behind the displays and the switch panel
+    const place = (o: THREE.Object3D, x: number, y: number, z: number): void => {
+      o.position.set(x, y, z);
+      o.lookAt(this.eye);
+      o.updateMatrix();
+    };
+    const tmp = new THREE.Object3D();
+    const bezel = (x: number, y: number, z: number, w: number, h: number): void => {
+      place(tmp, x, y, z);
+      tmp.translateZ(-0.02);
+      tmp.updateMatrix();
+      k.add('graphite', bevelBox(w + 0.05, h + 0.05, 0.034, 0.016).applyMatrix4(tmp.matrix));
+    };
+    const D: Record<'cam' | 'flight' | 'map', [number, number, number, number]> = {
+      flight: [0.57, -0.645, 0, 0.42], cam: [0.36, -0.645, -0.4, 0.36], map: [0.36, -0.645, 0.4, 0.36],
+    };
+    for (const [x, y, z, w] of Object.values(D)) bezel(x, y, z, w, w * 0.75);
+    bezel(0.2, -1.0, 0, 0.9, 0.45);
+    const cabin = k.done('cabin');
+    cabin.traverse((o) => {
+      o.castShadow = false;
+      o.receiveShadow = false;
+    });
+    r.add(cabin);
 
-    // main panel: a console in front-below, facing the pilot
-    const pm = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 0.625), new THREE.MeshBasicMaterial({ map: this.panel.tex, toneMapped: false }));
-    pm.position.set(0.42, -0.78, 0);
-    pm.lookAt(this.eye);
+    // ---- soft LED strips (own material: they follow the bus power)
+    const led = (g: THREE.BufferGeometry): void => void r.add(new THREE.Mesh(g, this.ledMat));
+    led(lathe([[R(YH + 0.09) - 0.012, YH + 0.1], [R(YH + 0.09) - 0.012, YH + 0.075]], { segments: 30, arc: 2 * WA, arcStart: X - WA }));
+    led(lathe([[rs - 0.165, YS - 0.052], [rs - 0.177, YS - 0.062]], { segments: 30, arc: 2.2, arcStart: X - 1.1 }));
+    led(new THREE.TorusGeometry(0.37, 0.008, 6, 40).rotateX(Math.PI / 2).translate(0, 1.07, 0));
+
+    // ---- three displays in a row: CAMERAS, FLIGHT, MISSION MAP
+    for (const key of ['cam', 'flight', 'map'] as const) {
+      const [x, y, z, w] = D[key];
+      const t = canvasTex(512, 384);
+      const s = screenMaterial(t.tex);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.75), s.mat);
+      place(m, x, y, z);
+      r.add(m);
+      this.disp[key] = { ...t, mesh: m, s };
+    }
+    // camera select buttons under the CAMERAS display
+    const cm = this.disp.cam.mesh;
+    const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.045), new THREE.MeshBasicMaterial({ map: this.camBar.tex, toneMapped: false }));
+    bar.position.copy(cm.position);
+    bar.quaternion.copy(cm.quaternion);
+    bar.translateY(-0.17);
+    bar.translateZ(0.012);
+    r.add(bar);
+    this.camBar.mesh = bar;
+
+    // ---- centre console: the switch panel (canvas, backlit labels) with physical controls on it
+    const pm = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.45), new THREE.MeshBasicMaterial({ map: this.panel.tex, toneMapped: false }));
+    place(pm, 0.2, -1.0, 0);
     r.add(pm);
     this.panel.mesh = pm;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.68, 0.06), std(0x1a1c1e));
-    back.position.copy(pm.position);
-    back.quaternion.copy(pm.quaternion);
-    back.translateZ(-0.035);
-    r.add(back);
-
-    // monitors around the panel (only installed ones show a picture)
-    const monitor = (x: number, y: number, z: number, w = 0.34): THREE.Mesh => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.75), new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false }));
-      m.position.set(x, y, z);
-      m.lookAt(this.eye);
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, w * 0.75 + 0.04, 0.03), std(0x15171a));
-      frame.position.copy(m.position);
-      frame.quaternion.copy(m.quaternion);
-      frame.translateZ(-0.02);
-      r.add(m, frame);
-      return m;
-    };
-    this.mon.fuel.mesh = monitor(0.18, -0.42, -0.66);
-    this.mon.guidance.mesh = monitor(0.18, -0.42, 0.66);
-    this.mon.nav.mesh = monitor(0.12, -0.02, 0.72);
-    this.camMon = monitor(0.12, -0.02, -0.72);
-    // checklist clipboard on the left knee
-    const clip = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.28), new THREE.MeshBasicMaterial({ map: this.clip.tex, toneMapped: false }));
-    clip.position.set(-0.05, -0.85, -0.42);
-    clip.lookAt(this.eye);
+    const at = (c: Control, dy = 0): [number, number] => [((c.x + c.w / 2) / PANEL_W - 0.5) * 0.9, (0.5 - (c.y + c.h / 2 + dy) / PANEL_H) * 0.45];
+    const zc = (rad: number, h: number, seg = 16): THREE.BufferGeometry => new THREE.CylinderGeometry(rad, rad, h, seg).rotateX(Math.PI / 2);
+    for (const c of CONTROLS) {
+      let obj: THREE.Object3D;
+      let kind: 'toggle' | 'push' | 'guard' | 'pull' = 'push';
+      if (c.id === 'ignite') {
+        const [x, y] = at(c, -8);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.034, 0.004, 6, 24), L.safetyYellow);
+        ring.position.set(x, y, 0.003);
+        pm.add(ring);
+        obj = new THREE.Mesh(zc(0.029, 0.016, 24), L.emergencyRed);
+        obj.position.set(x, y, 0.011);
+      } else if (c.id === 'stage') {
+        const [x, y] = at(c, -14);
+        obj = new THREE.Mesh(bevelBox(0.05, 0.03, 0.014, 0.004), L.safetyYellow);
+        obj.position.set(x, y, 0.009);
+      } else if (c.id === 'cover') {
+        // the red guard over the STAGE button, hinged at its top edge
+        const [x, y] = at(CONTROLS.find((q) => q.id === 'stage')!, -14);
+        kind = 'guard';
+        obj = new THREE.Group();
+        obj.position.set(x, y + 0.024, 0.006);
+        const lid = new THREE.Mesh(bevelBox(0.066, 0.046, 0.024, 0.005), L.emergencyRed);
+        lid.position.set(0, -0.024, 0.012);
+        obj.add(lid);
+      } else if (c.id === 'sep') {
+        const [x, y] = at(c, -14);
+        kind = 'pull';
+        obj = new THREE.Group();
+        obj.position.set(x, y, 0.012);
+        const handle = new THREE.Mesh(bevelBox(0.07, 0.016, 0.016, 0.004), L.safetyYellow);
+        handle.position.z = 0.014;
+        obj.add(handle, new THREE.Mesh(zc(0.006, 0.028, 8), L.brushedSteel));
+      } else if (c.id === 'coast' || c.id === 'cam') {
+        const [x, y] = at(c);
+        obj = new THREE.Mesh(bevelBox(0.03, 0.02, 0.01, 0.003), L.paintGray);
+        obj.position.set(x + 0.03, y, 0.007);
+      } else {
+        const [x, y] = at(c, -12);
+        kind = 'toggle';
+        const nut = new THREE.Mesh(zc(0.011, 0.006, 6), L.brushedSteel);
+        nut.position.set(x, y, 0.003);
+        pm.add(nut);
+        obj = new THREE.Group();
+        obj.position.set(x, y, 0.004);
+        obj.add(new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.005, 0.036, 8).rotateX(Math.PI / 2).translate(0, 0, 0.02), L.brushedSteel));
+        obj.add(new THREE.Mesh(new THREE.SphereGeometry(0.0055, 10, 8).translate(0, 0, 0.038), L.brushedSteel));
+      }
+      pm.add(obj);
+      this.sw[c.id] = { obj, pos: 0, vel: 0, kind, z0: obj.position.z };
+    }
+    // checklist clipboard on the left console
+    const clip = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.224), new THREE.MeshBasicMaterial({ map: this.clip.tex, color: 0x8f8f88, toneMapped: false }));
+    place(clip, 0.0, -0.72, -0.54);
     r.add(clip);
 
-    // control wheel
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.014, 8, 32, Math.PI * 1.5), std(0x2b2b2b, { roughness: 0.5 }));
+    // ---- control wheel on its column
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.014, 8, 32, Math.PI * 1.5), L.rubber);
     rim.rotation.z = -Math.PI * 0.25;
-    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.02, 0.02), std(0x3a3a3a));
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 12), std(0x8a1a12));
-    hub.rotation.x = Math.PI / 2;
-    this.wheel.add(rim, spoke, hub);
-    this.wheel.position.set(0.02, -0.66, 0);
-    this.wheel.lookAt(this.eye);
-    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.4, 8), std(0x222222));
-    column.position.set(0.18, -0.82, 0);
-    column.rotation.z = 1.0;
-    r.add(this.wheel, column);
+    const spoke = new THREE.Mesh(bevelBox(0.26, 0.03, 0.02, 0.006), L.brushedSteel);
+    const hub = new THREE.Mesh(zc(0.032, 0.04, 16), L.graphite);
+    const boss = new THREE.Mesh(zc(0.012, 0.045, 10), L.accentBlue);
+    this.wheel.add(rim, spoke, hub, boss);
+    const mount = new THREE.Group();
+    place(mount, 0.02, -0.76, 0);
+    mount.add(this.wheel);
+    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 0.42, 10), L.graphite);
+    column.position.set(0.16, -0.93, 0);
+    column.rotation.z = 0.9;
+    r.add(mount, column);
 
-    // throttle lever on the left console
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.22), std(0x1f2124));
-    base.position.set(-0.1, -0.86, -0.34);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.2, 0.025), std(0x6a6d70, { metalness: 0.6 }));
-    arm.position.y = 0.1;
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.08), std(0x111111));
-    grip.position.y = 0.2;
+    // ---- throttle lever on the left console
+    const base = new THREE.Mesh(bevelBox(0.18, 0.05, 0.1, 0.01), L.graphite);
+    base.position.set(-0.22, -0.74, -0.46);
+    const arm = new THREE.Mesh(bevelBox(0.02, 0.18, 0.02, 0.004), L.brushedSteel);
+    arm.position.y = 0.09;
+    const grip = new THREE.Mesh(bevelBox(0.05, 0.045, 0.085, 0.012), L.safetyOrange);
+    grip.position.y = 0.19;
     this.lever.add(arm, grip);
-    this.lever.position.set(-0.1, -0.83, -0.34);
+    this.lever.position.set(-0.22, -0.73, -0.46);
     r.add(base, this.lever);
 
-    // the seat
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.12, 0.55), std(0x3a3d40));
-    seat.position.set(-0.55, -0.85, 0);
-    const back2 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.8, 0.55), std(0x3a3d40));
-    back2.position.set(-0.85, -0.5, 0);
-    r.add(seat, back2);
-
+    // the cabin lives on layer 1: the external feed cameras only see layer 0
+    r.traverse((o) => o.layers.set(1));
     this.light.position.set(0, 0.4, 0);
   }
 
@@ -352,18 +427,17 @@ export class Cockpit {
     if (g) g.add(this.root);
     else this.fs.body.add(this.root);
     this.root.visible = true;
-    // monitors that are not installed stay black
-    const has = this.has.bind(this);
-    (this.mon.fuel.mesh.material as THREE.MeshBasicMaterial).map = has('fuel') ? this.mon.fuel.tex : null;
-    (this.mon.nav.mesh.material as THREE.MeshBasicMaterial).map = has('nav') ? this.mon.nav.tex : null;
-    (this.mon.guidance.mesh.material as THREE.MeshBasicMaterial).map = has('guidance') ? this.mon.guidance.tex : null;
-    (this.camMon.material as THREE.MeshBasicMaterial).map = has('camera') ? this.rt.texture : null;
-    for (const m of [this.mon.fuel.mesh, this.mon.nav.mesh, this.mon.guidance.mesh, this.camMon]) {
-      const mat = m.material as THREE.MeshBasicMaterial;
-      mat.color.setHex(mat.map ? 0xffffff : 0x050505);
-      mat.needsUpdate = true;
+    this.fs.camera.layers.enable(1);
+    this.trail = [];
+    this.trailT = sim.time;
+    this.glitch = this.glitchPulse = this.surgeT = 0;
+    this.feeds.select(0);
+    for (const s of Object.values(this.sw)) {
+      if (!s) continue;
+      s.pos = 0;
+      s.vel = 0;
     }
-    this.host.keyHelp('<kbd>1</kbd>-<kbd>8</kbd> switches &nbsp; <kbd>Click</kbd> panel &nbsp; <kbd>Shift</kbd>/<kbd>Ctrl</kbd> throttle &nbsp; <kbd>A</kbd>/<kbd>D</kbd> wheel &nbsp; <kbd>G</kbd> stage cover &nbsp; <kbd>Space</kbd> stage &nbsp; <kbd>H</kbd> manual sep &nbsp; <kbd>C</kbd> coast');
+    this.host.keyHelp('<kbd>1</kbd>-<kbd>8</kbd> switches &nbsp; <kbd>Click</kbd> panel &nbsp; <kbd>Shift</kbd>/<kbd>Ctrl</kbd> throttle &nbsp; <kbd>A</kbd>/<kbd>D</kbd> wheel &nbsp; <kbd>G</kbd> stage cover &nbsp; <kbd>Space</kbd> stage &nbsp; <kbd>H</kbd> manual sep &nbsp; <kbd>C</kbd> coast &nbsp; <kbd>V</kbd> cameras');
     this.host.call('cockpitIn');
   }
 
@@ -409,6 +483,7 @@ export class Cockpit {
   // ------------------------------------------------------------ controls
   private press(id: Ctl): void {
     const sim = this.sim!;
+    this.kick[id] = 0.16;
     if (id !== 'main' && !this.bus && id !== 'sep') {
       audio.tick(0.4);
       this.once('dead', () => this.host.self('Nothing. Main power first.'));
@@ -465,7 +540,19 @@ export class Cockpit {
         storyAudio.lever(this.coast);
         break;
       case 'cam':
-        this.camView = (this.camView + 1) % CAM_VIEWS.length;
+        this.feeds.next();
+        audio.tick(1);
+        break;
+      case 'cam0':
+      case 'cam1':
+      case 'cam2':
+      case 'cam3':
+      case 'cam4':
+        this.feeds.select(Number(id.slice(3)));
+        audio.tick(1);
+        break;
+      case 'camq':
+        this.feeds.quad = !this.feeds.quad;
         audio.tick(1);
         break;
       case 'cover':
@@ -594,18 +681,44 @@ export class Cockpit {
     sim.progradeAllowed = pro;
     sim.input.sas = pro ? 'prograde' : 'hold';
     sim.setAssist(this.assist && this.bus);
-    this.host.prompt(this.hover ? `${this.hover.label}  [${this.hover.key} / Click]` : '');
+    this.host.prompt(this.hover ? `${this.hover.label}  [${this.hover.key ? `${this.hover.key} / ` : ''}Click]` : '');
 
     // ---- meshes follow the controls
+    this.time += dt;
     this.wheel.rotation.z += ((-sim.input.pitch * 0.9) - this.wheel.rotation.z) * Math.min(1, dt * 12);
-    this.wheel.quaternion.multiply(this.q.identity());
     this.lever.rotation.z = THREE.MathUtils.lerp(0.55, -0.55, sim.input.throttle);
-    this.light.intensity = this.bus ? (this.alarmT > 0 && Math.sin(performance.now() / 120) > 0 ? 0.8 : 1.6) : 0.15;
-    this.light.color.setHex(this.alarmT > 0 ? 0xff4030 : 0xffd2a0);
+    const alarm = this.alarmT > 0;
+    this.light.intensity = this.bus ? (alarm && Math.sin(performance.now() / 120) > 0 ? 0.25 : 0.45) : 0.06;
+    this.light.color.setHex(alarm ? 0xff4030 : 0xdfeaff);
     this.root.getWorldPosition(this.light.position);
+    this.ledMat.emissiveIntensity = this.bus ? 1.1 : 0.03;
+    this.ledMat.emissive.setHex(alarm ? 0xff5040 : 0xdfeeff);
+    this.animateSwitches(Math.min(dt, 0.033));
 
     // ---- systems
     if (flying || sim.phase === 'prelaunch') this.systems(dt, sim, flying);
+
+    // ---- storm interference on the displays: short random glitches, a hard one before a surge trips the bus
+    this.glitchPulse = Math.max(0, this.glitchPulse - dt * 3);
+    this.glitchT -= dt;
+    if (this.glitchT <= 0) {
+      this.glitchT = 5 + Math.random() * 9;
+      this.glitchPulse = 0.5 + Math.random() * 0.4;
+    }
+    this.glitch = Math.max(this.surgeT > 0 ? 1 : 0, this.glitchPulse);
+    const onK = this.screens ? 1 : 0;
+    for (const key of ['cam', 'flight', 'map'] as const) {
+      const u = this.disp[key].s.u;
+      u.uTime.value = this.time;
+      u.uGlitch.value = this.glitch;
+      u.uOn.value += (onK - u.uOn.value) * Math.min(1, dt * 10);
+    }
+    // flown path for the mission map (sim time, so time warp counts)
+    if (sim.liftedOff && sim.time - this.trailT > 2) {
+      this.trailT = sim.time;
+      this.trail.push([this.downrange(sim), sim.alt / 1000]);
+      if (this.trail.length > 400) this.trail.shift();
+    }
 
     // ---- displays (~10 Hz)
     this.drawT -= dt;
@@ -613,18 +726,33 @@ export class Cockpit {
       this.drawT = 0.1;
       this.drawPanel(sim);
       this.drawClipboard(sim);
+      this.drawCamBar();
       if (this.screens) {
-        if (this.has('fuel')) this.drawFuel(sim);
-        if (this.has('nav')) this.drawNav(sim);
-        if (this.has('guidance')) this.drawGuidance(sim);
-      } else {
-        for (const k of ['fuel', 'nav', 'guidance'] as const) {
-          const m = this.mon[k];
-          m.ctx.fillStyle = '#000';
-          m.ctx.fillRect(0, 0, 320, 240);
-          m.tex.needsUpdate = true;
-        }
+        this.drawFlight(sim);
+        this.drawMap(sim);
+        this.syncCamDisplay(sim);
       }
+    }
+  }
+
+  /** Levers flip, buttons sink, the guard swings: a small spring per control gives the click a little overshoot. */
+  private animateSwitches(dt: number): void {
+    const held: Partial<Record<Ctl, boolean>> = {
+      main: this.main, pumps: this.pumps, guide: this.guideAligned || this.alignT > 0, arm: this.armed,
+      assist: this.assist, monitors: this.monitors, cover: this.coverOpen,
+    };
+    for (const id of Object.keys(this.sw) as Ctl[]) {
+      const s = this.sw[id]!;
+      const kick = this.kick[id] ?? 0;
+      if (kick > 0) this.kick[id] = Math.max(0, kick - dt);
+      let target = id in held ? (held[id] ? 1 : 0) : kick > 0 ? 1 : 0;
+      if (id === 'ignite' && this.ignited) target = Math.max(target, 0.6);
+      s.vel += ((target - s.pos) * 700 - s.vel * 30) * dt;
+      s.pos += s.vel * dt;
+      if (s.kind === 'toggle') s.obj.rotation.x = 0.55 - 1.1 * s.pos;
+      else if (s.kind === 'push') s.obj.position.z = s.z0 - 0.006 * s.pos;
+      else if (s.kind === 'guard') s.obj.rotation.x = -1.9 * s.pos;
+      else s.obj.position.z = s.z0 + 0.018 * s.pos;
     }
   }
 
@@ -645,6 +773,14 @@ export class Cockpit {
       }
     }
     this.alarmT = Math.max(0, this.alarmT - dt);
+    // a storm surge: the displays tear and roll for a moment, then the bus breaker trips
+    if (this.surgeT > 0) {
+      this.surgeT -= dt;
+      if (this.surgeT <= 0) {
+        this.breaker = true;
+        storyAudio.breakerPop();
+      }
+    }
     // radiation: the dose grows with the time spent inside the belts (sim time, so warp counts)
     const simDt = Math.max(0, sim.time - this.lastSimTime);
     this.lastSimTime = sim.time;
@@ -731,8 +867,7 @@ export class Cockpit {
     }
     if (roll < 0.65) {
       // storm surge: the capsule bus breaker trips, monitors go dark
-      this.breaker = true;
-      storyAudio.breakerPop();
+      this.surgeT = 1.1;
       this.alarmT = 2;
       this.host.call('flightSurge');
       return;
@@ -746,14 +881,16 @@ export class Cockpit {
   }
 
   private updateHover(): void {
-    const cam = this.fs.camera;
-    this.ray.setFromCamera(new THREE.Vector2(0, 0), cam);
-    const hit = this.ray.intersectObject(this.panel.mesh, false)[0];
+    this.ray.setFromCamera(new THREE.Vector2(0, 0), this.fs.camera);
     this.hover = null;
-    if (!hit?.uv || hit.distance > 2) return;
-    const px = hit.uv.x * PANEL_W;
-    const py = (1 - hit.uv.y) * PANEL_H;
-    for (const c of CONTROLS) if (px >= c.x && px <= c.x + c.w && py >= c.y && py <= c.y + c.h) this.hover = c;
+    const targets: Array<[THREE.Mesh, Control[], number, number]> = [[this.panel.mesh, CONTROLS, PANEL_W, PANEL_H], [this.camBar.mesh, CAM_BUTTONS, 512, 64]];
+    for (const [mesh, list, w, h] of targets) {
+      const hit = this.ray.intersectObject(mesh, false)[0];
+      if (!hit?.uv || hit.distance > 2) continue;
+      const px = hit.uv.x * w;
+      const py = (1 - hit.uv.y) * h;
+      for (const c of list) if (px >= c.x && px <= c.x + c.w && py >= c.y && py <= c.y + c.h) this.hover = c;
+    }
   }
 
   // ------------------------------------------------------------ camera
@@ -779,43 +916,58 @@ export class Cockpit {
     }
   }
 
-  /** External camera monitor (render target, ~10 fps). Call before the main render. */
+  /** External camera feeds (512 px render targets, ~14 fps in total). Call BEFORE the main render. */
   renderMonitors(renderer: THREE.WebGLRenderer, dt: number): void {
     const sim = this.sim;
     if (!sim || !this.has('camera') || !this.screens) return;
-    this.camT -= dt;
-    if (this.camT > 0) return;
-    this.camT = 0.1;
-    const fs = this.fs;
-    const len = fs.rocketLength;
-    const r = fs.mountR;
-    const cam = this.extCam;
-    const top = len * 0.5;
-    switch (CAM_VIEWS[this.camView]) {
-      case 'TAIL':
-        fs.bodyPoint(-(r + 0.6), top - 1, 0, cam.position);
-        fs.bodyPoint(-(r + 1.5), -len, 0, this.v);
-        break;
-      case 'ENGINE':
-        fs.bodyPoint(-(r + 3), -len * 0.45, 4, cam.position);
-        fs.bodyPoint(0, -len * 0.75, 0, this.v);
-        break;
-      case 'TRACKING':
-        fs.bodyPoint(-len * 1.4, 0, len * 1.2, cam.position);
-        fs.bodyPoint(0, 0, 0, this.v);
-        break;
-      default:
-        fs.bodyPoint(0.3, top + 0.4, r + 0.4, cam.position);
-        fs.bodyPoint(0, -len, 0, this.v);
+    this.feeds.render(renderer, dt, sim);
+  }
+
+  /** Points the CAMERAS display at the feed(s) that are selected. */
+  private syncCamDisplay(sim: FlightSim): void {
+    const d = this.disp.cam;
+    const u = d.s.u;
+    if (!this.has('camera')) {
+      this.page(d.ctx, 'CAMERAS', sim);
+      d.ctx.fillStyle = '#5f7f92';
+      d.ctx.font = '700 20px Consolas, monospace';
+      d.ctx.textAlign = 'center';
+      d.ctx.fillText('NO CAMERA MODULE', 256, 200);
+      d.tex.needsUpdate = true;
+      u.uFeed.value = 0;
+      u.uMap.value = d.tex;
+      return;
     }
-    const up = new THREE.Vector3(-1, 0, 0).transformDirection(fs.body.matrixWorld);
-    cam.up.copy(up);
-    cam.lookAt(this.v);
-    cam.updateMatrixWorld();
-    const prev = renderer.getRenderTarget();
-    renderer.setRenderTarget(this.rt);
-    renderer.render(fs.scene, cam);
-    renderer.setRenderTarget(prev);
+    const f = this.feeds;
+    u.uFeed.value = f.quad ? 2 : 1;
+    u.uMap.value = f.texture(0);
+    u.uMap1.value = f.texture(1);
+    u.uMap2.value = f.texture(2);
+    u.uMap3.value = f.texture(3);
+    u.uOverlay.value = f.overlay;
+    // camera auto gain: wide open at night, stopped down in sunlight
+    u.uGain.value = 1.4 + 2.6 * (1 - this.fs.sunLevel);
+  }
+
+  private drawCamBar(): void {
+    const c = this.camBar.ctx;
+    const on = this.screens && this.has('camera');
+    const names = ['TAIL', 'ENG', 'INTER', 'PAD', 'FWD', 'ALL'];
+    c.fillStyle = '#14171a';
+    c.fillRect(0, 0, 512, 64);
+    CAM_BUTTONS.forEach((b, i) => {
+      const sel = on && (i === 5 ? this.feeds.quad : !this.feeds.quad && this.feeds.selected === i);
+      c.fillStyle = sel ? '#1c4f6e' : this.hover === b ? '#30363d' : '#22262b';
+      c.fillRect(b.x, b.y, b.w, b.h);
+      c.strokeStyle = sel ? '#4fc3f7' : '#3a4048';
+      c.lineWidth = 2;
+      c.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      c.fillStyle = on ? (sel ? '#eaf6ff' : '#8fd4f5') : '#4a5056';
+      c.font = '700 20px Consolas, monospace';
+      c.textAlign = 'center';
+      c.fillText(names[i], b.x + b.w / 2, b.y + 38);
+    });
+    this.camBar.tex.needsUpdate = true;
   }
 
   // ------------------------------------------------------------ drawing
@@ -861,39 +1013,60 @@ export class Cockpit {
   }
 
   private lamp(c: CanvasRenderingContext2D, x: number, y: number, label: string, on: boolean, color = '#ff3a2a'): void {
-    c.fillStyle = on ? color : '#26181a';
-    c.fillRect(x, y, 86, 30);
+    c.fillStyle = on ? color : '#221a1b';
+    c.fillRect(x, y, 104, 34);
     c.strokeStyle = '#4a4e52';
-    c.strokeRect(x, y, 86, 30);
+    c.lineWidth = 1.5;
+    c.strokeRect(x, y, 104, 34);
     c.fillStyle = on ? '#200000' : '#5c4a4a';
-    c.font = '700 11px Consolas, monospace';
+    c.font = '700 12px Consolas, monospace';
     c.textAlign = 'center';
-    c.fillText(label, x + 43, y + 20);
+    c.fillText(label, x + 52, y + 22);
+  }
+
+  /** Backlit label: glows blueprint-blue while the bus is powered. */
+  private lit(c: CanvasRenderingContext2D, text: string, x: number, y: number, px: number, on: boolean, align: CanvasTextAlign = 'center'): void {
+    c.font = `700 ${px}px Consolas, monospace`;
+    c.textAlign = align;
+    c.shadowColor = on ? '#4fc3f7' : 'transparent';
+    c.shadowBlur = on ? 9 : 0;
+    c.fillStyle = on ? '#d9f1ff' : '#6b7178';
+    c.fillText(text, x, y);
+    c.shadowBlur = 0;
+  }
+
+  private bar(c: CanvasRenderingContext2D, x: number, y: number, w: number, label: string, k: number, on: boolean, warn: boolean): void {
+    this.lit(c, label, x, y + 14, 13, on, 'left');
+    this.lit(c, on ? `${Math.round(k * 100)}%` : '--', x + w, y + 14, 13, on, 'right');
+    c.fillStyle = '#0a0c0e';
+    c.fillRect(x, y + 24, w, 22);
+    c.strokeStyle = '#3a4048';
+    c.lineWidth = 1.5;
+    c.strokeRect(x, y + 24, w, 22);
+    if (on) {
+      c.fillStyle = warn ? '#ff5a3a' : '#4fc3f7';
+      c.fillRect(x + 2, y + 26, (w - 4) * Math.min(1, Math.max(0, k)), 18);
+    }
   }
 
   private drawPanel(sim: FlightSim): void {
     const c = this.panel.ctx;
     const on = this.bus;
-    c.fillStyle = '#2a2d30';
+    c.shadowBlur = 0;
+    c.fillStyle = '#16191c';
     c.fillRect(0, 0, PANEL_W, PANEL_H);
-    // panel screws + plates
-    c.fillStyle = '#23262a';
-    c.fillRect(8, 8, PANEL_W - 16, 196);
-    c.fillRect(8, 210, 700, 140);
-    c.fillRect(8, 354, PANEL_W - 16, 150);
-    const dim = (k: number) => (on ? k : 0);
-    // gauges
-    const altKm = sim.alt / 1000;
-    this.gauge(c, 80, 106, 74, dim(Math.min(1, altKm / 250)), 'ALT km', on ? altKm.toFixed(1) : '--');
-    const v = sim.liftedOff ? sim.orbitalSpeed : sim.surfaceSpeed;
-    this.gauge(c, 240, 106, 74, dim(v / 8000), 'VEL m/s', on ? v.toFixed(0) : '--');
-    this.gauge(c, 400, 106, 74, dim(sim.gForce / 6), 'G', on ? sim.gForce.toFixed(1) : '--', sim.gForce > 5);
-    // attitude: pitch from vertical, with the guidance target if aligned
-    this.attitude(c, 560, 106, 78, sim, on);
-    this.gauge(c, 720, 106, 74, sim.input.throttle, 'THROTTLE', `${Math.round(sim.input.throttle * 100)} %`);
-    this.gauge(c, 870, 70, 56, dim(this.battery), 'BATT', on ? `${Math.round(this.battery * 100)}%` : '--', this.battery < 0.2);
-    this.gauge(c, 960, 150, 50, dim(this.engineTemp), 'TEMP', '', this.engineTemp > 0.8);
-    // warning lamps
+    for (const [x, y, w, h] of [[8, 8, 1008, 92], [8, 106, 1008, 100], [8, 212, 704, 140], [718, 212, 298, 140], [8, 356, 1008, 148]]) {
+      c.fillStyle = '#20242a';
+      c.fillRect(x, y, w, h);
+      c.fillStyle = '#0c0e10';
+      for (const [sx, sy] of [[x + 9, y + 9], [x + w - 9, y + 9], [x + 9, y + h - 9], [x + w - 9, y + h - 9]]) {
+        c.beginPath();
+        c.arc(sx, sy, 3, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+    // caution / warning lamps
+    this.lit(c, 'CAUTION / WARNING', 28, 32, 12, on, 'left');
     const lamps: Array<[string, boolean, string?]> = [
       ['MASTER ALM', on && this.alarmT > 0 && Math.floor(performance.now() / 300) % 2 === 0],
       ['OVERHEAT', on && this.engineTemp > 0.8],
@@ -905,23 +1078,30 @@ export class Cockpit {
       ['SEP FAIL', on && this.sepStuck],
       ['RADIATION', on && this.doseRate > 0, '#ffb020'],
     ];
-    lamps.forEach(([l, s, col], i) => this.lamp(c, 16 + (i % 5) * 90, 222 + Math.floor(i / 5) * 40, l, s, col));
-    // digital clock / countdown
-    c.fillStyle = '#060807';
-    c.fillRect(470, 222, 230, 70);
+    lamps.forEach(([l, s, col], i) => this.lamp(c, 20 + i * 110, 46, l, s, col));
+    // mission clock
+    c.fillStyle = '#050607';
+    c.fillRect(22, 118, 280, 76);
     c.fillStyle = on ? '#ffb020' : '#2a1a08';
-    c.font = '700 30px Consolas, monospace';
+    c.font = '700 34px Consolas, monospace';
     c.textAlign = 'center';
     const clock = sim.phase === 'prelaunch' ? `T-${Math.max(0, this.countdownLeft).toFixed(0).padStart(2, '0')}` : `T+${fmtMet(sim.met)}`;
-    c.fillText(on ? clock : '', 585, 268);
-    c.font = '600 12px Consolas, monospace';
-    c.fillStyle = on ? '#8fd0a0' : '#1a2a1e';
-    c.fillText(on ? (this.armed ? (sim.phase === 'prelaunch' ? 'ENGINES ARMED' : `STAGE ${sim.stats.stagesFired + 1}`) : 'SAFE') : '', 585, 286);
-    c.fillStyle = '#c9c4b5';
-    c.font = '600 11px Consolas, monospace';
-    c.fillText(this.warp > 1 ? `COAST ${this.warp}x` : '', 585, 304);
-    // switches
-    for (const ctl of CONTROLS) this.drawControl(c, ctl, sim);
+    c.fillText(on ? clock : '', 162, 160);
+    c.font = '600 13px Consolas, monospace';
+    c.fillStyle = on ? '#8fd4f5' : '#1a2630';
+    c.fillText(on ? (this.armed ? (sim.phase === 'prelaunch' ? 'ENGINES ARMED' : `STAGE ${sim.stats.stagesFired + 1}`) : 'SAFE') : '', 162, 184);
+    this.bar(c, 330, 122, 210, 'BUS BATTERY', this.battery, on, this.battery < 0.2);
+    this.bar(c, 566, 122, 210, 'ENGINE TEMP', Math.min(1, this.engineTemp), on, this.engineTemp > 0.8);
+    this.bar(c, 802, 122, 198, 'THROTTLE', sim.input.throttle, true, false);
+    // attitude ball, g meter, name plate
+    this.attitude(c, 86, 282, 60, sim, on);
+    this.gauge(c, 224, 282, 58, on ? sim.gForce / 6 : 0, 'G', on ? sim.gForce.toFixed(1) : '--', sim.gForce > 5);
+    drawEmblem(c, 332, 250, 18, on ? '#8fd4f5' : '#4a5056');
+    this.lit(c, 'MERIDIAN CREW VEHICLE', 362, 248, 16, on, 'left');
+    this.lit(c, 'PANEL A  -  PN 0417-C', 362, 270, 12, false, 'left');
+    if (this.warp > 1) this.lit(c, `COAST ${this.warp}x`, 362, 302, 14, on, 'left');
+    if (this.dose > 0.05) this.lit(c, `DOSE ${this.dose.toFixed(1)}`, 362, 328, 13, on, 'left');
+    for (const ctl of CONTROLS) this.drawControl(c, ctl);
     this.panel.tex.needsUpdate = true;
   }
 
@@ -969,77 +1149,49 @@ export class Cockpit {
     }
   }
 
-  private drawControl(c: CanvasRenderingContext2D, ctl: Control, sim: FlightSim): void {
+  private drawControl(c: CanvasRenderingContext2D, ctl: Control): void {
     const hov = this.hover === ctl;
-    const state: Record<Ctl, boolean> = {
+    const bus = this.bus;
+    const state: Partial<Record<Ctl, boolean>> = {
       main: this.main, pumps: this.pumps, guide: this.guideAligned, arm: this.armed, ignite: this.ignited,
-      assist: this.assist, monitors: this.monitors, breaker: this.breaker, coast: this.coast, cover: this.coverOpen,
-      stage: false, sep: this.sepStuck, cam: false,
+      assist: this.assist, monitors: this.monitors, breaker: this.breaker, coast: this.coast, cover: this.coverOpen, sep: this.sepStuck,
     };
-    const on = state[ctl.id];
-    c.fillStyle = hov ? '#3b4148' : '#2e3236';
+    const on = !!state[ctl.id];
+    c.fillStyle = hov ? '#2c333a' : '#1a1d21';
     c.fillRect(ctl.x, ctl.y, ctl.w, ctl.h);
-    c.strokeStyle = hov ? '#e8e3d4' : '#4a4f55';
+    c.strokeStyle = hov ? '#d9f1ff' : '#343a41';
     c.lineWidth = hov ? 3 : 1.5;
-    c.strokeRect(ctl.x, ctl.y, ctl.w, ctl.h);
+    c.strokeRect(ctl.x + 1, ctl.y + 1, ctl.w - 2, ctl.h - 2);
     const cx = ctl.x + ctl.w / 2;
-    c.textAlign = 'center';
-    if (ctl.id === 'ignite') {
-      c.fillStyle = on ? '#ff6040' : '#a3261c';
+    if (!['ignite', 'stage', 'cover', 'sep', 'coast', 'cam'].includes(ctl.id)) {
+      // recess under the lever and a status light above it
+      c.fillStyle = '#0a0c0e';
       c.beginPath();
-      c.arc(cx, ctl.y + 62, 38, 0, Math.PI * 2);
+      c.arc(cx, ctl.y + ctl.h / 2 - 12, 17, 0, Math.PI * 2);
       c.fill();
-      c.strokeStyle = '#1a1a1a';
-      c.lineWidth = 4;
-      c.stroke();
-    } else if (ctl.id === 'stage') {
-      c.fillStyle = this.coverOpen ? '#e0b030' : '#555';
-      c.fillRect(ctl.x + 30, ctl.y + 12, ctl.w - 60, 30);
-      if (!this.coverOpen) {
-        c.fillStyle = 'rgba(200,30,20,0.85)';
-        c.fillRect(ctl.x + 20, ctl.y + 6, ctl.w - 40, 42);
-      }
-    } else if (ctl.id === 'cover') {
-      c.fillStyle = this.coverOpen ? '#7a2a20' : '#c0281c';
-      c.fillRect(ctl.x + 20, ctl.y + 10, ctl.w - 40, 22);
-    } else if (ctl.id === 'sep') {
-      // yellow / black T-handle
-      c.fillStyle = '#e0b030';
-      c.fillRect(cx - 40, ctl.y + 40, 80, 18);
-      c.fillRect(cx - 8, ctl.y + 58, 16, 40);
-      c.fillStyle = '#111';
-      for (let i = 0; i < 4; i++) c.fillRect(cx - 36 + i * 20, ctl.y + 40, 9, 18);
-      if (this.sepStuck && Math.floor(performance.now() / 250) % 2 === 0) {
-        c.strokeStyle = '#ff3020';
-        c.lineWidth = 4;
-        c.strokeRect(ctl.x + 4, ctl.y + 4, ctl.w - 8, ctl.h - 8);
-      }
+      const lamp = on && (bus || ctl.id === 'main');
+      const col = lamp ? (ctl.id === 'breaker' ? '#ff3020' : '#6ee7a0') : '#1c2420';
+      c.fillStyle = col;
+      c.shadowColor = lamp ? col : 'transparent';
+      c.shadowBlur = lamp ? 10 : 0;
+      c.beginPath();
+      c.arc(cx, ctl.y + 16, 6, 0, Math.PI * 2);
+      c.fill();
+      c.shadowBlur = 0;
     } else if (ctl.id === 'coast' || ctl.id === 'cam') {
-      c.fillStyle = on ? '#40d080' : '#203028';
-      c.fillRect(ctl.x + 8, ctl.y + 10, 16, 16);
-    } else {
-      // toggle lever: up = on
-      c.fillStyle = '#15171a';
-      c.fillRect(cx - 14, ctl.y + 34, 28, 56);
-      c.fillStyle = '#d8d2c2';
-      const ly = on ? ctl.y + 22 : ctl.y + 70;
-      c.fillRect(cx - 6, Math.min(ly, ctl.y + 62), 12, 30);
-      c.beginPath();
-      c.arc(cx, ly, 9, 0, Math.PI * 2);
-      c.fill();
-      // status light
-      c.fillStyle = on ? (ctl.id === 'breaker' ? '#ff3020' : '#40e070') : '#1e2a22';
-      c.beginPath();
-      c.arc(cx, ctl.y + 14, 6, 0, Math.PI * 2);
-      c.fill();
+      c.fillStyle = on && bus ? '#6ee7a0' : '#1c2420';
+      c.fillRect(ctl.x + 10, ctl.y + 12, 12, 12);
+    } else if (ctl.id === 'sep' && this.sepStuck && Math.floor(performance.now() / 250) % 2 === 0) {
+      c.strokeStyle = '#ff3020';
+      c.lineWidth = 4;
+      c.strokeRect(ctl.x + 4, ctl.y + 4, ctl.w - 8, ctl.h - 8);
     }
-    c.fillStyle = '#e8e3d4';
-    c.font = '700 12px Consolas, monospace';
-    c.fillText(ctl.label, cx, ctl.y + ctl.h - 26);
-    c.fillStyle = '#a0a8a0';
+    const name = ctl.id === 'cover' ? (this.coverOpen ? 'GUARD OPEN' : 'STAGE GUARD') : ctl.label;
+    this.lit(c, name, cx, ctl.y + ctl.h - 26, 12, bus || ctl.id === 'main' || ctl.id === 'sep');
+    c.fillStyle = '#7d858d';
     c.font = '600 11px Consolas, monospace';
-    c.fillText(`[${ctl.key}]`, cx, ctl.y + ctl.h - 10);
-    void sim;
+    c.textAlign = 'center';
+    c.fillText(`[${ctl.key}]`, cx, ctl.y + ctl.h - 9);
   }
 
   private drawClipboard(sim: FlightSim): void {
@@ -1093,60 +1245,304 @@ export class Cockpit {
     return 0;
   }
 
+  /** Page of the old 320 x 240 layout (drawn scaled up on the mission map). */
   private screenBase(c: CanvasRenderingContext2D, title: string): void {
-    c.fillStyle = '#010604';
+    c.fillStyle = '#03080c';
     c.fillRect(0, 0, 320, 240);
-    c.fillStyle = 'rgba(80,255,140,0.05)';
-    for (let y = 0; y < 240; y += 3) c.fillRect(0, y, 320, 1);
-    c.fillStyle = '#6ef0a0';
-    c.font = '700 13px Consolas, monospace';
+    c.fillStyle = '#4fc3f7';
+    c.font = '700 12px Consolas, monospace';
     c.textAlign = 'left';
-    c.fillText(title, 8, 16);
+    c.fillText(title, 9, 17);
   }
 
-  private drawFuel(sim: FlightSim): void {
-    const m = this.mon.fuel;
-    const c = m.ctx;
-    this.screenBase(c, 'FUEL / ENGINE');
-    const v = sim.vehicle;
-    let i = 0;
-    for (const g of v.groups) {
-      let f = 0;
-      let attached = false;
-      for (const t of g.tanks) {
-        if (v.parts[t].attached) attached = true;
-        f += v.parts[t].fuel;
+  /** Common look of the 512 x 384 instrument pages: title, mission clock, header line. */
+  private page(c: CanvasRenderingContext2D, title: string, sim: FlightSim): void {
+    c.shadowBlur = 0;
+    c.setLineDash([]);
+    c.fillStyle = '#03080c';
+    c.fillRect(0, 0, 512, 384);
+    c.fillStyle = '#4fc3f7';
+    c.font = '700 18px Consolas, monospace';
+    c.textAlign = 'left';
+    c.fillText(title, 14, 26);
+    c.textAlign = 'right';
+    c.fillStyle = '#bfe9ff';
+    c.fillText(sim.phase === 'prelaunch' ? `T-${Math.max(0, this.countdownLeft).toFixed(0).padStart(2, '0')}` : `T+${fmtMet(sim.met)}`, 498, 26);
+    c.strokeStyle = 'rgba(79,195,247,0.5)';
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.moveTo(12, 36);
+    c.lineTo(500, 36);
+    c.stroke();
+  }
+
+  /** FLIGHT display: altitude, speed, throttle, Q, heat, fuel per stage, guidance corridor. */
+  private drawFlight(sim: FlightSim): void {
+    const d = this.disp.flight;
+    const c = d.ctx;
+    this.page(c, 'FLIGHT', sim);
+    const B = '#4fc3f7';
+    const T = '#dff3ff';
+    const DIM = '#5f7f92';
+    const WARN = '#ffb020';
+    const BAD = '#ff5a3a';
+    const OK = '#6ee7a0';
+    const num = (label: string, value: string, unit: string, y: number, col = T): void => {
+      c.textAlign = 'left';
+      c.fillStyle = DIM;
+      c.font = '600 13px Consolas, monospace';
+      c.fillText(label, 14, y);
+      c.fillStyle = col;
+      c.font = '700 34px Consolas, monospace';
+      c.fillText(value, 14, y + 34);
+      const w = c.measureText(value).width;
+      c.fillStyle = DIM;
+      c.font = '600 13px Consolas, monospace';
+      c.fillText(unit, 20 + w, y + 34);
+    };
+    const altKm = sim.alt / 1000;
+    const v = sim.liftedOff ? sim.orbitalSpeed : sim.surfaceSpeed;
+    num('ALTITUDE', altKm < 100 ? altKm.toFixed(1) : altKm.toFixed(0), 'km', 58);
+    num('SPEED', v.toFixed(0), 'm/s', 122);
+    num('VERTICAL', sim.vVert.toFixed(0), 'm/s', 186, sim.vVert < -5 && sim.liftedOff ? WARN : T);
+    num('LOAD', sim.gForce.toFixed(1), 'g', 250, sim.gForce > 5 ? BAD : T);
+    const vbar = (x: number, label: string, k: number, col: string, mark: number, text: string): void => {
+      const y0 = 62;
+      const h = 216;
+      const kk = Math.min(1, Math.max(0, k));
+      c.strokeStyle = 'rgba(79,195,247,0.55)';
+      c.lineWidth = 1.5;
+      c.strokeRect(x, y0, 26, h);
+      c.fillStyle = col;
+      c.fillRect(x + 3, y0 + 3 + (h - 6) * (1 - kk), 20, (h - 6) * kk);
+      c.strokeStyle = WARN;
+      c.beginPath();
+      c.moveTo(x - 4, y0 + h * (1 - mark));
+      c.lineTo(x + 30, y0 + h * (1 - mark));
+      c.stroke();
+      c.textAlign = 'center';
+      c.fillStyle = DIM;
+      c.font = '600 12px Consolas, monospace';
+      c.fillText(label, x + 13, y0 + h + 16);
+      c.fillStyle = T;
+      c.font = '700 13px Consolas, monospace';
+      c.fillText(text, x + 13, y0 - 7);
+    };
+    const qk = sim.q / CONFIG.flight.limits.maxQ;
+    vbar(196, 'THR', sim.input.throttle, B, 0.7, `${Math.round(sim.input.throttle * 100)}`);
+    vbar(240, 'Q', qk, qk > 0.6 ? BAD : B, 0.6, `${(sim.q / 1000).toFixed(0)}k`);
+    vbar(284, 'HEAT', sim.heat, sim.heat > 0.6 ? BAD : B, 0.6, `${Math.round(sim.heat * 100)}`);
+    // fuel per stage
+    c.textAlign = 'left';
+    c.fillStyle = DIM;
+    c.font = '600 13px Consolas, monospace';
+    c.fillText('FUEL / STAGE', 336, 58);
+    if (this.has('fuel')) {
+      const vh = sim.vehicle;
+      let i = 0;
+      for (const g of vh.groups) {
+        let f = 0;
+        let attached = false;
+        for (const t of g.tanks) {
+          if (vh.parts[t].attached) attached = true;
+          f += vh.parts[t].fuel;
+        }
+        if (!attached || i > 3) continue;
+        const k = g.capacity > 0 ? f / g.capacity : 0;
+        const y = 68 + i * 44;
+        c.fillStyle = T;
+        c.font = '12px Consolas, monospace';
+        c.fillText(g.label.slice(0, 20), 336, y + 12);
+        c.strokeStyle = 'rgba(79,195,247,0.55)';
+        c.strokeRect(336, y + 18, 160, 14);
+        c.fillStyle = k < 0.12 ? BAD : B;
+        c.fillRect(338, y + 20, 156 * k, 10);
+        i++;
       }
-      if (!attached || i > 4) continue;
-      const k = g.capacity > 0 ? f / g.capacity : 0;
-      const y = 32 + i * 30;
-      c.fillStyle = '#9ad8b0';
       c.font = '12px Consolas, monospace';
-      c.fillText(g.label.slice(0, 14), 8, y + 12);
-      c.strokeStyle = '#3a8a5a';
-      c.strokeRect(120, y, 190, 16);
-      c.fillStyle = k < 0.12 ? '#ff5a3a' : '#6ef0a0';
-      c.fillRect(121, y + 1, 188 * k, 14);
-      i++;
+      c.fillStyle = T;
+      c.fillText(`THRUST ${(sim.thrust / 1000).toFixed(0)} kN  x${sim.thrustScale.toFixed(2)}`, 336, 262);
+      c.fillStyle = this.engineTemp > 0.8 ? BAD : T;
+      c.fillText(`ENGINE ${Math.round(400 + this.engineTemp * 600)} K`, 336, 280);
+      if (this.leakUid) {
+        c.fillStyle = BAD;
+        c.fillText('LEAK', 462, 280);
+      }
+    } else {
+      c.fillText('NO FUEL MONITOR', 336, 90);
     }
-    c.fillStyle = '#9ad8b0';
-    c.fillText(`THRUST ${(sim.thrust / 1000).toFixed(0)} kN   x${sim.thrustScale.toFixed(2)}`, 8, 200);
-    c.fillStyle = this.engineTemp > 0.8 ? '#ff5a3a' : '#9ad8b0';
-    c.fillText(`ENGINE TEMP ${Math.round(400 + this.engineTemp * 600)} K`, 8, 220);
-    if (this.leakUid) {
-      c.fillStyle = '#ff5a3a';
-      c.fillText('LEAK', 260, 220);
+    // guidance corridor: the marker has to stay inside the green band
+    const gy = 318;
+    c.textAlign = 'left';
+    c.font = '600 13px Consolas, monospace';
+    c.strokeStyle = 'rgba(79,195,247,0.55)';
+    c.strokeRect(14, gy, 484, 34);
+    if (!this.has('guidance') || !this.guideAligned) {
+      const blink = Math.floor(performance.now() / 400) % 2 === 0;
+      c.fillStyle = this.has('guidance') && blink ? WARN : DIM;
+      c.fillText(!this.has('guidance') ? 'NO GUIDANCE COMPUTER' : this.alignT > 0 ? 'GUIDANCE ALIGNING...' : 'GUIDANCE NOT ALIGNED  [3]', 150, gy + 22);
+    } else {
+      const tgt = sim.liftedOff ? sim.guidance() : 90;
+      const err = sim.pitchDeg - tgt;
+      const ok = Math.abs(err) < 4;
+      c.fillStyle = 'rgba(110,231,160,0.25)';
+      c.fillRect(256 - 48, gy + 2, 96, 30);
+      c.fillStyle = OK;
+      c.fillRect(255, gy - 3, 2, 40);
+      c.fillStyle = ok ? OK : WARN;
+      c.fillRect(252 + THREE.MathUtils.clamp(err, -19.5, 19.5) * 12, gy - 4, 8, 42);
+      c.fillStyle = T;
+      c.fillText(`PITCH ${sim.pitchDeg.toFixed(0)}°  TARGET ${tgt.toFixed(0)}°`, 14, gy - 8);
+      c.textAlign = 'right';
+      c.fillStyle = ok ? OK : WARN;
+      c.fillText(ok ? 'IN CORRIDOR' : err > 0 ? 'PITCH OVER  (D) >' : '< (A)  PITCH UP', 498, gy - 8);
     }
-    m.tex.needsUpdate = true;
+    c.textAlign = 'left';
+    c.fillStyle = DIM;
+    c.font = '600 12px Consolas, monospace';
+    c.fillText(`APO ${isFinite(sim.orbit.apoAlt) ? (sim.orbit.apoAlt / 1000).toFixed(0) : '--'} km    PERI ${(sim.orbit.periAlt / 1000).toFixed(0)} km`, 14, 374);
+    d.tex.needsUpdate = true;
   }
 
-  private drawNav(sim: FlightSim): void {
-    if (this.host.act() >= 2) {
-      this.drawLunarNav(sim);
+  /** Distance flown over the ground from the pad (km, east positive). */
+  private downrange(sim: FlightSim): number {
+    const d = Math.atan2(sim.y, sim.x) - sim.padTheta();
+    return (Math.atan2(Math.sin(d), Math.cos(d)) * CONFIG.flight.earth.radius) / 1000;
+  }
+
+  /** MISSION MAP display: trajectory, target and a phase bar. */
+  private drawMap(sim: FlightSim): void {
+    const d = this.disp.map;
+    const c = d.ctx;
+    if (!this.has('nav')) {
+      this.page(c, 'MISSION MAP', sim);
+      c.fillStyle = '#5f7f92';
+      c.font = '700 20px Consolas, monospace';
+      c.textAlign = 'center';
+      c.fillText('NO NAVIGATION MODULE', 256, 200);
+      d.tex.needsUpdate = true;
       return;
     }
-    const m = this.mon.nav;
-    const c = m.ctx;
+    const dr = this.downrange(sim);
+    const altKm = sim.alt / 1000;
+    const act2 = this.host.act() >= 2;
+    if (act2 || sim.inOrbit || Math.abs(dr) > 2600 || altKm > 420) {
+      // far from the pad: the whole Earth (or the way to the Moon)
+      c.save();
+      c.scale(1.6, 1.6);
+      if (act2) this.drawLunarNav(sim, c);
+      else this.drawNav(sim, c);
+      c.restore();
+    } else this.drawAscent(sim, c, dr, altKm);
+    this.phaseBar(c, sim);
+    d.tex.needsUpdate = true;
+  }
+
+  /** Ascent profile: altitude over downrange, flown path, predicted path, edge of space, target orbit. */
+  private drawAscent(sim: FlightSim, c: CanvasRenderingContext2D, dr: number, altKm: number): void {
+    this.page(c, 'MISSION MAP', sim);
+    const x0 = 44;
+    const y0 = 316;
+    const w = 452;
+    const h = 262;
+    const xMax = Math.max(300, Math.ceil((Math.max(dr, 0) * 1.7) / 100) * 100);
+    const yMax = Math.max(220, Math.ceil((altKm * 1.35) / 20) * 20);
+    const X = (km: number): number => x0 + (Math.max(0, km) / xMax) * w;
+    const Y = (km: number): number => y0 - (Math.max(0, km) / yMax) * h;
+    c.font = '600 11px Consolas, monospace';
+    c.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      c.strokeStyle = 'rgba(79,195,247,0.16)';
+      c.beginPath();
+      c.moveTo(x0 + (w * i) / 4, y0);
+      c.lineTo(x0 + (w * i) / 4, y0 - h);
+      c.moveTo(x0, y0 - (h * i) / 4);
+      c.lineTo(x0 + w, y0 - (h * i) / 4);
+      c.stroke();
+      c.fillStyle = '#5f7f92';
+      c.textAlign = 'center';
+      c.fillText(`${Math.round((xMax * i) / 4)}`, x0 + (w * i) / 4, y0 + 14);
+      c.textAlign = 'right';
+      if (i > 0) c.fillText(`${Math.round((yMax * i) / 4)}`, x0 - 5, y0 - (h * i) / 4 + 4);
+    }
+    const level = (km: number, col: string, text: string): void => {
+      if (km > yMax) return;
+      c.setLineDash([7, 6]);
+      c.strokeStyle = col;
+      c.beginPath();
+      c.moveTo(x0, Y(km));
+      c.lineTo(x0 + w, Y(km));
+      c.stroke();
+      c.setLineDash([]);
+      c.fillStyle = col;
+      c.textAlign = 'right';
+      c.fillText(text, x0 + w - 4, Y(km) - 5);
+    };
+    level(100, 'rgba(191,233,255,0.6)', 'SPACE 100 km');
+    level(170, '#6ee7a0', 'TARGET ORBIT 170 km');
+    c.strokeStyle = '#4fc3f7';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(x0, y0);
+    c.lineTo(x0 + w, y0);
+    c.stroke();
+    // flown path
+    if (this.trail.length > 1) {
+      c.strokeStyle = '#dff3ff';
+      c.beginPath();
+      this.trail.forEach(([tx, ty], i) => (i ? c.lineTo(X(tx), Y(ty)) : c.moveTo(X(tx), Y(ty))));
+      c.lineTo(X(dr), Y(altKm));
+      c.stroke();
+    }
+    // predicted path (the orbit conic, no air drag)
+    const o = sim.orbit;
+    if (sim.liftedOff && o.a > 0 && o.e < 1) {
+      const R = CONFIG.flight.earth.radius;
+      const th = Math.atan2(sim.y, sim.x);
+      const p = o.a * (1 - o.e * o.e);
+      c.setLineDash([6, 5]);
+      c.strokeStyle = '#4fc3f7';
+      c.beginPath();
+      c.moveTo(X(dr), Y(altKm));
+      for (let k = 1; k <= 110; k++) {
+        const rr = p / (1 + o.e * Math.cos(th + k * 0.012 - o.argPe));
+        const ak = (rr - R) / 1000;
+        const dk = dr + (k * 0.012 * R) / 1000;
+        if (ak < 0 || dk > xMax || ak > yMax) break;
+        c.lineTo(X(dk), Y(ak));
+      }
+      c.stroke();
+      c.setLineDash([]);
+    }
+    c.fillStyle = '#ffb020';
+    c.beginPath();
+    c.arc(X(dr), Y(altKm), 5, 0, Math.PI * 2);
+    c.fill();
+    c.textAlign = 'left';
+    c.fillStyle = '#dff3ff';
+    c.font = '600 13px Consolas, monospace';
+    c.fillText(`DOWNRANGE ${dr.toFixed(0)} km   ALT ${altKm.toFixed(1)} km`, x0 + 6, y0 - h + 16);
+  }
+
+  private phaseBar(c: CanvasRenderingContext2D, sim: FlightSim): void {
+    const act2 = this.host.act() >= 2;
+    const names = act2 ? ['ORBIT', 'TLI BURN', 'COAST', 'BELTS', 'MOON'] : ['PAD', 'LIFT-OFF', 'MAX-Q', 'STAGING', 'SPACE', 'ORBIT'];
+    let idx: number;
+    if (act2) idx = sim.moonDistance < CONFIG.story.transmitRange * 2 ? 4 : this.doseRate > 0 ? 3 : sim.alt > 2_000_000 ? 2 : sim.burning > 0 ? 1 : 0;
+    else idx = !sim.liftedOff ? 0 : sim.inOrbit ? 5 : sim.alt > 100_000 ? 4 : sim.stats.stagesFired > 0 ? 3 : sim.q > 20_000 ? 2 : 1;
+    const w = 488 / names.length;
+    c.font = '700 12px Consolas, monospace';
+    c.textAlign = 'center';
+    names.forEach((n, i) => {
+      const x = 12 + i * w;
+      c.fillStyle = i < idx ? 'rgba(79,195,247,0.35)' : i === idx ? '#4fc3f7' : '#0a1218';
+      c.fillRect(x + 1, 344, w - 2, 30);
+      c.fillStyle = i === idx ? '#03080c' : i < idx ? '#dff3ff' : '#5f7f92';
+      c.fillText(n, x + w / 2, 364);
+    });
+  }
+
+  private drawNav(sim: FlightSim, c: CanvasRenderingContext2D): void {
     this.screenBase(c, 'NAVIGATION');
     const R = CONFIG.flight.earth.radius;
     const o = sim.orbit;
@@ -1161,7 +1557,7 @@ export class Cockpit {
     c.stroke();
     // predicted path (conic)
     if (o.a > 0 && o.e < 1 && sim.liftedOff) {
-      c.strokeStyle = '#6ef0a0';
+      c.strokeStyle = '#4fc3f7';
       c.beginPath();
       for (let k = 0; k <= 64; k++) {
         const nu = (k / 64) * Math.PI * 2;
@@ -1179,7 +1575,7 @@ export class Cockpit {
     const py = cy - sim.y * scale;
     c.fillStyle = '#ffcf40';
     c.fillRect(px - 2, py - 2, 5, 5);
-    c.fillStyle = '#9ad8b0';
+    c.fillStyle = '#bfe9ff';
     c.font = '12px Consolas, monospace';
     const lines = [
       `ALT  ${(sim.alt / 1000).toFixed(1)} km`,
@@ -1189,19 +1585,16 @@ export class Cockpit {
       sim.inOrbit ? 'ORBIT' : '',
     ];
     lines.forEach((t, i) => c.fillText(t, 205, 60 + i * 20));
-    m.tex.needsUpdate = true;
   }
 
   /** Act 2: Earth, the Moon's orbit, the predicted coast and the closest approach. */
-  private drawLunarNav(sim: FlightSim): void {
-    const m = this.mon.nav;
-    const c = m.ctx;
+  private drawLunarNav(sim: FlightSim, c: CanvasRenderingContext2D): void {
     this.screenBase(c, 'TRANS-LUNAR');
     const D = CONFIG.flight.moon.distance;
     const scale = 92 / D;
     const cx = 112;
     const cy = 124;
-    c.strokeStyle = 'rgba(110,240,160,0.25)';
+    c.strokeStyle = 'rgba(79,195,247,0.3)';
     c.beginPath();
     c.arc(cx, cy, D * scale, 0, Math.PI * 2);
     c.stroke();
@@ -1216,7 +1609,7 @@ export class Cockpit {
     c.fill();
     const p = this.prediction;
     if (p) {
-      c.strokeStyle = '#6ef0a0';
+      c.strokeStyle = '#4fc3f7';
       c.beginPath();
       p.path.forEach(([x, y], i) => (i ? c.lineTo(cx + x * scale, cy - y * scale) : c.moveTo(cx + x * scale, cy - y * scale)));
       c.stroke();
@@ -1228,7 +1621,7 @@ export class Cockpit {
     }
     c.fillStyle = '#ffcf40';
     c.fillRect(cx + sim.x * scale - 2, cy - sim.y * scale - 2, 4, 4);
-    c.fillStyle = '#9ad8b0';
+    c.fillStyle = '#bfe9ff';
     c.font = '12px Consolas, monospace';
     const close = p ? p.minDist : Infinity;
     const ok = close < CONFIG.story.transmitRange;
@@ -1240,47 +1633,12 @@ export class Cockpit {
       `DOSE ${this.dose.toFixed(1)} / ${CONFIG.story.radiation.limit}`,
     ];
     lines.forEach((t, i) => c.fillText(t, 212, 50 + i * 20));
-    c.fillStyle = ok ? '#6ef0a0' : '#ffcf40';
+    c.fillStyle = ok ? '#4fc3f7' : '#ffcf40';
     c.fillText(ok ? 'ON TARGET' : 'BURN PROGRADE', 212, 160);
-    c.fillStyle = '#9ad8b0';
+    c.fillStyle = '#bfe9ff';
     c.fillText(`< ${(CONFIG.story.transmitRange / 1e6).toFixed(0)} Mm = signal`, 212, 180);
-    m.tex.needsUpdate = true;
   }
 
-  private drawGuidance(sim: FlightSim): void {
-    const m = this.mon.guidance;
-    const c = m.ctx;
-    this.screenBase(c, 'GUIDANCE');
-    c.font = '13px Consolas, monospace';
-    if (!this.guideAligned) {
-      c.fillStyle = Math.floor(performance.now() / 400) % 2 ? '#ff5a3a' : '#5a1a10';
-      c.fillText(this.alignT > 0 ? 'ALIGNING...' : 'NOT ALIGNED [3]', 90, 120);
-      m.tex.needsUpdate = true;
-      return;
-    }
-    const tgt = sim.liftedOff ? sim.guidance() : 90;
-    const act = sim.pitchDeg;
-    c.fillStyle = '#9ad8b0';
-    c.fillText(`PITCH TARGET ${tgt.toFixed(0)}°`, 8, 44);
-    c.fillText(`PITCH ACTUAL ${act.toFixed(0)}°`, 8, 64);
-    const err = act - tgt;
-    c.fillStyle = Math.abs(err) < 4 ? '#6ef0a0' : '#ffcf40';
-    c.fillText(Math.abs(err) < 4 ? 'ON PROFILE' : err > 0 ? 'PITCH OVER  >  (D)' : '<  (A)  PITCH UP', 8, 88);
-    // bar
-    c.strokeStyle = '#3a8a5a';
-    c.strokeRect(20, 110, 280, 22);
-    const k = THREE.MathUtils.clamp(0.5 + err / 40, 0, 1);
-    c.fillStyle = '#ffcf40';
-    c.fillRect(20 + 280 * k - 3, 108, 6, 26);
-    c.fillStyle = '#6ef0a0';
-    c.fillRect(158, 106, 4, 30);
-    const qk = sim.q / CONFIG.flight.limits.maxQ;
-    c.fillStyle = qk > 0.6 ? '#ff5a3a' : '#9ad8b0';
-    c.fillText(`Q ${(sim.q / 1000).toFixed(1)} kPa${qk > 0.6 ? '  MAX-Q: THROTTLE DOWN' : ''}`, 8, 170);
-    c.fillStyle = '#9ad8b0';
-    c.fillText(`APOAPSIS ${isFinite(sim.orbit.apoAlt) ? (sim.orbit.apoAlt / 1000).toFixed(0) : '--'} km`, 8, 196);
-    m.tex.needsUpdate = true;
-  }
 }
 
 function fmtMet(s: number): string {

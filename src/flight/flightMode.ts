@@ -120,6 +120,8 @@ export class FlightMode {
   private relT = 0;
   /** Debug: a fixed camera in the pad frame instead of the usual one. */
   private debugShot: { p: THREE.Vector3; t: THREE.Vector3; fov: number } | null = null;
+  /** Debug (F9 in ?debug, or __game.feedFull): show one cockpit camera feed full screen. */
+  debugFeed: number | null = null;
   private holdSaid = false;
   private igniteT = 0;
 
@@ -132,6 +134,7 @@ export class FlightMode {
       onHangar: () => this.exit(),
     });
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'F9' && this.host.debug && this.cockpitActive) this.debugFeed = this.debugFeed === null ? 0 : this.debugFeed >= 4 ? null : this.debugFeed + 1;
       if (e.code === 'Enter' && this.state === 'flying' && this.endHint && this.sim && !this.paused) this.sim.end();
     });
   }
@@ -199,6 +202,7 @@ export class FlightMode {
     this.boarding = null;
     this.relT = 0;
     this.debugShot = null;
+    this.debugFeed = null;
     if (this.fs.camera.near !== 0.2) {
       this.fs.camera.near = 0.2;
       this.fs.camera.updateProjectionMatrix();
@@ -410,7 +414,10 @@ export class FlightMode {
       this.cockpit.update(paused ? 0 : dt, controls && !paused && !this.autopilot, input, look, this.state === 'flying');
       const rumble = this.shake(sim, dt, paused) * (this.state === 'flying' ? 1 : 0.35 + 0.65 * Math.min(1, this.igniteT / 2));
       if (this.debugShot) this.placeShot();
+      else if (this.debugFeed !== null) this.cockpit.feeds.view(this.debugFeed, sim, fs.camera);
       else this.cockpit.placeCamera(fs.camera, rumble, this.visualTime);
+      // the cabin is on layer 1: hidden for outside views
+      fs.camera.layers.mask = this.debugShot || this.debugFeed !== null ? 1 : 3;
     } else {
       const look = controls && !this.map.visible ? input.consumeLook() : { x: 0, y: 0 };
       const wheel = controls ? input.consumeWheel() : 0;
