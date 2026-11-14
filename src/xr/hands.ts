@@ -1,0 +1,103 @@
+/**
+ * Input-agnostic hands. Gameplay only sees `Hand`: a pointing ray, a grip pose and the
+ * events grab / release / press / twist. Desktop = one hand driven by the camera
+ * (E grab / release, click press, hold R + mouse or wheel = twist); VR = two controllers.
+ */
+import * as THREE from 'three';
+import type { Input } from '../core/input';
+
+export type HandId = 'desk' | 'left' | 'right';
+
+export class Hand {
+  /** Pointing ray (world). */
+  readonly origin = new THREE.Vector3();
+  readonly dir = new THREE.Vector3(0, 0, -1);
+  /** Grip pose (world): where a held thing sits. */
+  readonly pos = new THREE.Vector3();
+  readonly quat = new THREE.Quaternion();
+  grabDown = false;
+  grabUp = false;
+  press = false;
+  pressDown = false;
+  pressUp = false;
+  /** Twist input this frame (rad). */
+  twist = 0;
+  stickX = 0;
+  stickY = 0;
+  /** Menu button edge (VR: X / A, desktop: Tab). */
+  menuDown = false;
+  /** Set by gameplay while this hand carries something (desktop E then releases). */
+  holding = false;
+  /** Gameplay wants the thumbstick for twisting (no snap turn / walking on this hand). */
+  captureStick = false;
+  /** Label shown at the hand (VR) or under the centre dot (desktop). */
+  label = '';
+  /** Distance to draw the laser to (0 = hidden). */
+  laser = 0;
+  connected = false;
+  private grabWas = false;
+  private pressWas = false;
+  private menuWas = false;
+  pulse: (strength: number, ms: number) => void = () => {};
+
+  constructor(readonly id: HandId, readonly xr: boolean) {}
+
+  /** Feed raw button states; derives the edges. */
+  feed(grab: boolean, press: boolean, menu: boolean): void {
+    this.grabDown = grab && !this.grabWas;
+    this.grabUp = !grab && this.grabWas;
+    this.pressDown = press && !this.pressWas;
+    this.pressUp = !press && this.pressWas;
+    this.menuDown = menu && !this.menuWas;
+    this.press = press;
+    this.grabWas = grab;
+    this.pressWas = press;
+    this.menuWas = menu;
+  }
+
+  clear(): void {
+    this.grabDown = this.grabUp = this.pressDown = this.pressUp = this.menuDown = this.press = false;
+    this.twist = this.stickX = this.stickY = 0;
+  }
+
+  /** Light tick (hover / snap preview). */
+  tick(): void {
+    this.pulse(0.25, 20);
+  }
+
+  /** Strong thump (snap / lock / press). */
+  thump(): void {
+    this.pulse(0.9, 60);
+  }
+}
+
+const _f = new THREE.Vector3();
+const _r = new THREE.Vector3();
+const _u = new THREE.Vector3();
+
+/** Desktop: the camera is the hand. Call before the player controller consumes the mouse. */
+export function updateDesktopHand(hand: Hand, camera: THREE.Camera, input: Input, active: boolean): void {
+  hand.connected = true;
+  camera.getWorldPosition(hand.origin);
+  camera.getWorldQuaternion(hand.quat);
+  _f.set(0, 0, -1).applyQuaternion(hand.quat);
+  _r.set(1, 0, 0).applyQuaternion(hand.quat);
+  _u.set(0, 1, 0).applyQuaternion(hand.quat);
+  hand.dir.copy(_f);
+  hand.pos.copy(hand.origin).addScaledVector(_f, 0.55).addScaledVector(_r, 0.2).addScaledVector(_u, -0.14);
+  if (!active) {
+    hand.clear();
+    return;
+  }
+  // E toggles: grab when empty, release when holding
+  const e = input.wasPressed('interact');
+  hand.grabDown = e && !hand.holding;
+  hand.grabUp = e && hand.holding;
+  const click = input.isDown('primary');
+  hand.pressDown = input.wasPressed('primary');
+  hand.pressUp = hand.press && !click;
+  hand.press = click;
+  hand.menuDown = input.wasPressed('close');
+  hand.twist = input.consumeWheel() * (Math.PI / 12);
+  if (input.isDown('detach')) hand.twist += input.consumeLook().x * 0.012;
+}

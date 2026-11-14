@@ -114,7 +114,22 @@ export class RenderSystem {
     this.qualityListeners.forEach((fn) => fn(q));
   }
 
+  /** WebXR session started / ended: no post-processing, pixel ratio 1, tone mapping in the materials. */
+  setXR(on: boolean): void {
+    if (on) {
+      this.composer?.dispose();
+      this.composer = null;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.autoUpdate = false;
+    } else {
+      this.renderer.shadowMap.autoUpdate = true;
+      this.applyQuality(this.quality);
+    }
+  }
+
   resize(): void {
+    if (this.renderer.xr.isPresenting) return;
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);

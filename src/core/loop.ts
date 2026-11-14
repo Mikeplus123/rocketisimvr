@@ -13,7 +13,8 @@ export class Loop {
   private worstTimer = 0;
   time = 0;
 
-  constructor(private tick: (dt: number, time: number) => void) {}
+  /** `setLoop` = renderer.setAnimationLoop (needed for WebXR); falls back to rAF. */
+  constructor(private tick: (dt: number, time: number) => void, private setLoop?: (fn: ((now: number) => void) | null) => void) {}
 
   start(): void {
     if (this.running) return;
@@ -35,9 +36,10 @@ export class Loop {
         this.worstTimer = 0;
       }
       this.tick(dt, this.time);
-      requestAnimationFrame(frame);
+      if (!this.setLoop) requestAnimationFrame(frame);
     };
-    requestAnimationFrame(frame);
+    if (this.setLoop) this.setLoop(frame);
+    else requestAnimationFrame(frame);
   }
 
   stop(): void {

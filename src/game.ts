@@ -27,6 +27,10 @@ import { computeStats, emptyStats, type RocketStats } from './sim/stats';
 import { Hud } from './ui/hud';
 import { Menus } from './ui/menus';
 import { LAB_SPAWN, MissionLab } from './lab/missionLab';
+import { XRSystem } from './xr/xr';
+import { hasSave } from './core/save';
+
+const _dir = new THREE.Vector3();
 
 export type Mode = 'menu' | 'playing' | 'paused' | 'flight';
 
@@ -40,6 +44,7 @@ export class Game {
   readonly menus: Menus;
   readonly loop: Loop;
   readonly environment: THREE.Texture;
+  readonly xr: XRSystem;
   private lab: MissionLab | null = null;
   private loadingEl: HTMLElement;
   private warming = 0;
@@ -69,11 +74,12 @@ export class Game {
     this.loadingEl.innerHTML = '<div>LOADING</div><small>preparing shaders</small>';
     ui.appendChild(this.loadingEl);
     this.player = new PlayerController(camera);
+    this.xr = new XRSystem(renderer, camera);
     warmUpParts(PART_LIST.map((p) => p.id));
 
     this.hud = new Hud(ui);
     this.hud.setStory(false);
-    this.menus = new Menus(ui, {
+    const menuCb: ConstructorParameters<typeof Menus>[1] = {
       onNew: (d) => this.startNew(d),
       onContinue: () => this.continueGame(),
       onResume: () => this.resume(),
@@ -90,13 +96,19 @@ export class Game {
         this.resume();
         this.flightMode?.exit();
       },
-    });
+    };
+    this.menus = new Menus(ui, menuCb);
+    this.xr.onSupported = () => {
+      menuCb.onEnterVR = () => void this.enterVR();
+      this.menus.refresh();
+    };
+    this.xr.onSessionChange = (on) => this.onXR(on);
     this.render.applyQuality(settings.quality);
     this.bindEvents(canvas);
     store.state = newGameState('normal');
     this.ensureLab().rebuild();
     this.menus.showMain();
-    this.loop = new Loop((dt, time) => this.tick(dt, time));
+    this.loop = new Loop((dt, time) => this.tick(dt, time), (fn) => void renderer.setAnimationLoop(fn));
     this.loop.start();
     this.exposeDebug();
     void this.warmup();
@@ -117,7 +129,7 @@ export class Game {
       }
     });
     this.input.onLockChange((locked) => {
-      if (locked) return;
+      if (locked || this.xr.presenting) return;
       if (this.mode === 'playing') this.pause();
       else if (this.mode === 'flight' && this.flightMode?.wantsLock) this.pause();
     });
@@ -143,6 +155,35 @@ export class Game {
     this.stats = computeStats(store.state.rocket, getDef);
     this.hud.setStats(this.stats);
     return this.stats;
+  }
+
+  // ---------------------------------------------------------------- VR
+  /** Menu "Enter VR": starts (or continues / resumes) the game inside the headset. */
+  async enterVR(): Promise<void> {
+    const p = this.xr.enter(); // must start inside the click
+    if (this.mode === 'menu') {
+      if (hasSave()) this.continueGame();
+      else this.startNew('normal');
+    } else this.resume();
+    await p;
+  }
+
+  private onXR(on: boolean): void {
+    this.render.setXR(on);
+    const pl = this.player;
+    if (on) {
+      this.input.exitLock();
+      this.hud.setResumeVisible(false);
+      this.xr.place(pl.position.x, 0, pl.position.z, pl.yaw);
+    } else {
+      pl.setPose(pl.position.x, pl.position.z, pl.yaw);
+      if (this.mode === 'playing' || this.mode === 'flight') this.pause();
+    }
+  }
+
+  /** Playing with live input (pointer locked, or in the headset). */
+  private get live(): boolean {
+    return this.xr.presenting || this.input.locked;
   }
 
   // ------------------------------------------------------------- state
@@ -218,6 +259,7 @@ export class Game {
     lab.rebuild();
     this.player.sit(null);
     this.player.setPose(LAB_SPAWN.x, LAB_SPAWN.z, LAB_SPAWN.yaw);
+    if (this.xr.presenting) this.xr.place(LAB_SPAWN.x, 0, LAB_SPAWN.z, LAB_SPAWN.yaw);
     this.render.setView(lab.scene, this.render.camera);
   }
 
@@ -335,11 +377,19 @@ export class Game {
       }
     } else {
       const lab = this.ensureLab();
-      const active = this.mode === 'playing' && this.input.locked;
-      if (this.mode === 'menu') this.menuCamera(dt);
+      const active = this.mode === 'playing' && this.live;
+      const vr = this.xr.presenting;
+      this.xr.attach(lab.scene);
+      this.xr.update(dt, this.input, lab, active);
+      if (vr) {
+        // the head is the player
+        this.xr.head(this.player.position).y = 0;
+        this.render.camera.getWorldDirection(_dir);
+        this.player.yaw = Math.atan2(-_dir.x, -_dir.z);
+      } else if (this.mode === 'menu') this.menuCamera(dt);
       else this.player.update(dt, this.input, lab, active);
       lab.update(dt, active);
-      this.hud.setResumeVisible(this.mode === 'playing' && !this.input.locked);
+      this.hud.setResumeVisible(this.mode === 'playing' && !this.live);
       this.render.setView(lab.scene, this.render.camera);
       this.render.camera.updateMatrixWorld();
       this.saveTimer += dt;

@@ -35,21 +35,18 @@ const FLIGHT_CONTROLS: Array<[string, string]> = [
 ];
 
 const CONTROLS: Array<[string, string]> = [
-  ['Look', 'Mouse'],
-  ['Move', 'W A S D'],
-  ['Sprint (stamina)', 'Shift'],
-  ['Flashlight on / off (Story)', 'F'],
-  ['Read found note again / close note', 'E / Esc'],
-  ['Use terminal / launch console / pick up / drop', 'E'],
-  ['Attach held part', 'Left click'],
-  ['Detach part from rocket', 'R'],
-  ['Cycle symmetry (1x - 4x)', 'Q'],
-  ['Rotate side-mounted part (15\u00b0)', 'Mouse wheel'],
-  ['Fine rotation (3\u00b0)', 'Shift + wheel'],
-  ['Lift: start / stop / reverse', 'Click UP or DOWN on the lift console'],
-  ['Close shop', 'Tab / Esc'],
+  ['Look / move', 'Mouse / W A S D'],
+  ['Grab / release a part', 'E'],
+  ['Press a button (centre dot)', 'Left click'],
+  ['Twist a held part', 'Hold R + mouse, or wheel'],
+  ['Wrist menu (symmetry, undo, checklist)', 'Tab'],
   ['Pause menu', 'Esc'],
-  ['FPS + part check (debug)', 'F3'],
+  ['FPS + draw calls', 'F3'],
+  ['VR: grab', 'Grip'],
+  ['VR: press / interact', 'Trigger'],
+  ['VR: walk / teleport', 'Left stick'],
+  ['VR: snap turn', 'Right stick'],
+  ['VR: wrist menu', 'X (left controller)'],
 ];
 
 export class Menus {
@@ -85,6 +82,11 @@ export class Menus {
     this.mode = 'pause';
     this.go('home');
     this.root.className = 'overlay menu pause';
+  }
+
+  /** Re-render the current page (e.g. VR support became known). */
+  refresh(): void {
+    if (this.visible) this.go(this.page);
   }
 
   hide(): void {
@@ -186,6 +188,11 @@ export class Menus {
       }
       lc.append(lcSeg);
       c.append(lc);
+      c.append(el('div', 'section-title', 'VR'));
+      c.append(this.slider('VR resolution scale', 0.8, 1, 0.05, settings.xrScale, (v) => updateSettings({ xrScale: v }), (v) => `${Math.round(v * 100)}%`));
+      c.append(this.choice('VR movement', [['Smooth walk', 'smooth'], ['Teleport', 'teleport']], settings.locomotion, (v) => updateSettings({ locomotion: v as 'smooth' | 'teleport' })));
+      c.append(this.choice('Comfort vignette', [['On', 'on'], ['Off', 'off']], settings.vignette ? 'on' : 'off', (v) => updateSettings({ vignette: v === 'on' })));
+      c.append(this.choice('Snap turn', [['15°', '15'], ['30°', '30'], ['45°', '45']], String(settings.snapTurn), (v) => updateSettings({ snapTurn: Number(v) })));
       c.append(this.button('Controls', () => this.go('controls')), this.button('Back', () => this.go('home')));
     } else {
       c.append(el('div', 'section-title', 'CONTROLS'));
@@ -198,6 +205,21 @@ export class Menus {
       }
       c.append(list, this.button('Back', () => this.go('home')));
     }
+  }
+
+  private choice(name: string, opts: Array<[string, string]>, cur: string, set: (v: string) => void): HTMLDivElement {
+    const f = el('div', 'field', `<label><span>${name}</span></label>`);
+    const seg = el('div', 'seg');
+    for (const [text, v] of opts) {
+      const b = this.button(text, () => {
+        set(v);
+        this.go('settings');
+      });
+      if (cur === v) b.classList.add('active');
+      seg.append(b);
+    }
+    f.append(seg);
+    return f;
   }
 
   private slider(
