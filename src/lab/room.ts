@@ -13,7 +13,8 @@ export const TABLE = { x: 0, z: 0.4, r: 1.1, top: 0.95 };
 /** Assembly hall behind the window (floor lower than the lab). */
 export const HALL = { x0: -32, x1: 32, z0: -78, z1: -5.3, floor: -3, h: 95 };
 export const MOUNT = { x: 0, z: -36, top: -3 + 3.2 };
-export const LAB_SPAWN = { x: 0, z: 3.4, yaw: 0 };
+/** The lab entrance: by the back shelves, facing the build table. */
+export const LAB_SPAWN = { x: 0, z: 4.5, yaw: 0 };
 
 /** A shelf place for one part: top of the board, facing `ry` (into the room). */
 export interface Slot {

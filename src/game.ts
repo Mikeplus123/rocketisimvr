@@ -28,7 +28,9 @@ import { computeStats, emptyStats, type RocketStats } from './sim/stats';
 import { Hud } from './ui/hud';
 import { Menus } from './ui/menus';
 import { LAB_SPAWN, MissionLab } from './lab/missionLab';
+import { TABLE } from './lab/room';
 import { XRSystem } from './xr/xr';
+import { DebugPanel, VRMenu, type MenuAction } from './xr/vrMenu';
 import { crewModules, Interior } from './crew/interior';
 import { hasSave } from './core/save';
 
@@ -47,6 +49,9 @@ export class Game {
   readonly loop: Loop;
   readonly environment: THREE.Texture;
   readonly xr: XRSystem;
+  readonly vrMenu: VRMenu;
+  readonly debugPanel = new DebugPanel();
+  private vrMenuPending = false;
   private lab: MissionLab | null = null;
   /** Walk-through preview of the crew modules (null = in the lab). */
   private inside: Interior | null = null;
@@ -107,6 +112,7 @@ export class Game {
       this.menus.refresh();
     };
     this.xr.onSessionChange = (on) => this.onXR(on);
+    this.vrMenu = new VRMenu((a) => this.vrAction(a));
     this.render.applyQuality(settings.quality);
     this.bindEvents(canvas);
     store.state = newGameState('normal');
@@ -133,7 +139,7 @@ export class Game {
       }
     });
     this.input.onLockChange((locked) => {
-      if (locked || this.xr.presenting) return;
+      if (locked || this.xr.presenting || this.xr.entering) return;
       if (this.mode === 'playing') this.pause();
       else if (this.mode === 'flight' && this.flightMode?.wantsLock) this.pause();
     });
@@ -164,22 +170,84 @@ export class Game {
   // ---------------------------------------------------------------- VR
   /** Menu "Enter VR": starts (or continues / resumes) the game inside the headset. */
   async enterVR(): Promise<void> {
-    const p = this.xr.enter(); // must start inside the click
-    if (this.mode === 'menu') {
-      if (hasSave()) this.continueGame();
-      else this.startNew('normal');
-    } else this.resume();
-    await p;
+    await this.xr.enter(); // must start inside the click; the in-world menu opens when the session is up
+  }
+
+  /** In-world menu buttons. */
+  private vrAction(a: MenuAction): void {
+    if (a === 'exit') {
+      this.xr.exit();
+      return;
+    }
+    if (a === 'recenter') {
+      const h = this.xr.head(_dir);
+      this.xr.recenter(this.inFlight || this.inside ? this.xr.headYaw() : Math.atan2(-(TABLE.x - h.x), -(TABLE.z - h.z)));
+      this.vrMenuPending = true;
+      return;
+    }
+    this.vrMenu.hide();
+    if (a === 'lab') {
+      this.resume();
+      this.flightMode?.exit();
+    } else if (a === 'resume') {
+      if (this.mode === 'paused') this.resume();
+      else if (this.mode === 'menu') {
+        if (hasSave()) this.continueGame();
+        else this.startNew('normal');
+      }
+    } else {
+      if (this.mode === 'paused') this.resume();
+      if (this.flightMode?.active) this.flightMode.exit();
+      this.startNew(a === 'hard' ? 'hard' : 'normal');
+    }
+  }
+
+  private openVrMenu(scene: THREE.Object3D, cam: THREE.Camera): void {
+    if (this.mode === 'playing' || this.mode === 'flight') this.pause();
+    this.vrMenu.inGame = this.mode === 'paused';
+    this.vrMenu.inFlight = this.mode === 'paused' && this.pausedFrom === 'flight';
+    this.vrMenu.show(scene, cam);
+  }
+
+  /** Per frame in the headset: B / Y menu, laser clicks, wrist debug panel (hold X). */
+  private vrUi(dt: number, scene: THREE.Object3D, cam: THREE.Camera): void {
+    if (!this.xr.presenting) return;
+    const hands = this.xr.hands;
+    if (this.vrMenuPending && cam.position.lengthSq() > 1e-6) {
+      this.vrMenuPending = false;
+      this.openVrMenu(scene, cam);
+    } else if (hands.some((h) => h.altDown)) {
+      if (!this.vrMenu.open) this.openVrMenu(scene, cam);
+      else if (this.mode !== 'menu') {
+        this.vrMenu.hide();
+        this.resume();
+      }
+    }
+    if (this.xr.left.menuHold) {
+      this.debugPanel.toggle(scene);
+      this.xr.left.thump();
+    }
+    this.xr.lasersOn = this.vrMenu.open;
+    this.vrMenu.update(hands);
+    const info = this.render.renderer.info.render;
+    this.debugPanel.update(dt, scene, this.xr.left, this.xr.head(_dir), this.loop.fps, info.calls, info.triangles);
   }
 
   private onXR(on: boolean): void {
     this.render.setXR(on);
     const pl = this.player;
+    this.input.suspended = on;
     if (on) {
       this.input.exitLock();
       this.hud.setResumeVisible(false);
-      this.xr.place(pl.position.x, 0, pl.position.z, pl.yaw);
+      // start at the lab entrance facing the build table (or where the player already is inside the modules)
+      if (this.inside) this.xr.place(pl.position.x, 0, pl.position.z, pl.yaw);
+      else if (!this.inFlight) this.xr.place(LAB_SPAWN.x, 0, LAB_SPAWN.z, LAB_SPAWN.yaw);
+      this.vrMenuPending = true;
+      const sc = this.inside?.scene ?? this.ensureLab().scene;
+      void this.render.renderer.compileAsync(sc, this.render.camera);
     } else {
+      this.vrMenu.hide();
       pl.setPose(pl.position.x, pl.position.z, pl.yaw);
       if (this.mode === 'playing' || this.mode === 'flight') this.pause();
     }
@@ -297,7 +365,7 @@ export class Game {
     this.menus.hide();
     this.hud.setVisible(true);
     this.hud.showHint();
-    void this.input.requestLock();
+    if (!this.xr.presenting) void this.input.requestLock();
   }
 
   pause(): void {
@@ -322,7 +390,7 @@ export class Game {
     this.menus.hide();
     this.mode = this.pausedFrom;
     if (this.mode === 'flight') this.flightMode?.setPaused(false);
-    void this.input.requestLock();
+    if (!this.xr.presenting) void this.input.requestLock();
   }
 
   quitToMenu(save = true): void {
@@ -415,7 +483,7 @@ export class Game {
         this.input.endFrame();
         return;
       }
-      const active = this.mode === 'playing' && this.live;
+      const active = this.mode === 'playing' && this.live && !this.vrMenu.open;
       const vr = this.xr.presenting;
       this.xr.attach(lab.scene);
       this.xr.update(dt, this.input, lab, active);
@@ -427,6 +495,7 @@ export class Game {
       } else if (this.mode === 'menu') this.menuCamera(dt);
       else this.player.update(dt, this.input, lab, active);
       lab.update(dt, active, this.xr.hands);
+      this.vrUi(dt, lab.scene, this.render.camera);
       this.hud.setResumeVisible(this.mode === 'playing' && !this.live);
       this.render.setView(lab.scene, this.render.camera);
       this.render.camera.updateMatrixWorld();
@@ -444,7 +513,7 @@ export class Game {
   /** One frame inside the crew modules (walk-through preview). */
   private insideFrame(dt: number, time: number): void {
     const it = this.inside!;
-    const active = this.mode === 'playing' && this.live;
+    const active = this.mode === 'playing' && this.live && !this.vrMenu.open;
     this.xr.attach(it.scene);
     this.xr.update(dt, this.input, it, active);
     if (!this.xr.presenting) this.player.update(dt, this.input, it, active);
@@ -455,6 +524,7 @@ export class Game {
     this.hud.setResumeVisible(this.mode === 'playing' && !this.live);
     this.render.setView(it.scene, this.render.camera);
     this.render.camera.updateMatrixWorld();
+    this.vrUi(dt, it.scene, this.render.camera);
     if (active && this.xr.hands.some((h) => h.menuDown)) this.leaveInterior();
   }
 

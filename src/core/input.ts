@@ -62,6 +62,8 @@ export class Input {
   fakeLock = false;
   /** In flight: stop the browser from acting on the flight keys (Space scrolling, Ctrl+D ...). */
   captureFlightKeys = false;
+  /** WebXR session running: keyboard and mouse are ignored. */
+  suspended = false;
 
   constructor(private canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
@@ -137,12 +139,12 @@ export class Input {
   }
 
   isDown(a: Action): boolean {
-    return this.down.has(a);
+    return !this.suspended && this.down.has(a);
   }
 
   /** True only on the frame the action was first pressed. */
   wasPressed(a: Action): boolean {
-    return this.pressed.has(a);
+    return !this.suspended && this.pressed.has(a);
   }
 
   /** Movement intent: x = strafe right, y = forward. */

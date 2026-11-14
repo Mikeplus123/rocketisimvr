@@ -20,6 +20,8 @@ export interface Settings {
   vignette: boolean;
   /** Snap turn angle (degrees). */
   snapTurn: number;
+  /** VR seated play: the floor is raised by 0.4 m. */
+  seated: boolean;
 }
 
 const KEY = 'rocketsim.settings.v1';
@@ -31,10 +33,11 @@ const DEFAULTS: Settings = {
   volume: CONFIG.audio.masterVolume,
   learningCards: true,
   headBob: 1,
-  xrScale: 1,
+  xrScale: 0.8,
   locomotion: 'smooth',
   vignette: true,
   snapTurn: 30,
+  seated: false,
 };
 
 function load(): Settings {

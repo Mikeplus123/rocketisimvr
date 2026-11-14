@@ -24,8 +24,12 @@ export class Hand {
   twist = 0;
   stickX = 0;
   stickY = 0;
-  /** Menu button edge (VR: X / A, desktop: Tab). */
+  /** Menu button (VR: X / A released after a short press, desktop: Tab). */
   menuDown = false;
+  /** VR: X / A held for one second. */
+  menuHold = false;
+  /** VR: B / Y pressed (system menu). */
+  altDown = false;
   /** Set by gameplay while this hand carries something (desktop E then releases). */
   holding = false;
   /** Gameplay wants the thumbstick for twisting (no snap turn / walking on this hand). */
@@ -42,21 +46,38 @@ export class Hand {
 
   constructor(readonly id: HandId, readonly xr: boolean) {}
 
-  /** Feed raw button states; derives the edges. */
-  feed(grab: boolean, press: boolean, menu: boolean): void {
+  private menuT = 0;
+  private menuFired = false;
+  private altWas = false;
+
+  /** Feed raw button states; derives the edges (short press vs. 1 s hold on the menu button). */
+  feed(grab: boolean, press: boolean, menu: boolean, alt = false, dt = 0): void {
     this.grabDown = grab && !this.grabWas;
     this.grabUp = !grab && this.grabWas;
     this.pressDown = press && !this.pressWas;
     this.pressUp = !press && this.pressWas;
-    this.menuDown = menu && !this.menuWas;
+    this.altDown = alt && !this.altWas;
+    this.menuDown = this.menuHold = false;
+    if (menu) {
+      this.menuT += dt;
+      if (this.menuT >= 1 && !this.menuFired) {
+        this.menuFired = true;
+        this.menuHold = true;
+      }
+    } else {
+      if (this.menuWas && !this.menuFired) this.menuDown = true;
+      this.menuT = 0;
+      this.menuFired = false;
+    }
     this.press = press;
     this.grabWas = grab;
     this.pressWas = press;
     this.menuWas = menu;
+    this.altWas = alt;
   }
 
   clear(): void {
-    this.grabDown = this.grabUp = this.pressDown = this.pressUp = this.menuDown = this.press = false;
+    this.grabDown = this.grabUp = this.pressDown = this.pressUp = this.menuDown = this.menuHold = this.altDown = this.press = false;
     this.twist = this.stickX = this.stickY = 0;
   }
 

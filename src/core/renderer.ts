@@ -121,6 +121,7 @@ export class RenderSystem {
       this.composer = null;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
       this.renderer.shadowMap.autoUpdate = false;
     } else {
       this.renderer.shadowMap.autoUpdate = true;

@@ -78,6 +78,31 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   figures with idle head turns and a reaching arm). Lab sign "LOOK INSIDE" (or `__game.inside()`) = walk-through
   preview; Tab / X returns. `scripts/scenes/crew.mjs`: 6 rooms, 4 seats, 24 draw calls / 14k tris (shot C1).
 
+## Session 2 (VR fixes, then phases B-H)
+- [x] **Phase A - VR fixed.** Root causes of the Quest playtest: (1) pointer lock dropped while the headset's
+  permission dialog was up -> the game silently paused behind an invisible DOM menu (now ignored while
+  `xr.entering / presenting`, no pointer lock or keyboard / mouse in XR: `Input.suspended`); (2) the rig was recentred
+  from a stale desktop camera pose (now from `frame.getViewerPose`, held for 0.5 s while tracking settles) -> start at
+  the lab entrance (`LAB_SPAWN` 0, 4.5) facing the table. `xr/xr.ts` rewritten: PlayerRig group, input from
+  `session.inputSources` every frame (`mapGamepad`: axes 2/3, buttons 0 / 1 / 4 / 5, + select / squeeze events), own
+  ray / grip pose groups from the XR frame, lasers, head-relative smooth walk / teleport, snap turn, colliders on the
+  head, real head height (crouch / lean work), seated option (+0.4 m), recenter. `xr/vrMenu.ts`: in-world menu
+  (opens on session start and on B / Y: Continue / New Easy / New Hard / Settings / Recenter / Exit VR, laser +
+  trigger) and wrist debug panel (hold X 1 s: FPS, draws, last 15 errors / warnings). XR: no composer, no shadows,
+  foveation 1, framebuffer scale 0.8 default. `node scripts/xr-check.mjs` (IWER emulated Quest 2): 15 / 15 checks pass
+  (menu click, walk, snap turn, crouch, debug panel, B menu, exit); lab = ~67 draw calls and ~100k triangles per eye.
+  `npx vitest run src/xr` tests the mapping.
+
+## Testing on a Quest (exact steps)
+1. PC: `npm run build`, then `npx vite preview --host --port 4173` and `cloudflared tunnel --url http://localhost:4173`
+   (any HTTPS tunnel; or `npm run dev:vr` + `https://<pc-ip>:5173` on the same Wi-Fi and accept the certificate).
+2. Quest Browser: open the https URL, press **Enter VR** on the title page (or Play first, then Esc menu -> Enter VR).
+3. The ROCKET LAB panel floats in front of you: point a controller, pull the trigger on *Play / Continue*.
+4. Left stick walks (head-relative), right stick snap-turns, grip grabs, trigger presses, X = build menu,
+   B / Y = game menu (Settings, Recenter, Exit VR). Hold X one second for the debug panel on the left wrist and
+   read FPS / errors there if something is wrong.
+5. Without a headset: `node scripts/xr-check.mjs` (add `GPU=1` for the real GPU) or the Immersive Web Emulator extension.
+
 ## STOPPED HERE (usage limit) – next: Phase 7
 Phases 7-11 are NOT started. Plan worked out for phase 7 (no code yet): new `flight/deck.ts` replacing the old
 story `flight/cockpit.ts` in `FlightMode` (keep its duck-typed surface: begin / end / update / placeCamera /

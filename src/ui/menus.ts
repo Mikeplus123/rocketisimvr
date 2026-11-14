@@ -46,7 +46,8 @@ const CONTROLS: Array<[string, string]> = [
   ['VR: press / interact', 'Trigger'],
   ['VR: walk / teleport', 'Left stick'],
   ['VR: snap turn', 'Right stick'],
-  ['VR: wrist menu', 'X (left controller)'],
+  ['VR: build menu / debug panel', 'X / hold X 1 s (left)'],
+  ['VR: game menu (pause, settings, recenter)', 'B or Y'],
 ];
 
 export class Menus {
@@ -192,6 +193,7 @@ export class Menus {
       c.append(this.slider('VR resolution scale', 0.8, 1, 0.05, settings.xrScale, (v) => updateSettings({ xrScale: v }), (v) => `${Math.round(v * 100)}%`));
       c.append(this.choice('VR movement', [['Smooth walk', 'smooth'], ['Teleport', 'teleport']], settings.locomotion, (v) => updateSettings({ locomotion: v as 'smooth' | 'teleport' })));
       c.append(this.choice('Comfort vignette', [['On', 'on'], ['Off', 'off']], settings.vignette ? 'on' : 'off', (v) => updateSettings({ vignette: v === 'on' })));
+      c.append(this.choice('VR posture', [['Standing', 'stand'], ['Seated (+0.4 m)', 'sit']], settings.seated ? 'sit' : 'stand', (v) => updateSettings({ seated: v === 'sit' })));
       c.append(this.choice('Snap turn', [['15°', '15'], ['30°', '30'], ['45°', '45']], String(settings.snapTurn), (v) => updateSettings({ snapTurn: Number(v) })));
       c.append(this.button('Controls', () => this.go('controls')), this.button('Back', () => this.go('home')));
     } else {
