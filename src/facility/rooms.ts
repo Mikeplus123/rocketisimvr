@@ -351,7 +351,7 @@ export class FacilityRooms {
         for (let i = 0; i < 4; i++) b.add('black', box(0.6, 0.4, 0.06), { x: 35.5 + i * 2.4, y: 1.15, z: z + (z < 0 ? -0.3 : 0.3) });
       }
       // test stand frame by the far wall
-      for (const dz of [-1.6, 1.6]) for (const dx of [-1.2, 1.2]) b.add('beamDark', box(0.18, 5.4, 0.18), { x: 45.6 + dx, y: 2.7, z: 5 + dz });
+      for (const dz of [-1.71, 1.71]) for (const dx of [-1.31, 1.31]) b.add('beamDark', box(0.18, 5.2, 0.18), { x: 45.6 + dx, y: 2.6, z: 5 + dz });
       b.add('craneYellow', box(2.8, 0.2, 3.6), { x: 45.6, y: 5.3, z: 5 });
       this.solid(45.6, 5, 2.8, 3.6);
       // cryogenic dewars

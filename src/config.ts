@@ -140,7 +140,10 @@ export const CONFIG = {
 
   player: {
     eyeHeight: 1.72,
-    radius: 0.42,
+    /** Capsule radius (m); doorways are >= 1.2 m so there is room either side. */
+    radius: 0.3,
+    /** Props lower than this above the feet are stepped onto, not walked around. */
+    stepUp: 0.3,
     walkSpeed: 3.2,
     sprintSpeed: 5.5,
     /** Mass feel: seconds from rest to full speed, from full speed to rest, and how much slower a change of direction is. */

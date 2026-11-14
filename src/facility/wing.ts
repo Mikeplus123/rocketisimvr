@@ -28,7 +28,8 @@ import { ROOM_SIDE_DOORS, VAB_EXTRA_OPENINGS } from './layout';
 import { accent, key, zoneGlow, ZONES, type LightDef, type Zone } from './zones';
 
 const T = 0.15;
-const DOOR_W = 1.1;
+/** Clear width of a hinged doorway (>= 1.2 m so a 0.3 m capsule never snags the frame). */
+const DOOR_W = 1.2;
 const DOOR_H = 2.14;
 /** Upper floor (control room). */
 export const UP = 3.3;
@@ -417,6 +418,7 @@ export class Wing {
         inst.add('frame', frame, x, d.y, zz, ry);
         pivot = new THREE.Group();
         const leaf = doorLeaf();
+        leaf.scale.x = (DOOR_W - 0.1) / 1.0;
         leaf.position.x = DOOR_W / 2 - 0.05;
         pivot.add(leaf);
         // hinge on the -along side of the opening

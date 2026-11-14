@@ -316,11 +316,34 @@ export class World implements WalkWorld {
   }
 
   groundAt(x: number, z: number, feetY: number): number {
+    let g = this.elevator.groundAt(x, z, feetY);
     if (this.story) {
       const w = this.wing.groundAt(x, z, feetY);
-      if (w !== null) return w;
+      if (w !== null) g = w;
     }
-    return this.elevator.groundAt(x, z, feetY);
+    // step-up: low props (<= stepUp above the feet) are stood on
+    const up = CONFIG.player.stepUp;
+    for (const c of this.solidBoxes()) {
+      if (c.maxY === undefined || c.maxY <= g || c.maxY - feetY > up + 0.02) continue;
+      if (x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ) g = c.maxY;
+    }
+    return g;
+  }
+
+  private solidBoxes(): BoxCollider[] {
+    return this.story ? [...this.colliders, ...this.storyColliders, ...this.wing.colliders] : this.colliders;
+  }
+
+  /** True when the capsule at `p` overlaps no collider it should be blocked by. */
+  private free(p: { x: number; z: number }, feetY: number, r: number): boolean {
+    const up = CONFIG.player.stepUp;
+    for (const c of this.solidBoxes()) {
+      if (!blocks(c, feetY, up)) continue;
+      const cx = Math.max(c.minX, Math.min(p.x, c.maxX));
+      const cz = Math.max(c.minZ, Math.min(p.z, c.maxZ));
+      if ((p.x - cx) ** 2 + (p.z - cz) ** 2 < (r - 0.01) ** 2) return false;
+    }
+    return true;
   }
 
   rideDy(p: THREE.Vector3, onPlatform: boolean): number {
@@ -355,11 +378,7 @@ export class World implements WalkWorld {
     const rails = el.railBoxes();
     const deckBottom = el.deckY() - 0.35;
     for (let pass = 0; pass < 2; pass++) {
-      for (const c of this.colliders) if ((c.maxY === undefined || feetY < c.maxY) && (c.minY === undefined || feetY > c.minY)) resolveBox(p, r, c);
-      if (this.story) {
-        for (const c of this.storyColliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
-        for (const c of this.wing.colliders) if ((c.maxY === undefined || feetY < c.maxY) && (c.minY === undefined || feetY > c.minY)) resolveBox(p, r, c);
-      }
+      for (const c of this.solidBoxes()) if (blocks(c, feetY, CONFIG.player.stepUp)) resolveBox(p, r, c);
       for (const c of el.colliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
       // railings when walking around / onto the parked deck
       // (the low toe board on the open side can be stepped over)
@@ -381,6 +400,22 @@ export class World implements WalkWorld {
     // sandbox: the big doors stand open
     if (!this.story) rects.push({ minX: -half, maxX: half, minZ: H.halfLength - 2, maxZ: H.halfLength + 5 });
     clampToRects(p, rects);
+    // never stuck: still inside something -> nearest free spot along the shortest axis
+    if (!this.free(p, feetY, r)) {
+      const ox = p.x;
+      const oz = p.z;
+      search: for (let d = 0.05; d <= 3; d += 0.05) {
+        for (const [dx, dz] of [[d, 0], [-d, 0], [0, d], [0, -d]]) {
+          p.x = ox + dx;
+          p.z = oz + dz;
+          const q = { x: p.x, z: p.z };
+          clampToRects(q, rects);
+          if (q.x === p.x && q.z === p.z && this.free(p, feetY, r)) break search;
+        }
+        p.x = ox;
+        p.z = oz;
+      }
+    }
   }
 
   /** Collision world for loose parts and the held part. `cylinders` = the rocket. */
@@ -473,4 +508,11 @@ function rayBox(
   }
   if (tmin <= 0.001) return null;
   return { t: tmin, nx: axis === 0 ? sign : 0, ny: axis === 1 ? sign : 0, nz: axis === 2 ? sign : 0 };
+}
+
+/** A box blocks the capsule unless it is above the head / below an upper floor, or low enough to step onto. */
+function blocks(c: BoxCollider, feetY: number, stepUp: number): boolean {
+  if (c.minY !== undefined && feetY <= c.minY) return false;
+  if (c.maxY === undefined) return true;
+  return feetY < c.maxY && c.maxY - feetY > stepUp;
 }

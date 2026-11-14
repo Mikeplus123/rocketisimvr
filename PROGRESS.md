@@ -19,6 +19,9 @@ The game is being pivoted into a story-driven survival / horror rocket game. The
 ### Session "perf / collision / mission lab" – checklist
 - [x] Phase 1 – lag: rig was already a fixed pool; real causes were the flashlight moving between scenes (light count change -> every shader recompiled; now a dark stand-in stays behind, `Flashlight.reserve`), never-compiled hidden zones (now `compileAsync` of main + field scene behind a LOADING screen, `Game.warmup`) and per-frame shadow passes (hall directional + rig keys now refresh every 6-10 frames, skipped while the hall key is dark). Wall pop-in fixed: room / wing shells live outside the culled zone groups (always drawn and shadowing), merged by material (`world/merge.ts mergeStatic`); hallway kit pieces are one wing-wide instancer.
   Draw calls (`scripts/scenes/perf.mjs`, incl. shadow passes) before -> after: VAB floor 501 -> 131, lobby 470 -> 103, hallway 536 -> 141, lab 621 -> 211, control room 755 -> 784 on a shadow-refresh frame (1 in 10). Shader programs compiled while walking between rooms: 5 -> 1.
+- [x] Phase 2 – collision: capsule radius 0.42 -> 0.3 m (`CONFIG.player.radius`, field too), `stepUp` 0.3 m (low solids are stood on via `World.groundAt`, not walked around), hinged wing doors 1.1 -> 1.2 m clear; after resolving, a capsule still inside a collider is moved to the nearest free spot along the shortest axis (`World.constrain`). Wing doors save / restore as `wdoor:<id>` flags (`scripts/scenes/doors.mjs` OK).
+  Layout lint `Q='debug&nomerge' GPU=1 node scripts/shot.mjs scripts/scenes/lint.mjs` (prop AABB overlaps > 5 cm, collider overlaps, floating props via down-rays): run 1 -> 1 floating (lab gantry posts 20 cm inside the beam corners, moved), run 2 -> 0 / 0. Wing route + entrance walks pass with the new capsule.
+
 
 ### Session "playtest fixes" – checklist
 Previous "overhaul" phases: nothing of it is in the repo or in this file (no viewmodels, no 4-slot

@@ -150,6 +150,14 @@ export class FacilityStory {
       d!.open = d!.target = open ? 1 : 0;
       d!.update(0);
     }
+    // hinged wing doors come back the way they were saved (arches are always open)
+    const pp = this.h.playerPos();
+    for (const d of this.h.world.wing.doors) {
+      if (d.def.arch) continue;
+      const open = !!s?.flags[`wdoor:${d.def.id}`];
+      d.open = d.target = open ? 1 : 0;
+      d.update(0, pp.x, pp.z, pp.y);
+    }
   }
 
   /** Persist into the story state (before saving). */
@@ -158,6 +166,7 @@ export class FacilityStory {
     if (!s) return;
     s.power = this.power.save();
     for (const d of Object.values(this.h.world.rooms.doors)) s.flags[`door:${d!.room.id}`] = d!.open > 0.5;
+    for (const d of this.h.world.wing.doors) if (!d.def.arch) s.flags[`wdoor:${d.def.id}`] = d.target > 0.5;
   }
 
   private nextSurge(): number {

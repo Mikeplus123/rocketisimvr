@@ -8,7 +8,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
+/** `?nomerge`: keep every prop separate (the layout lint needs them one by one). */
+const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nomerge');
+
 export function mergeStatic(root: THREE.Object3D, skip: Set<THREE.Object3D> = new Set()): number {
+  if (OFF) return 0;
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const buckets = new Map<string, THREE.Mesh[]>();

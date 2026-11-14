@@ -19,6 +19,7 @@ import { makeCanvas, rng, solarTexture } from '../parts/textures';
 import { InteractionSystem, type Interactable } from '../player/interaction';
 import type { WalkWorld } from '../player/controller';
 import { boxAt, resolveBox, resolveCircle, type BoxCollider, type CircleCollider } from '../world/colliders';
+import { CONFIG } from '../config';
 import { paintAspect, worldMaterial } from '../world/worldMaterials';
 import { car, door as doorLeaf, emergencyLight, roadBarrier } from '../kit/props';
 import { slab, wallSlabs } from '../world/slab';
@@ -950,7 +951,7 @@ export class FieldWorld implements WalkWorld {
   }
 
   constrain(p: { x: number; z: number }): void {
-    const r = 0.42;
+    const r = CONFIG.player.radius;
     for (let pass = 0; pass < 2; pass++) {
       for (const c of this.colliders) resolveBox(p, r, c);
       for (const c of this.circles) resolveCircle(p, r, c);
@@ -971,7 +972,7 @@ export class FieldWorld implements WalkWorld {
         p.x = Math.max(-1.3 + r, Math.min(1.3 - r, p.x));
         p.z = Math.max(dz - 3.0 + r, p.z);
         if (this.doorOpen < 0.75) p.z = Math.min(dz - 0.15 - r, p.z);
-        else if (p.z > dz - 0.6) p.x = Math.max(-0.12, Math.min(0.12, p.x));
+        else if (p.z > dz - 0.6) p.x = Math.max(-0.6 + r, Math.min(0.6 - r, p.x));
       } else {
         p.x = Math.max(-17, Math.min(17, p.x));
         if (!inGate) p.z = Math.min(FIELD.gateZ - 0.75, p.z);
