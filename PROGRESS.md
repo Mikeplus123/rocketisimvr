@@ -67,3 +67,13 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   the easel with hand-drawn marks, three mission cards on the stand (press to choose; sets the ghost rocket), and
   eight illustrated guide sheets (one canvas atlas, curled paper; grab to hold up, desktop E; let go = back on the desk).
   Shot: guide 6 held up with the checklist behind, 71 draw calls.
+- [x] **Phase 6 – crew modules.** New buyable parts with `PartDef.crew` (`parts/builders/crew.ts` shells): Crew
+  Capsule 2-seat (M) and 4-seat (L), Command Deck (2 seats), Habitat (+20 crew-days), Cupola, Airlock, Mini Science
+  Lab; the old capsule = 1 seat. Crew size = seats; CREW SUPPLIES on the checklist uses seats x mission days against
+  Supply Rings / built-in supplies (supplies are parts, so they add mass without touching the sim).
+  `crew/interior.ts` generates the inside from the stacked crew modules (nose first, rooms joined by hatches,
+  walkable `WalkWorld`): seats, dashboard, bunks, lockers, cupola dome, suit rack + outer hatch, lab bench + plant,
+  handrails (`rails`, for zero-g later), LED strips. `crew/vbatch.ts` merges everything into vertex-coloured batches:
+  the whole interior is 3 draw calls + 3 per astronaut (`crew/figure.ts`: padded seat with harness / headrest, suited
+  figures with idle head turns and a reaching arm). Lab sign "LOOK INSIDE" (or `__game.inside()`) = walk-through
+  preview; Tab / X returns. `scripts/scenes/crew.mjs`: 6 rooms, 4 seats, 24 draw calls / 14k tris (shot C1).

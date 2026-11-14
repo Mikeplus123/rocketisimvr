@@ -54,6 +54,8 @@ export interface LabHooks {
   changed(): RocketStats;
   /** Desktop centre-dot label. */
   prompt(text: string): void;
+  /** Step inside the crew modules (preview). */
+  inside(): void;
 }
 
 interface Loose {
@@ -155,6 +157,29 @@ export class MissionLab implements WalkWorld {
       label: () => this.console.interactable.label().replace('[E]', 'press:'),
       press: () => h.launch(),
     });
+
+    // sign next to the console: step inside the crew modules
+    const sign = new Panel(0.56, 0.3, 560, 300);
+    sign.redraw((c) => {
+      c.fillStyle = '#0c1620';
+      c.fillRect(0, 0, 560, 300);
+      c.strokeStyle = '#7fdcff';
+      c.lineWidth = 8;
+      c.strokeRect(8, 8, 544, 284);
+      c.fillStyle = '#7fdcff';
+      c.textAlign = 'center';
+      c.font = "700 52px 'Segoe UI', sans-serif";
+      c.fillText('LOOK INSIDE', 280, 120);
+      c.fillStyle = '#dff4ff';
+      c.font = "500 34px 'Segoe UI', sans-serif";
+      c.fillText('your crew modules', 280, 180);
+      c.fillStyle = '#ffb347';
+      c.fillText('press here', 280, 244);
+    });
+    sign.mesh.position.set(room.console.x + 1.3, 1.3, room.console.z + 0.2);
+    sign.mesh.rotation.y = -0.35;
+    this.scene.add(sign.mesh);
+    this.presses.push({ pos: sign.mesh.position, r: 0.26, label: () => 'Look inside your crew modules - press', press: () => h.inside() });
 
     this.model.name = 'lab-model';
     this.model.scale.setScalar(S);

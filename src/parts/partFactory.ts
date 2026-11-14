@@ -15,6 +15,8 @@ import { capsule, computerAdvanced, computerBasic, fairing, fin, noseM, noseS, r
 
 import { antennaSmall, battery, dishBig, earthCamera, magnetometer, radDetector, solarPanel, supplyRing } from './builders/extras';
 
+import { airlock, capsule2, capsule4, commandDeck, cupola, habitat, scienceLab } from './builders/crew';
+
 /** Mesh builder per part id. A new part only needs an entry here + in the catalog. */
 const BUILDERS: Record<string, PartBuilder> = {
   'tank-kero-s': kerosene('KT-S'),
@@ -50,6 +52,13 @@ const BUILDERS: Record<string, PartBuilder> = {
   'earth-camera': earthCamera,
   'rad-detector': radDetector,
   'supply-ring': supplyRing,
+  'capsule-2': capsule2,
+  'capsule-4': capsule4,
+  'command-deck': commandDeck,
+  habitat,
+  cupola,
+  airlock,
+  'science-lab': scienceLab,
 };
 
 interface CachedGeo {

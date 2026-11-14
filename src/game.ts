@@ -16,6 +16,7 @@ import { newGameState, type GameState } from './core/state';
 import { store } from './core/store';
 import { updateTweens } from './core/tween';
 import { buildRecipe, type Recipe } from './lab/recipes';
+import { TreeBuilder } from './building/treeBuilder';
 import { PART_LIST, getDef } from './parts/catalog';
 import { holoTime } from './parts/hologram';
 import { warmUpParts } from './parts/partFactory';
@@ -28,6 +29,7 @@ import { Hud } from './ui/hud';
 import { Menus } from './ui/menus';
 import { LAB_SPAWN, MissionLab } from './lab/missionLab';
 import { XRSystem } from './xr/xr';
+import { crewModules, Interior } from './crew/interior';
 import { hasSave } from './core/save';
 
 const _dir = new THREE.Vector3();
@@ -46,6 +48,8 @@ export class Game {
   readonly environment: THREE.Texture;
   readonly xr: XRSystem;
   private lab: MissionLab | null = null;
+  /** Walk-through preview of the crew modules (null = in the lab). */
+  private inside: Interior | null = null;
   private loadingEl: HTMLElement;
   private warming = 0;
   private showFps = false;
@@ -247,9 +251,32 @@ export class Game {
           return this.recompute();
         },
         prompt: (text) => this.hud.setPrompt(text ? { text, tone: 'hover' } : { text: '', tone: 'none' }),
+        inside: () => this.enterInterior(),
       });
     }
     return this.lab;
+  }
+
+  /** Lab sign: walk through the inside of the crew modules that are on the rocket. */
+  enterInterior(): void {
+    if (!crewModules(store.state.rocket).length) {
+      audio.error();
+      bus.emit('toast', { text: 'Put a crew capsule on the rocket first', kind: 'bad' });
+      return;
+    }
+    this.inside?.dispose();
+    const it = (this.inside = new Interior(store.state.rocket, this.environment, -1));
+    void this.render.renderer.compileAsync(it.scene, this.render.camera);
+    const z = Math.min(it.length - 0.6, it.rooms[0].z1 - 0.35);
+    this.player.setPose(0, z, 0);
+    if (this.xr.presenting) this.xr.place(0, 0, z, 0);
+    audio.scan();
+  }
+
+  private leaveInterior(): void {
+    this.inside?.dispose();
+    this.inside = null;
+    this.enterLab();
   }
 
   private enterLab(reload = false): void {
@@ -381,6 +408,13 @@ export class Game {
       }
     } else {
       const lab = this.ensureLab();
+      if (this.inside && this.mode !== 'menu') {
+        this.insideFrame(dt, time);
+        if (this.showFps) this.fpsOverlay(rawDt);
+        this.render.render(dt);
+        this.input.endFrame();
+        return;
+      }
       const active = this.mode === 'playing' && this.live;
       const vr = this.xr.presenting;
       this.xr.attach(lab.scene);
@@ -407,6 +441,23 @@ export class Game {
     this.input.endFrame();
   }
 
+  /** One frame inside the crew modules (walk-through preview). */
+  private insideFrame(dt: number, time: number): void {
+    const it = this.inside!;
+    const active = this.mode === 'playing' && this.live;
+    this.xr.attach(it.scene);
+    this.xr.update(dt, this.input, it, active);
+    if (!this.xr.presenting) this.player.update(dt, this.input, it, active);
+    it.update(time);
+    const text = 'Your crew modules - Tab (VR: X) to go back to the lab';
+    this.hud.setPrompt({ text, tone: 'hover' });
+    this.xr.left.label = text;
+    this.hud.setResumeVisible(this.mode === 'playing' && !this.live);
+    this.render.setView(it.scene, this.render.camera);
+    this.render.camera.updateMatrixWorld();
+    if (active && this.xr.hands.some((h) => h.menuDown)) this.leaveInterior();
+  }
+
   /** Main menu backdrop: a slow look around the lab. */
   private menuCamera(dt: number): void {
     this.menuT += dt;
@@ -425,6 +476,23 @@ export class Game {
       `${info.calls} draws   ${(info.triangles / 1000).toFixed(0)}k tris   ${this.render.currentQuality}`;
     if (this.inFlight) this.flightMode!.hud.setFps(text);
     else this.hud.setFps(text);
+  }
+
+  /** Debug: a rocket with every kind of crew module. */
+  crewSample(): void {
+    const s = store.state;
+    s.items = {};
+    s.loose = {};
+    s.hoses = {};
+    const b = new TreeBuilder(getDef, (defId) => {
+      const uid = `i${s.nextUid++}`;
+      s.items[uid] = { uid, defId, paid: 0, everAttached: true };
+      return uid;
+    });
+    const e = b.root('engine-hammer');
+    b.stackUp(e, ['tank-kero-m', 'science-lab', 'airlock', 'cupola', 'habitat', 'command-deck', 'capsule-2']);
+    s.rocket = b.tree;
+    this.ensureLab().load();
   }
 
   /** Debug: a ready-made rocket on the table. */
@@ -449,6 +517,7 @@ export class Game {
       start: (d: Difficulty = 'normal') => this.startNew(d),
       sample: (kind: Recipe = 'orbital') => this.sample(kind),
       lab: () => this.lab,
+      inside: () => this.enterInterior(),
       hand: () => this.xr.desk,
       loading: () => this.loadingEl.classList.contains('show'),
       launch: (skipRollout = false) => this.launch(skipRollout),
