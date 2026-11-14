@@ -266,8 +266,8 @@ export const CONFIG = {
   economy: {
     /** Cost of the cheapest sensible suborbital rocket; budgets derive from it. */
     referenceRocketCost: 3300,
-    /** Extra money on top of the reference rocket. 'normal' = EASY (large budget), hard = tight. */
-    spare: { normal: 11, hard: 1.4 },
+    /** Starting money: 'normal' = EASY (large), hard = tight (a careful orbital rocket fits). */
+    budget: { normal: 80000, hard: 26000 },
     refundUnused: 1.0,
     refundUsed: 0.8,
     startingTier: { sandbox: 3, normal: 1, hard: 1 } as Record<Difficulty, number>,
@@ -368,8 +368,7 @@ export const CONFIG = {
 /** Starting budget for a difficulty (Infinity for sandbox). */
 export function startingBudget(d: Difficulty): number {
   if (d === 'sandbox') return Infinity;
-  const spare = CONFIG.economy.spare[d];
-  return Math.round((CONFIG.economy.referenceRocketCost * (1 + spare)) / 50) * 50;
+  return CONFIG.economy.budget[d];
 }
 
 export function sizeDiameter(size: 'S' | 'M' | 'L'): number {

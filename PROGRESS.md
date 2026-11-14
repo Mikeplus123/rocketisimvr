@@ -51,3 +51,11 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   clicks until locked; fuel hoses from a tank port to each liquid engine port (curve, fuel type checked);
   `flightTree()` drops unlocked parts and swaps hose-less engines for a zero-thrust variant (`deadEngine`), sim untouched.
   Scripted test `scripts/scenes/lab.mjs`: 111 draw calls / 237k tris with a 20-part rocket and the wrist menu open.
+- [x] **Phase 4 – physical shop + refund.** `src/lab/shop.ts`: no shop UI. Every part has a shelf pedestal with a
+  label card (name, price, short description, EASY icon bars Push / Weight / Fuel / Efficiency or HARD real numbers,
+  "NASA:" real-world line) - all cards are one 4096 x 2044 atlas and one mesh. Green pedestal button (one
+  InstancedMesh): press -> part scans in on the shelf, buy sound, the wall MISSION BUDGET counter ticks down; too
+  expensive -> the button flashes red + buzz. Refund pad: parts get a green (100 %) or yellow (was attached, 80 %)
+  glow disc; pull the lever (press, or grab it in VR) -> existing hologram dissolve (`sellFx.dissolvePart`), counter
+  ticks up. Budgets in `CONFIG.economy.budget`: EASY 80,000, HARD 26,000. Symmetry copies are bought automatically.
+  Test: buy 26,000 -> 24,400, refund -> 26,000. Shelf wall view: 54 draw calls / 91k tris.

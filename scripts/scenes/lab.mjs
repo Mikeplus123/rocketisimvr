@@ -25,10 +25,17 @@ export default async ({ g, ev, shot, page }) => {
   await press('primary');
   await g('step', 0.6);
   console.log('loose after press', await ev(() => Object.keys(window.__game.store.state.loose).length), 'credits', await ev(() => window.__game.store.state.credits));
-  console.log('undo', await ev(() => window.__game.lab().undo()), 'parts', await parts());
+  // refund: put the bought part on the pad, pull the lever
+  await ev(() => { const lab = window.__game.lab(); const l = [...lab.loose.values()][0]; const r = lab.room.refund; l.obj.position.set(r.x, 0.3, r.z); l.rest = false; });
+  await g('step', 0.6);
+  await ev(() => window.__game.lab().shop.pull());
+  await g('step', 1.5);
+  console.log('after refund: loose', await ev(() => Object.keys(window.__game.store.state.loose).length), 'credits', await ev(() => window.__game.store.state.credits));
+  await g('start', 'normal');
+  for (let i = 0; i < 40 && (await g('loading')); i++) await page.waitForTimeout(250);
+  await ev(() => { window.__game.game.input.locked = true; });
   await g('sample', 'orbital');
-  await press('close');
-  await look(2.6, 3.2, -0.6, 1.3, -2);
+  await look(-4.3, 2.2, -7, 1.0, 0.9);
   await g('step', 0.4);
   await page.waitForTimeout(400);
   console.log('budget', JSON.stringify(await g('fps')));

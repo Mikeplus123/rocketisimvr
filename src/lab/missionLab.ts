@@ -34,6 +34,7 @@ import type { Hand } from '../xr/hands';
 import { buildRoom, LAB_SPAWN, MOUNT, ROOM, TABLE, type LabRoom, type Slot } from './room';
 import { Panel } from './panel';
 import { buildRecipe } from './recipes';
+import { Shop } from './shop';
 
 /** Model scale on the table. */
 export const LAB_SCALE = 1 / 20;
@@ -124,6 +125,7 @@ export class MissionLab implements WalkWorld {
   private hoseLines: THREE.LineSegments;
   private buttons: THREE.InstancedMesh;
   private buttonFlash = new Map<number, number>();
+  readonly shop: Shop;
   /** Called after every rebuild (boards refresh). */
   onRebuild: (stats: RocketStats) => void = () => {};
   /** Shop rules (phase 4): may the player take this part? Returns the price paid or null. */
@@ -174,6 +176,7 @@ export class MissionLab implements WalkWorld {
     this.scene.add(this.wrist.mesh);
 
     this.buttons = this.buildPedestals();
+    this.shop = new Shop(this);
   }
 
   // ---------------------------------------------------------------- pedestals
@@ -625,6 +628,7 @@ export class MissionLab implements WalkWorld {
   /** One frame. `active` = playing with live input. */
   update(dt: number, active: boolean, hands: Hand[]): void {
     this.physics(dt);
+    this.shop.update(dt);
     for (const [i, t] of this.buttonFlash) {
       const left = t - dt;
       this.buttons.setColorAt(i, new THREE.Color(left > 0 && Math.sin(left * 40) > 0 ? 0xff3020 : 0x1fa86b));

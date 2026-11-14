@@ -80,7 +80,7 @@ export class Hud {
     this.creditBox.classList.toggle('hidden', story);
     this.hint.innerHTML = story
       ? '<kbd>WASD</kbd> move &nbsp; <kbd>Shift</kbd> sprint &nbsp; <kbd>E</kbd> use / pick up &nbsp; <kbd>1-4</kbd> / <kbd>Wheel</kbd> item &nbsp; <kbd>Q</kbd> drop &nbsp; <kbd>F</kbd> flashlight &nbsp; <kbd>Esc</kbd> menu'
-      : '<kbd>WASD</kbd> move &nbsp; <kbd>E</kbd> use / pick up / drop &nbsp; <kbd>Click</kbd> attach / press button &nbsp; <kbd>R</kbd> detach &nbsp; <kbd>Wheel</kbd> rotate &nbsp; <kbd>Q</kbd> symmetry &nbsp; <kbd>Esc</kbd> menu';
+      : '<kbd>WASD</kbd> move &nbsp; <kbd>E</kbd> grab / let go &nbsp; <kbd>Click</kbd> press button &nbsp; <kbd>R</kbd>+mouse / <kbd>Wheel</kbd> twist &nbsp; <kbd>Tab</kbd> build menu &nbsp; <kbd>Esc</kbd> menu';
   }
 
   /**
