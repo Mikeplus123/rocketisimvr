@@ -19,6 +19,7 @@ export interface Lighting {
   setVab(k: number): void;
   /** Story: extra aurora light through the clerestory windows 0..1 (the control room reveal). */
   setAurora(k: number): void;
+  tickShadow(fast: boolean): void;
   /** Story: hemisphere fill of the zone the player is in (the light rig drives it). */
   setAmbient(intensity: number, sky: THREE.Color): void;
 }
@@ -102,8 +103,18 @@ export function setupLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer)
     hemi.groundColor.copy(sky).multiplyScalar(0.45);
     scene.environmentIntensity = 0.02 + 0.32 * Math.min(1, intensity);
   };
+  // story: the facility is static, the big directional map is refreshed a few times a second (see tickShadow)
+  let shadowFrame = 0;
+  const tickShadow = (fast: boolean) => {
+    shadowFrame++;
+    // the dark hall's key is a trace of aurora (0.035): its shadow is invisible, skip the 300-call pass
+    if (!story || key.intensity < 0.06) return;
+    if (fast || shadowFrame % 10 === 0) key.shadow.needsUpdate = true;
+  };
   const setStory = (on: boolean) => {
     story = on;
+    key.shadow.autoUpdate = !on;
+    key.shadow.needsUpdate = true;
     day.intensity = on ? 0 : 1.15;
     back.intensity = on ? 0 : 0.35;
     scene.fog = on ? fogNight : fogDay;
@@ -121,5 +132,5 @@ export function setupLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer)
       applyQuality(quality);
     }
   };
-  return { key, environment, applyQuality, setStory, setVab, setAmbient, setAurora };
+  return { key, environment, applyQuality, setStory, setVab, setAmbient, setAurora, tickShadow };
 }

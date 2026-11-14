@@ -16,6 +16,10 @@ The game is being pivoted into a story-driven survival / horror rocket game. The
 | 5 Cockpit + first-person flight | DONE (core) |
 | 6 Acts + endings | next |
 
+### Session "perf / collision / mission lab" – checklist
+- [x] Phase 1 – lag: rig was already a fixed pool; real causes were the flashlight moving between scenes (light count change -> every shader recompiled; now a dark stand-in stays behind, `Flashlight.reserve`), never-compiled hidden zones (now `compileAsync` of main + field scene behind a LOADING screen, `Game.warmup`) and per-frame shadow passes (hall directional + rig keys now refresh every 6-10 frames, skipped while the hall key is dark). Wall pop-in fixed: room / wing shells live outside the culled zone groups (always drawn and shadowing), merged by material (`world/merge.ts mergeStatic`); hallway kit pieces are one wing-wide instancer.
+  Draw calls (`scripts/scenes/perf.mjs`, incl. shadow passes) before -> after: VAB floor 501 -> 131, lobby 470 -> 103, hallway 536 -> 141, lab 621 -> 211, control room 755 -> 784 on a shadow-refresh frame (1 in 10). Shader programs compiled while walking between rooms: 5 -> 1.
+
 ### Session "playtest fixes" – checklist
 Previous "overhaul" phases: nothing of it is in the repo or in this file (no viewmodels, no 4-slot
 inventory, no CameraRig) - treated as NOT done and rebuilt here where this session needs it.

@@ -80,6 +80,15 @@ export class Flashlight {
   /** Moves the light into the scene being drawn; `probe` traces the beam there. */
   attach(scene: THREE.Scene, probe: BeamProbe | null = null): void {
     if (this.light.parent !== scene) {
+      // light counts per scene never change (a change recompiles every shader): the scene we
+      // leave gets an identical dark stand-in, the scene we enter gives its stand-in back
+      const old = this.light.parent as THREE.Scene | null;
+      if (old) this.reserve(old, true);
+      const sub = this.standIns.get(scene);
+      if (sub) {
+        scene.remove(sub.spot, sub.point);
+        this.standIns.delete(scene);
+      }
       scene.add(this.light);
       scene.add(this.target);
       scene.add(this.bounce);
@@ -87,6 +96,19 @@ export class Flashlight {
     this.probe = probe;
     this.aimInit = false;
     this.bounceInit = false;
+  }
+
+  private standIns = new Map<THREE.Scene, { spot: THREE.SpotLight; point: THREE.PointLight }>();
+
+  /** Gives a scene the same light layout as if the flashlight were in it (call before compiling it). */
+  reserve(scene: THREE.Scene, force = false): void {
+    if (!force && (this.light.parent === scene || this.standIns.has(scene))) return;
+    const spot = new THREE.SpotLight(0, 0, 1, FLASH.angle, FLASH.penumbra, 2);
+    spot.castShadow = true;
+    spot.shadow.autoUpdate = false;
+    const point = new THREE.PointLight(0, 0, 1, 2);
+    scene.add(spot, point);
+    this.standIns.set(scene, { spot, point });
   }
 
   toggle(s: StoryState): void {

@@ -9,6 +9,7 @@
  * shadow-casting walls.
  */
 import * as THREE from 'three';
+import { mergeStatic } from '../world/merge';
 import { GeoBatch, box, cyl, xform } from '../parts/geo';
 import { boxAt, type BoxCollider } from '../world/colliders';
 import { LIB } from '../world/materials';
@@ -149,11 +150,15 @@ export class FacilityRooms {
   readonly anchors: Record<string, THREE.Object3D> = {};
   /** Meshes footsteps treat as metal (rails, grating). */
   readonly metalMeshes: THREE.Object3D[] = [];
+  /** Room shells (walls, ceilings): always drawn, merged by material. */
+  private shells = new THREE.Group();
 
   constructor() {
     for (const r of ROOM_LIST) this.buildRoom(r);
     this.buildVabEmergency();
     this.buildWorkbench();
+    mergeStatic(this.shells);
+    this.group.add(this.shells);
   }
 
   /** Doorways in a VAB side wall (z centres), for cutting the hangar walls. */
@@ -273,7 +278,10 @@ export class FacilityRooms {
 
     this.buildProps(r, b);
     const g = b.build(mat, true);
-    g.add(...shell.build(mat, true).children, ...fixtures.children);
+    // the shell (walls, ceiling) always renders and casts shadows; only the furnishing is culled with the room
+    this.shells.add(shell.build(mat, true));
+    g.add(...fixtures.children);
+    mergeStatic(g, new Set(Object.values(this.anchors)));
     this.group.add(g);
     this.interiors[r.id] = g;
   }

@@ -90,8 +90,11 @@ export class LightRig {
     this.assign(this.keys, keyWant.slice(0, KEYS), dt, time, level);
     this.assign(this.accents, accWant.slice(0, ACCENTS), dt, time, level);
     // shadow maps of the key lights: one of them per frame (the room is static apart from doors and parts)
-    const s = this.keys[this.frame % KEYS];
-    if (s.def && s.light.intensity > 0) s.light.shadow.needsUpdate = true;
+    // rooms are static apart from doors and parts: each key's map refreshes ~5x a second, not every frame
+    if (this.frame % 6 === 0) {
+      const s = this.keys[(this.frame / 6) % KEYS];
+      if (s.def && s.light.intensity > 0) s.light.shadow.needsUpdate = true;
+    }
 
     // ---- ambient of the zone the player is in
     const z = own ?? ZONES[0];

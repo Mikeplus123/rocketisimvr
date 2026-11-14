@@ -13,6 +13,7 @@
  * emergency lights, ceiling fixtures). Wayfinding is painted on the floor and written on signs.
  */
 import * as THREE from 'three';
+import { mergeStatic } from '../world/merge';
 import { storyAudio } from '../core/storyAudio';
 import { GeoBatch, bevelBox, cyl, rawBox } from '../parts/geo';
 import { makeCanvas } from '../parts/textures';
@@ -295,6 +296,10 @@ export class Wing {
   readonly doors: WingDoor[] = [];
   readonly interactables: Interactable[] = [];
   private zoneGroups = new Map<string, THREE.Group>();
+  /** Every zone shell (floor, walls, ceiling), merged by material: always drawn, always shadowing. */
+  private shells = new THREE.Group();
+  /** Ceiling fixtures, pipes, trays and emergency lights of every zone: one InstancedMesh per piece. */
+  private hallInst = new Instancer();
   /** The control room has been entered (the reveal runs once). */
   revealT = -1;
 
@@ -302,10 +307,15 @@ export class Wing {
     setLights();
     for (const w of WING) if (!ZONES.includes(w)) ZONES.push(w);
     for (const w of WING) this.buildZone(w);
+    this.group.add(this.hallInst.build());
+    mergeStatic(this.shells);
+    this.group.add(this.shells);
     this.buildDoors();
     this.buildVabStair();
     this.buildEastStair();
     this.furnish();
+    const skip = new Set<THREE.Object3D>(this.interactables.flatMap((i) => i.targets));
+    for (const g of this.zoneGroups.values()) mergeStatic(g, skip);
     this.group.name = 'wing';
   }
 
@@ -356,12 +366,12 @@ export class Wing {
     sk(zn.x1 - zn.x0, 0.03, (zn.x0 + zn.x1) / 2, zn.z1 - 0.015);
     sk(0.03, zn.z1 - zn.z0, zn.x0 + 0.015, (zn.z0 + zn.z1) / 2);
     sk(0.03, zn.z1 - zn.z0, zn.x1 - 0.015, (zn.z0 + zn.z1) / 2);
-    const shell = b.build(mat, true);
-    g.add(shell);
+    // shells always render (and cast shadows) so walls never pop in; only the furnishing is culled
+    this.shells.add(b.build(mat, true));
 
     // fixtures: ceiling light panels (glow with power) and red emergency strips (glow without)
     const fx = new GeoBatch();
-    const inst = new Instancer();
+    const inst = this.hallInst;
     const alongZ = zn.z1 - zn.z0 > zn.x1 - zn.x0;
     const len = alongZ ? zn.z1 - zn.z0 : zn.x1 - zn.x0;
     const cx = (zn.x0 + zn.x1) / 2;
@@ -390,7 +400,7 @@ export class Wing {
         else inst.add('elight', emergencyLight, zn.x0 + a, y0, zn.z1 - 0.02, Math.PI);
       }
     }
-    g.add(fx.build((k) => (k === 'panel' ? zoneGlow(zn.id, 0xfff2dd, 2.6, 'lit') : zoneGlow(zn.id, 0xff1a0a, 3, 'dark')), false), inst.build());
+    g.add(fx.build((k) => (k === 'panel' ? zoneGlow(zn.id, 0xfff2dd, 2.6, 'lit') : zoneGlow(zn.id, 0xff1a0a, 3, 'dark')), false));
 
     // walls are solid: colliders just outside the interior (the walk rectangles do the real work)
   }

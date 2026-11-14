@@ -173,3 +173,9 @@ input[type='range'] { width: 100%; accent-color: var(--holo); }
 @keyframes bought { 0% { opacity: 0; transform: scale(1.15); } 20% { opacity: 1; transform: scale(1); } 70% { opacity: 1; } 100% { opacity: 0; } }
 .shop footer { padding: 10px 22px; border-top: 1px solid var(--holo-dim); font-size: 12px; letter-spacing: 0.06em; display: flex; justify-content: space-between; opacity: 0.85; }
 .empty { grid-column: 1 / -1; text-align: center; padding: 60px 0; opacity: 0.6; letter-spacing: 0.12em; }
+
+/* shader warm-up between the menu and play */
+.loading-screen { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  background: #030507; color: #4fc3f7; font: 600 22px 'Segoe UI', sans-serif; letter-spacing: 0.4em; pointer-events: auto; z-index: 60; }
+.loading-screen.show { display: flex; }
+.loading-screen small { font-size: 11px; letter-spacing: 0.2em; color: #5c7684; }

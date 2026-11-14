@@ -178,6 +178,9 @@ export class World implements WalkWorld {
   revealed = false;
   onReveal: (() => void) | null = null;
 
+  /** Something big moves in the hall (crane seated): refresh the hall shadow map every frame. */
+  shadowFast = false;
+
   /** Ids of the zones the player can see into this frame. */
   visibleIds = new Set<string>();
 
@@ -227,6 +230,8 @@ export class World implements WalkWorld {
       if (this.revealT >= 14) this.revealT = -1;
     }
     this.rig.update(dt, time, p, own, visible, lit, circuit);
+    // the hall's map follows the crane / rollout quickly, otherwise a few times a second
+    this.lighting.tickShadow(this.shadowFast);
     this.lighting.setAmbient(this.rig.ambient.intensity, this.rig.ambient.sky);
   }
 

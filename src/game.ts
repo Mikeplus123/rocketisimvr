@@ -90,6 +90,8 @@ export class Game {
   private field: FieldWorld | null = null;
   /** Fading between the field and the facility: input blocked. */
   private transition = false;
+  private loadingEl!: HTMLElement;
+  private warming = 0;
   private showFps = false;
   private fpsTimer = 0;
   private saveTimer = 0;
@@ -112,6 +114,11 @@ export class Game {
 
     this.interaction = new InteractionSystem(camera);
     this.world = new World(scene, renderer, this.interaction, () => this.openShop(), () => this.launch());
+    this.flashlight.reserve(scene);
+    this.loadingEl = document.createElement('div');
+    this.loadingEl.className = 'loading-screen';
+    this.loadingEl.innerHTML = '<div>LOADING</div><small>preparing shaders</small>';
+    ui.appendChild(this.loadingEl);
     this.world.circles = (feetY) => this.life.playerObstacles(feetY);
     this.world.onReveal = () => {
       storyAudio.stinger();
@@ -325,6 +332,26 @@ export class Game {
       this.story.ui.setFade(0, 0);
     }
     this.save();
+    void this.warmup();
+  }
+
+  /**
+   * Compiles every shader of the scenes this mode uses behind a loading screen, so walking
+   * into a room never compiles anything (zones only toggle .visible, light counts are fixed).
+   */
+  private async warmup(): Promise<void> {
+    const id = ++this.warming;
+    this.loadingEl.classList.add('show');
+    const r = this.render.renderer;
+    const cam = this.render.camera;
+    try {
+      this.render.scene.updateMatrixWorld(true);
+      await r.compileAsync(this.render.scene, cam);
+      if (this.field && store.state.story?.location === 'field') await r.compileAsync(this.field.scene, cam);
+    } catch (err) {
+      console.warn('shader warm-up failed', err);
+    }
+    if (id === this.warming) this.loadingEl.classList.remove('show');
   }
 
   /** Puts the player where the story says (saved pose, field spawn or facility door). */
@@ -361,6 +388,7 @@ export class Game {
         onEnterFacility: () => this.enterFacility(),
         beamState: () => ({ on: this.flashlight.on, pos: this.flashlight.light.position, dir: this.render.camera.getWorldDirection(this.beamDir) }),
       });
+      this.flashlight.reserve(this.field.scene);
     }
     return this.field;
   }
@@ -427,6 +455,7 @@ export class Game {
       bus.emit('toast', { text: 'Save file was incompatible - started a new sandbox', kind: 'bad' });
     }
     this.enterPlay();
+    void this.warmup();
   }
 
   /** Writes the state to localStorage. A held part is saved where it is (it drops on load). */
@@ -1097,6 +1126,7 @@ export class Game {
       }
     }
 
+    this.world.shadowFast = this.crane.seated;
     this.crane.renderHookCam(dt);
     this.render.render(dt);
     this.input.endFrame();
@@ -1382,6 +1412,7 @@ export class Game {
         this.story.ui.setBlink(1, 0);
         this.enterFacility();
       },
+      loading: () => this.loadingEl.classList.contains('show'),
       fps: () => ({ fps: this.loop.fps, ms: this.loop.frameMs, worst: this.loop.worstMs, calls: this.render.renderer.info.render.calls, tris: this.render.renderer.info.render.triangles }),
     };
     (window as unknown as { __game: typeof api }).__game = api;
