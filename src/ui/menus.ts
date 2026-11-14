@@ -120,7 +120,7 @@ export class Menus {
       if (this.mode === 'main') {
         c.append(
           this.button('Story', () => this.go('story'), 'Wake up in the dark. Restore power, scavenge parts, build and fly.'),
-          this.button('Sandbox', () => this.go('sandbox'), 'The free-build hangar: every part, full power, no story.'),
+          this.button('Mission Lab (Sandbox)', () => this.go('sandbox'), 'Design room: build a 1:20 model on the hologram table, the full-size rocket mirrors it. Unlimited parts, no story, no timer.'),
         );
       } else {
         c.append(this.button('Resume', () => this.cb.onResume()));
@@ -132,10 +132,9 @@ export class Menus {
           );
         }
       }
-      c.append(
-        this.button('Settings', () => this.go('settings')),
-        this.button('Controls', () => this.go('controls')),
-      );
+      c.append(this.button('Settings', () => this.go('settings')));
+      // main menu = Story / Mission Lab / Settings; the key list lives under Settings there
+      if (this.mode !== 'main') c.append(this.button('Controls', () => this.go('controls')));
       if (this.mode === 'pause' && !this.inFlight) c.append(this.button('Save & Quit to Menu', () => this.cb.onQuit()));
     } else if (page === 'story') {
       const m = (d: StoryDifficulty) => Math.round(CONFIG.story.stormTimer[d] / 60);
@@ -149,10 +148,10 @@ export class Menus {
         this.button('Back', () => this.go('home')),
       );
     } else if (page === 'sandbox') {
-      c.append(el('div', 'section-title', 'SANDBOX'));
+      c.append(el('div', 'section-title', 'MISSION LAB'));
       c.append(
-        this.button('Continue', () => this.cb.onContinue('sandbox'), 'Back to your sandbox hangar.', !hasSave('sandbox')),
-        this.button('New sandbox', () => this.cb.onNewSandbox(), 'Empty hangar, every part from the terminal, unlimited budget.'),
+        this.button('Continue', () => this.cb.onContinue('sandbox'), 'Back to your Mission Lab design.', !hasSave('sandbox')),
+        this.button('New design', () => this.cb.onNewSandbox(), 'Empty build table, unlimited parts, the launch console goes straight to the pad.'),
         this.button('Back', () => this.go('home')),
       );
     } else if (page === 'settings') {
@@ -199,7 +198,7 @@ export class Menus {
       }
       lc.append(lcSeg);
       c.append(lc);
-      c.append(this.button('Back', () => this.go('home')));
+      c.append(this.button('Controls', () => this.go('controls')), this.button('Back', () => this.go('home')));
     } else {
       c.append(el('div', 'section-title', 'CONTROLS'));
       const list = el('div', 'controls');

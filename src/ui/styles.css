@@ -179,3 +179,16 @@ input[type='range'] { width: 100%; accent-color: var(--holo); }
   background: #030507; color: #4fc3f7; font: 600 22px 'Segoe UI', sans-serif; letter-spacing: 0.4em; pointer-events: auto; z-index: 60; }
 .loading-screen.show { display: flex; }
 .loading-screen small { font-size: 11px; letter-spacing: 0.2em; color: #5c7684; }
+
+/* Mission Lab part picker */
+.lab-picker { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(760px, calc(100vw - 32px)); max-height: 80vh; overflow: auto;
+  background: rgba(6, 12, 18, 0.94); border: 1px solid #1f4a63; border-radius: 6px; padding: 18px; pointer-events: auto; z-index: 40; font-family: 'Segoe UI', sans-serif; color: #cfe6f3; }
+.lab-picker.hidden { display: none; }
+.lab-picker-title { font-weight: 600; letter-spacing: 0.2em; color: #4fc3f7; margin-bottom: 12px; font-size: 14px; }
+.lab-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.lab-picker button { text-align: left; background: #0d1a24; border: 1px solid #23465c; color: inherit; border-radius: 4px; padding: 10px; cursor: pointer; font: inherit; }
+.lab-picker button:hover { border-color: #4fc3f7; background: #12283a; }
+.lab-picker button b { display: block; font-size: 14px; }
+.lab-picker button small { display: block; color: #7fa7bd; margin: 4px 0; font-size: 11px; }
+.lab-picker button span { display: block; color: #8fa4b0; font-size: 11px; line-height: 1.35; }
+.lab-picker .lab-picker-close { margin-top: 12px; text-align: center; width: 100%; }

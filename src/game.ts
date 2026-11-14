@@ -48,6 +48,7 @@ import { ShopUI } from './ui/shopUI';
 import { WallDisplay } from './ui/wallDisplay';
 import { World } from './world/world';
 import { ARRIVAL } from './facility/wing';
+import { LAB_SPAWN, MissionLab } from './lab/missionLab';
 
 const NL2 = String.fromCharCode(10, 10);
 
@@ -88,6 +89,8 @@ export class Game {
   private wallTimer = 0;
   /** Act 0 field scene (created when the story first needs it). */
   private field: FieldWorld | null = null;
+  /** Sandbox = the Mission Lab (own compact scene). */
+  private lab: MissionLab | null = null;
   /** Fading between the field and the facility: input blocked. */
   private transition = false;
   private loadingEl!: HTMLElement;
@@ -243,6 +246,7 @@ export class Game {
     });
     this.input.onLockChange((locked) => {
       if (locked) return;
+      if (this.lab?.pickerOpen) return;
       if (this.mode === 'playing') this.pause();
       else if (this.mode === 'flight' && this.flightMode?.wantsLock) this.pause();
     });
@@ -325,6 +329,7 @@ export class Game {
     clearSave(slotOf(state));
     this.installState(state);
     this.enterPlay();
+    if (!state.story) this.enterLab();
     if (state.story) {
       // the opening: wake up inside the crashed car
       this.placeStoryPlayer();
@@ -346,7 +351,8 @@ export class Game {
     const cam = this.render.camera;
     try {
       this.render.scene.updateMatrixWorld(true);
-      await r.compileAsync(this.render.scene, cam);
+      if (!store.state.story && this.lab) await r.compileAsync(this.lab.scene, cam);
+      else await r.compileAsync(this.render.scene, cam);
       if (this.field && store.state.story?.location === 'field') await r.compileAsync(this.field.scene, cam);
     } catch (err) {
       console.warn('shader warm-up failed', err);
@@ -375,6 +381,52 @@ export class Game {
       if (s.pose) this.player.setPose(s.pose.x, s.pose.z, s.pose.yaw, 0, s.pose.y);
     }
     this.flashlight.on = !!s.flags.flashlight && s.flashlight > 0;
+  }
+
+  private ensureLab(): MissionLab {
+    if (!this.lab) {
+      this.lab = new MissionLab({
+        camera: this.render.camera,
+        input: this.input,
+        environment: this.world.lighting.environment,
+        launch: () => this.launch(),
+        changed: () => {
+          this.recompute();
+          this.dirty = true;
+          return this.stats;
+        },
+        prompt: (text) => this.hud.setPrompt(text ? { text, tone: 'hover' } : { text: '', tone: 'none' }),
+        requestLock: () => void this.input.requestLock(),
+        exitLock: () => this.input.exitLock(),
+      });
+    }
+    return this.lab;
+  }
+
+  /** Sandbox: into the Mission Lab, the model and the hall rocket built from the saved tree. */
+  private enterLab(): void {
+    const lab = this.ensureLab();
+    lab.rebuild();
+    this.player.sit(null);
+    this.player.setPose(LAB_SPAWN.x, LAB_SPAWN.z, LAB_SPAWN.yaw);
+    this.render.setView(lab.scene, this.render.camera);
+  }
+
+  private get inLab(): boolean {
+    return this.mode !== 'menu' && !store.state.story && !this.inFlight;
+  }
+
+  /** One frame of the Mission Lab. */
+  private labFrame(dt: number, time: number): void {
+    const lab = this.ensureLab();
+    holoTime.value = time;
+    updateTweens(dt);
+    const active = this.mode === 'playing' && this.input.locked && !lab.pickerOpen;
+    this.player.update(dt, this.input, lab, active);
+    lab.update(dt, active);
+    this.hud.setResumeVisible(this.mode === 'playing' && !this.input.locked && !lab.pickerOpen);
+    this.render.setView(lab.scene, this.render.camera);
+    this.render.camera.updateMatrixWorld();
   }
 
   private ensureField(): FieldWorld {
@@ -450,6 +502,7 @@ export class Game {
       for (const item of Object.values(saved.items)) getDef(item.defId);
       this.installState(saved);
       if (saved.story) this.placeStoryPlayer();
+      else this.enterLab();
     } catch {
       this.installState(newGameState('sandbox'));
       bus.emit('toast', { text: 'Save file was incompatible - started a new sandbox', kind: 'bad' });
@@ -813,7 +866,8 @@ export class Game {
     this.hud.setVisible(true);
     this.hud.showHint();
     const sp = CONFIG.world.launchConsole;
-    this.player.setPose(sp.x + 1.2, sp.z + 3.2, 0.5);
+    if (!st) this.enterLab();
+    else this.player.setPose(sp.x + 1.2, sp.z + 3.2, 0.5);
     void this.input.requestLock();
   }
 
@@ -1066,6 +1120,22 @@ export class Game {
       this.input.endFrame();
       return;
     }
+    if (this.inLab) {
+      this.labFrame(dt, time);
+      if (this.input.wasPressed('fps')) {
+        this.showFps = !this.showFps;
+        if (!this.showFps) this.hud.setFps(null);
+      }
+      if (this.showFps) this.fpsOverlay(rawDt);
+      this.render.render(dt);
+      this.input.endFrame();
+      this.saveTimer += dt;
+      if (this.saveTimer > CONFIG.ui.autosaveSeconds) {
+        this.saveTimer = 0;
+        if (this.dirty) this.save();
+      }
+      return;
+    }
     if (this.inField) {
       this.fieldFrame(dt, time);
       this.story.update(dt, this.mode === 'playing' && this.input.locked && !this.transition, this.mode !== 'playing');
@@ -1236,6 +1306,7 @@ export class Game {
       step: (seconds: number) => {
         for (let t = 0; t < seconds - 1e-6; t += 1 / 60) {
           if (this.inFlight) this.flightFrame(1 / 60, this.loop.time + t);
+          else if (this.inLab) this.labFrame(1 / 60, this.loop.time + t);
           else if (this.inField) {
             this.fieldFrame(1 / 60, this.loop.time + t);
             this.story.update(1 / 60, this.mode === 'playing');
@@ -1412,6 +1483,7 @@ export class Game {
         this.story.ui.setBlink(1, 0);
         this.enterFacility();
       },
+      lab: () => this.lab,
       loading: () => this.loadingEl.classList.contains('show'),
       fps: () => ({ fps: this.loop.fps, ms: this.loop.frameMs, worst: this.loop.worstMs, calls: this.render.renderer.info.render.calls, tris: this.render.renderer.info.render.triangles }),
     };

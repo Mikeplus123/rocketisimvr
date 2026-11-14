@@ -22,6 +22,17 @@ The game is being pivoted into a story-driven survival / horror rocket game. The
 - [x] Phase 2 – collision: capsule radius 0.42 -> 0.3 m (`CONFIG.player.radius`, field too), `stepUp` 0.3 m (low solids are stood on via `World.groundAt`, not walked around), hinged wing doors 1.1 -> 1.2 m clear; after resolving, a capsule still inside a collider is moved to the nearest free spot along the shortest axis (`World.constrain`). Wing doors save / restore as `wdoor:<id>` flags (`scripts/scenes/doors.mjs` OK).
   Layout lint `Q='debug&nomerge' GPU=1 node scripts/shot.mjs scripts/scenes/lint.mjs` (prop AABB overlaps > 5 cm, collider overlaps, floating props via down-rays): run 1 -> 1 floating (lab gantry posts 20 cm inside the beam corners, moved), run 2 -> 0 / 0. Wing route + entrance walks pass with the new capsule.
 
+- [x] Phase 3 – Mission Lab: Sandbox now loads ONLY `lab/missionLab.ts` (own scene, no field / story rooms / story scripts): hologram build table, 7 part bins (E -> part list, unlimited), review wall screen, launch console (straight to flight), 64 m window into the assembly hall with the full-size rocket on the mount. The 1:20 table model uses the normal `findSnap` rules (ray origin moved to 8 model-m before the rocket so the 22 m reach works at scale), the hall rocket mirrors the tree, stats are real scale. Main menu = Story / Mission Lab (Sandbox) / Settings (Controls moved under Settings).
+  Budget (`GPU=1 node scripts/shot.mjs scripts/scenes/lab.mjs`, 3-part rocket): 89 draw calls incl. shadows, 3 lights (hemi, 1 static-shadow key refreshed only on rebuild, table glow), emissive ceiling / hall strips; shot L1. Test builds capsule + tank + engine through aim-and-click and launches.
+
+**Known issues (this session)**
+- One shader program still compiles on the first room change (an unnamed standard material, probably a runtime-added pickup / viewmodel); room shells now always draw (+~40 calls) in exchange for no pop-in.
+- Shadow maps of the hall key and the rig keys refresh every 6-10 frames: a swinging door's shadow steps at ~5 Hz; the crane forces every frame. Control room on a refresh frame still peaks at ~785 calls.
+- Layout lint sees kit props one by one but GeoBatch-merged furniture only per material, so overlaps inside one batch are not checked; wall-mounted things are excluded by a 0.3 m wall rule.
+- Step-up (0.3 m) uses box colliders only; round obstacles (loose parts) are still walked around.
+- Mission Lab: no part rotation / flip UI beyond the wheel for radial parts, no undo, no staging editor, picking a part closes the list (re-open the bin for the next type); placing more copies of the held part works with repeated clicks. The old sandbox hangar code (terminal, shop, economy, crane) still loads with the main scene though Sandbox never shows it. Not checked in VR / on Quest. The lab was verified by the scripted build + one frame, not played by hand.
+- Flight return in Sandbox goes back to the lab spawn; pause menu still says "Return to hangar".
+
 
 ### Session "playtest fixes" – checklist
 Previous "overhaul" phases: nothing of it is in the repo or in this file (no viewmodels, no 4-slot
