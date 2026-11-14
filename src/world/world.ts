@@ -22,6 +22,7 @@ import type { Surface } from '../core/storyAudio';
 import { LightRig } from './lightRig';
 import { ZONES, zoneAt, zoneById, type Zone } from '../facility/zones';
 import { DOOR_W, ROOM_LIST, VAB_HALF_W } from '../facility/layout';
+import { Wing, WINDOW } from '../facility/wing';
 
 /** A doorway between two zones: lights and the flashlight bounce pass through it while it is open. */
 export interface Portal {
@@ -56,6 +57,8 @@ export class World implements WalkWorld {
   readonly launchConsole: LaunchConsole;
   readonly rooms: FacilityRooms;
   readonly rig: LightRig;
+  /** Entry wing and personnel corridors (story). */
+  readonly wing: Wing;
   readonly portals: Portal[] = [];
   private colliders: BoxCollider[] = [];
   /** Story-only props (crane booth, status board, cart consoles). */
@@ -78,6 +81,15 @@ export class World implements WalkWorld {
     this.aurora.mesh.visible = false;
     scene.add(this.aurora.mesh);
     this.rig = new LightRig(scene);
+    this.wing = new Wing();
+    scene.add(this.wing.group);
+    this.wing.interactables.forEach((i) => interaction.add(i));
+    for (const d of this.wing.doors) {
+      const half = (d.def.arch ?? 1.1) / 2;
+      this.portals.push({ a: d.def.a, b: d.def.b, axis: d.def.axis, at: d.def.at, c0: d.def.c - half, c1: d.def.c + half, y0: d.def.y, y1: d.def.y + 2.2, open: () => d.open });
+    }
+    // the control room window: always "open" for light and sight
+    this.portals.push({ a: 'vab', b: 'ctrl', axis: 'z', at: 30.15, c0: WINDOW.z0, c1: WINDOW.z1, y0: WINDOW.y0, y1: WINDOW.y1, open: () => 1 });
     this.rooms = new FacilityRooms();
     scene.add(this.rooms.group);
     for (const r of ROOM_LIST) {
@@ -140,6 +152,7 @@ export class World implements WalkWorld {
     (this.envGroup.children[0] as THREE.Object3D).visible = !on;
     this.aurora.mesh.visible = on;
     this.rig.setActive(on);
+    this.wing.group.visible = on;
     this.doors.shut = on;
     this.doors.set(0);
     const lamp = materials().lampGlow as THREE.MeshStandardMaterial;
@@ -160,6 +173,14 @@ export class World implements WalkWorld {
     lamp.emissiveIntensity = 3.2 * k;
   }
 
+  private revealT = -1;
+  /** The control room reveal has played (set from the save). */
+  revealed = false;
+  onReveal: (() => void) | null = null;
+
+  /** Ids of the zones the player can see into this frame. */
+  visibleIds = new Set<string>();
+
   /** Zone of a point (the VAB when in doubt). */
   zoneOf(p: { x: number; y: number; z: number }): Zone {
     return zoneAt(p.x, p.z, p.y) ?? ZONES[0];
@@ -168,11 +189,19 @@ export class World implements WalkWorld {
   /** The player's zone first, then every zone behind an open doorway of it. */
   visibleZones(own: Zone): Zone[] {
     const out = [own];
-    for (const pt of this.portals) {
-      if (pt.a !== own.id && pt.b !== own.id) continue;
-      if (pt.open() < 0.03) continue;
-      const other = zoneById(pt.a === own.id ? pt.b : pt.a);
-      if (other && !out.includes(other)) out.push(other);
+    // two doorways deep (a room seen through a corridor)
+    for (let depth = 0, from = 0; depth < 2; depth++) {
+      const end = out.length;
+      for (let i = from; i < end; i++) {
+        const zn = out[i];
+        for (const pt of this.portals) {
+          if (pt.a !== zn.id && pt.b !== zn.id) continue;
+          if (pt.open() < 0.03) continue;
+          const other = zoneById(pt.a === zn.id ? pt.b : pt.a);
+          if (other && !out.includes(other)) out.push(other);
+        }
+      }
+      from = end;
     }
     return out;
   }
@@ -180,7 +209,24 @@ export class World implements WalkWorld {
   /** Story lights: assigns the pooled lights and the ambient fill for where the player is. */
   updateLights(dt: number, time: number, p: THREE.Vector3, lit: (z: Zone) => number, circuit: (id: string) => number): void {
     const own = this.zoneOf(p);
-    this.rig.update(dt, time, p, own, this.visibleZones(own), lit, circuit);
+    const visible = this.visibleZones(own);
+    this.visibleIds = new Set(visible.map((v) => v.id));
+    this.wing.setVisible(this.visibleIds);
+    this.wing.update(dt, p);
+    // the reveal: the first time the player stands in the control room the aurora flares over the hall
+    if (own.id === 'ctrl' && this.revealT < 0 && !this.revealed) {
+      this.revealT = 0;
+      this.revealed = true;
+      this.onReveal?.();
+    }
+    if (this.revealT >= 0) {
+      this.revealT += dt;
+      const k = this.revealT < 14 ? Math.sin(Math.min(1, this.revealT / 14) * Math.PI) ** 0.6 * (0.8 + 0.2 * Math.sin(time * 1.7)) : 0;
+      this.lighting.setAurora(k);
+      worldMaterialRef('window').emissiveIntensity = 0.05 + 0.9 * k;
+      if (this.revealT >= 14) this.revealT = -1;
+    }
+    this.rig.update(dt, time, p, own, visible, lit, circuit);
     this.lighting.setAmbient(this.rig.ambient.intensity, this.rig.ambient.sky);
   }
 
@@ -219,7 +265,7 @@ export class World implements WalkWorld {
       if (d.z > 1e-4) tryT((zone.z1 - oz) / d.z, 0, 0, -1, zone.tint, 'z');
       // props
       const top = zone.y0 + zone.h;
-      const lists = this.story ? [this.colliders, this.storyColliders] : [this.colliders];
+      const lists = this.story ? [this.colliders, this.storyColliders, this.wing.colliders] : [this.colliders];
       for (const list of lists) {
         for (const c of list) {
           const y1 = Math.min(c.maxY ?? top, top);
@@ -265,6 +311,10 @@ export class World implements WalkWorld {
   }
 
   groundAt(x: number, z: number, feetY: number): number {
+    if (this.story) {
+      const w = this.wing.groundAt(x, z, feetY);
+      if (w !== null) return w;
+    }
     return this.elevator.groundAt(x, z, feetY);
   }
 
@@ -300,8 +350,11 @@ export class World implements WalkWorld {
     const rails = el.railBoxes();
     const deckBottom = el.deckY() - 0.35;
     for (let pass = 0; pass < 2; pass++) {
-      for (const c of this.colliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
-      if (this.story) for (const c of this.storyColliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
+      for (const c of this.colliders) if ((c.maxY === undefined || feetY < c.maxY) && (c.minY === undefined || feetY > c.minY)) resolveBox(p, r, c);
+      if (this.story) {
+        for (const c of this.storyColliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
+        for (const c of this.wing.colliders) if ((c.maxY === undefined || feetY < c.maxY) && (c.minY === undefined || feetY > c.minY)) resolveBox(p, r, c);
+      }
       for (const c of el.colliders) if (c.maxY === undefined || feetY < c.maxY) resolveBox(p, r, c);
       // railings when walking around / onto the parked deck
       // (the low toe board on the open side can be stepped over)
@@ -319,6 +372,7 @@ export class World implements WalkWorld {
       { minX: -H.halfWidth + 0.7, maxX: H.halfWidth - 0.7, minZ: -H.halfLength + 0.7, maxZ: H.halfLength - 0.7 },
       ...this.rooms.walkRects(r),
     ];
+    if (this.story) rects.push(...this.wing.walkRects(r, feetY));
     // sandbox: the big doors stand open
     if (!this.story) rects.push({ minX: -half, maxX: half, minZ: H.halfLength - 2, maxZ: H.halfLength + 5 });
     clampToRects(p, rects);

@@ -47,6 +47,7 @@ import { Menus } from './ui/menus';
 import { ShopUI } from './ui/shopUI';
 import { WallDisplay } from './ui/wallDisplay';
 import { World } from './world/world';
+import { ARRIVAL } from './facility/wing';
 
 const NL2 = String.fromCharCode(10, 10);
 
@@ -112,6 +113,12 @@ export class Game {
     this.interaction = new InteractionSystem(camera);
     this.world = new World(scene, renderer, this.interaction, () => this.openShop(), () => this.launch());
     this.world.circles = (feetY) => this.life.playerObstacles(feetY);
+    this.world.onReveal = () => {
+      storyAudio.stinger();
+      storyAudio.groan(1.4);
+      this.story.setFlag('revealed');
+      window.setTimeout(() => this.story.call('reveal'), 2500);
+    };
     this.views = new PartViews(scene);
     this.interaction.partTargets = () => this.views.pickTargets();
     this.rocketView = new RocketView(scene, this.views);
@@ -274,6 +281,7 @@ export class Game {
     this.life.install();
     const story = !!state.story;
     this.world.setStory(story);
+    this.world.revealed = !!state.story?.flags.revealed;
     this.facility.setActive(story);
     this.crane.group.visible = story;
     if (story) {
@@ -357,28 +365,30 @@ export class Game {
     return this.field;
   }
 
-  /** Through the gate: short fade into the facility. */
+  /**
+   * Through the staff entrance. The vestibule exists in both scenes at matching coordinates, so
+   * the hand-over happens behind its closed outer door: same position, same view, no fade, no teleport.
+   */
   private enterFacility(): void {
     const s = store.state.story;
     if (!s || this.transition) return;
-    this.transition = true;
-    this.story.ui.setFade(1, 0.9);
-    window.setTimeout(() => {
-      s.location = 'facility';
-      s.pose = undefined;
-      this.facility.populate(s);
-      this.render.setView(null, null);
-      this.flashlight.attach(this.render.scene, (o, d, m) => this.world.beam(o, d, m));
-      const sp = CONFIG.world.spawn;
-      this.player.setPose(sp.x, sp.z, sp.yaw);
-      audio.ambientMute(false);
-      storyAudio.setWind(0.25);
-      storyAudio.setBuzz(0);
-      this.story.ui.setFade(0, 1.4);
-      this.story.call('facilityEnter');
-      this.transition = false;
-      this.save();
-    }, 1100);
+    const p = this.player.position;
+    const walked = s.location === 'field' && p.z < FIELD.door.z;
+    s.location = 'facility';
+    s.pose = undefined;
+    this.facility.populate(s);
+    this.render.setView(null, null);
+    this.flashlight.attach(this.render.scene, (o, d, m) => this.world.beam(o, d, m));
+    this.player.sit(null);
+    if (walked) this.player.setPose(p.x + FIELD.toFacility.x, p.z + FIELD.toFacility.z, this.player.yaw, this.player.pitch);
+    else this.player.setPose(ARRIVAL.x, ARRIVAL.z, ARRIVAL.yaw);
+    audio.ambientMute(false);
+    storyAudio.setWind(0.25);
+    storyAudio.setBuzz(0);
+    storyAudio.setFire(0);
+    this.story.ui.setFade(0, 0);
+    this.story.call('facilityEnter');
+    this.save();
   }
 
   /** The storm wave arrived before launch: bad ending, retry from the act checkpoint. */

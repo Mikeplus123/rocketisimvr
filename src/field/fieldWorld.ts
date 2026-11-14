@@ -20,7 +20,8 @@ import { InteractionSystem, type Interactable } from '../player/interaction';
 import type { WalkWorld } from '../player/controller';
 import { boxAt, resolveBox, resolveCircle, type BoxCollider, type CircleCollider } from '../world/colliders';
 import { paintAspect, worldMaterial } from '../world/worldMaterials';
-import { car } from '../kit/props';
+import { car, door as doorLeaf, emergencyLight, roadBarrier } from '../kit/props';
+import { slab, wallSlabs } from '../world/slab';
 import { crashedSedan, type Sedan } from '../kit/car';
 import { keycardModel, radioModel, flashlightModel } from '../kit/items';
 import { buildAuroraSky, NIGHT_HORIZON, type AuroraSky } from './aurora';
@@ -33,8 +34,10 @@ export const FIELD = {
   bounds: { minX: -52, maxX: 52, minZ: -148.6, maxZ: 46 },
   gateZ: -150,
   gateHalf: 4.6,
-  /** Walking past this (through the open gate) enters the facility. */
-  enterZ: -154,
+  /** The staff entrance (outer door of the vestibule). */
+  door: { x: 0, z: -190 },
+  /** Field -> facility coordinates: the vestibule exists in both scenes, so the hand-over is seamless. */
+  toFacility: { x: 46.5, z: 255.3 },
   liveWire: new THREE.Vector3(-1.6, 0.05, -34.5),
 };
 
@@ -141,7 +144,7 @@ function fieldMats(): Record<string, THREE.Material> {
     flashLens: std({ color: 0xffffff, emissive: 0xfff0d0, emissiveIntensity: 3 }),
     tree: std({ color: 0x1a1714, roughness: 1 }),
     tuft: std({ color: 0x6f7c50, roughness: 1, side: THREE.DoubleSide }),
-    vabWall: new THREE.MeshBasicMaterial({ color: 0x020304, fog: false }),
+    fieldWall: std({ color: 0x4c5054, roughness: 0.9 }),
   };
   return mats;
 }
@@ -229,6 +232,12 @@ export class FieldWorld implements WalkWorld {
   private crankClick = 0;
   private readerBlink = 0;
   private gateSpan = 0;
+  private lastZ = 0;
+  private doorPivot = new THREE.Group();
+  private doorOpen = 0;
+  private doorWant = 0;
+  private fill!: THREE.DirectionalLight;
+  private dusk!: THREE.DirectionalLight;
   /** The player's crashed car (hero model). */
   sedan!: Sedan;
   private cardGlint: THREE.Sprite | null = null;
@@ -246,10 +255,10 @@ export class FieldWorld implements WalkWorld {
     // (surfaces have real albedos now, so the fill is low and the flashlight makes a strong pool)
     this.hemi = new THREE.HemisphereLight(0x6a9a90, 0x2a2620, 0.5);
     sc.add(this.hemi);
-    const fill = new THREE.DirectionalLight(0x86c8a8, 0.22);
+    const fill = (this.fill = new THREE.DirectionalLight(0x86c8a8, 0.22));
     fill.position.set(-20, 40, -60);
     sc.add(fill);
-    const dusk = new THREE.DirectionalLight(0xa0583a, 0.12);
+    const dusk = (this.dusk = new THREE.DirectionalLight(0xa0583a, 0.12));
     dusk.position.set(-80, 6, 30);
     sc.add(dusk);
 
@@ -315,6 +324,8 @@ export class FieldWorld implements WalkWorld {
     for (let z = 55; z > -150; z -= 9) b.add('paintLine', flat(0.14, 3.2, 0, 0.016, z));
     // apron in front of the gate
     b.add('concrete', flat(40, 14, 0, 0.012, -144));
+    b.add('concrete', flat(36, 40, 0, 0.011, -170.5));
+    for (let z = -152; z > -188; z -= 6) b.add('paintLine', flat(0.14, 2.4, 0, 0.016, z));
     const g = b.build(fm, false);
     g.traverse((o) => (o.receiveShadow = true));
     this.scene.add(g);
@@ -563,12 +574,73 @@ export class FieldWorld implements WalkWorld {
   }
 
   private buildFacilityLights(): void {
-    // the facility silhouette (mostly lost in fog) and its lights (never fogged)
+    // the real buildings, at the place they have in the facility scene (FIELD.toFacility):
+    // the VAB mass and the low entry wing with the staff entrance; the fog swallows most of it
+    const T = FIELD.toFacility;
     const b = new GeoBatch();
-    b.add('vabWall', box(70, 54, 60), { y: 27, z: -320 });
-    b.add('vabWall', box(30, 14, 40), { x: 55, y: 7, z: -260 });
-    b.add('vabWall', box(26, 10, 30), { x: -50, y: 5, z: -250 });
-    this.scene.add(b.build(fm, false));
+    b.add('fieldWall', box(60.6, 54, 96.6), { x: -T.x, y: 27, z: -T.z });
+    const dz = FIELD.door.z;
+    // wing block behind the vestibule and beside it
+    b.add('fieldWall', box(21, 3.7, 94), { x: -6, y: 1.85, z: dz - 3.3 - 47 });
+    b.add('fieldWall', slab(-16.5, -1.45, 0, 3.7, dz - 3.3, dz - 0.15));
+    b.add('fieldWall', slab(1.45, 4.5, 0, 3.7, dz - 3.3, dz - 0.15));
+    b.add('fieldWall', slab(-1.45, 1.45, 3.15, 3.7, dz - 3.3, dz - 0.15));
+    // front wall with the doorway, the vestibule shell (same as the facility's)
+    for (const g of wallSlabs('x', dz - 0.15, dz, -16.5, 4.5, 0, 3.7, [{ a0: -0.55, a1: 0.55, y0: 0, y1: 2.14 }])) b.add('fieldWall', g);
+    b.add('paintGray', slab(-1.45, -1.3, 0, 3, dz - 3.15, dz - 0.15));
+    b.add('paintGray', slab(1.3, 1.45, 0, 3, dz - 3.15, dz - 0.15));
+    b.add('paintGray', slab(-1.45, 1.45, 3, 3.15, dz - 3.15, dz - 0.15));
+    for (const g of wallSlabs('x', dz - 3.3, dz - 3.0, -1.45, 1.45, 0, 3, [{ a0: -0.55, a1: 0.55, y0: 0, y1: 2.14 }])) b.add('paintGray', g);
+    b.add('floor', slab(-1.3, 1.3, -0.2, 0.004, dz - 3.0, dz, 6));
+    b.add('rubber', box(1.2, 0.012, 0.8), { y: 0.012, z: dz - 0.7 });
+    // door frames, the closed inner door, canopy and sign
+    for (const zz of [dz - 0.07, dz - 3.15]) {
+      for (const sx of [-1, 1]) b.add('darkMetal', box(0.08, 2.16, 0.36), { x: sx * 0.58, y: 1.08, z: zz });
+      b.add('darkMetal', box(1.24, 0.08, 0.36), { y: 2.17, z: zz });
+    }
+    b.add('paintGray', box(1.0, 2.1, 0.07), { y: 1.05, z: dz - 3.15 });
+    b.add('darkMetal', box(3.2, 0.12, 1.4), { y: 2.75, z: dz + 0.7 });
+    for (const sx of [-1, 1]) b.add('darkMetal', cyl(0.04, 0.04, 2.75, 8), { x: sx * 1.5, y: 1.375, z: dz + 1.3 });
+    const st = 'STAFF ENTRANCE';
+    const sa = paintAspect(st, '#c9c2b0');
+    b.add(`paint:${st}|#c9c2b0`, xform(new THREE.PlaneGeometry(0.34 * sa, 0.34), { y: 3.2, z: dz + 0.012 }));
+    const bg = b.build(fm, true);
+    this.scene.add(bg);
+    const el = emergencyLight();
+    el.position.set(1.15, 0.25, dz + 0.02);
+    this.scene.add(el);
+    const doorLamp = new THREE.PointLight(0xff8a30, 9, 9, 2);
+    doorLamp.position.set(1.15, 2.5, dz + 0.6);
+    this.scene.add(doorLamp);
+    const inLamp = new THREE.PointLight(0xff2a14, 5, 5, 2);
+    inLamp.position.set(0, 2.6, dz - 1.5);
+    this.scene.add(inLamp);
+    // the outer door (E opens it; it falls shut behind the player)
+    const leaf = doorLeaf();
+    leaf.position.x = 0.5;
+    this.doorPivot.add(leaf);
+    this.doorPivot.position.set(-0.5, 0, dz - 0.07);
+    this.scene.add(this.doorPivot);
+    const dhit = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.14, 0.5), new THREE.MeshBasicMaterial({ visible: false }));
+    dhit.position.set(0, 1.07, dz - 0.07);
+    this.scene.add(dhit);
+    this.interaction.add({
+      targets: [dhit],
+      range: 2.6,
+      label: () => (this.doorWant > 0.5 ? '' : '[E] Open the door'),
+      onInteract: () => {
+        this.doorWant = 1;
+        storyAudio.lever(true);
+      },
+    });
+    // checkpoint between the gate and the entrance: concrete barriers to walk around
+    for (const [x, z, ry] of [[-3.2, -160, 0.1], [1.4, -163.5, -0.08], [-1.6, -167, 0.05], [5.6, -160.5, 0.2]] as const) {
+      const rb = roadBarrier();
+      rb.position.set(x, 0, z);
+      rb.rotation.y = ry + Math.PI / 2;
+      this.scene.add(rb);
+      this.colliders.push(boxAt(x, z, 2.1, 0.7));
+    }
     const glow = (color: number, size: number, x: number, y: number, z: number, opacity = 1) => {
       const c = makeCanvas(64, 64);
       const ctx = c[1];
@@ -803,6 +875,7 @@ export class FieldWorld implements WalkWorld {
     this.led.visible = false;
     this.crank = s.flags.gateOpen ? 1 : 0;
     this.entered = false;
+    this.doorOpen = this.doorWant = 0;
   }
 
   /** Lines and objectives for the current progress. */
@@ -890,8 +963,25 @@ export class FieldWorld implements WalkWorld {
     const gapL = -FIELD.gateHalf + r;
     const gapR = -FIELD.gateHalf + this.crank * this.gateSpan - r;
     const inGate = gapR - gapL > 0.5 && p.x > gapL - 0.2 && p.x < gapR + 0.2;
-    if (!inGate) p.z = Math.max(B.minZ, p.z);
+    if (this.lastZ < FIELD.gateZ - 0.3) {
+      // inside the compound: the fenced apron, the gate behind, the staff entrance ahead
+      const dz = FIELD.door.z;
+      if (this.lastZ < dz - 0.45) {
+        // in the vestibule
+        p.x = Math.max(-1.3 + r, Math.min(1.3 - r, p.x));
+        p.z = Math.max(dz - 3.0 + r, p.z);
+        if (this.doorOpen < 0.75) p.z = Math.min(dz - 0.15 - r, p.z);
+        else if (p.z > dz - 0.6) p.x = Math.max(-0.12, Math.min(0.12, p.x));
+      } else {
+        p.x = Math.max(-17, Math.min(17, p.x));
+        if (!inGate) p.z = Math.min(FIELD.gateZ - 0.75, p.z);
+        const atDoor = this.doorOpen > 0.75 && Math.abs(p.x) < 0.3;
+        if (!atDoor) p.z = Math.max(dz + r + 0.02, p.z);
+        else if (p.z < dz + r) p.x = Math.max(-0.12, Math.min(0.12, p.x));
+      }
+    } else if (!inGate) p.z = Math.max(B.minZ, p.z);
     else if (p.z < FIELD.gateZ + 1) p.x = Math.max(gapL, Math.min(gapR, p.x));
+    this.lastZ = p.z;
     const mz = this.opening.minZ;
     if (mz !== null) p.z = Math.max(mz, p.z);
     if ((before.x !== p.x || before.z !== p.z) && mz === null && (p.z > B.minZ + 1 || Math.abs(p.x) > 30) && this.boundsTimer <= 0) {
@@ -970,7 +1060,20 @@ export class FieldWorld implements WalkWorld {
       this.readerBlink -= dt;
       this.led.visible = Math.floor(this.readerBlink * 5) % 2 === 0 && this.readerBlink > 0.5;
     }
-    if (s?.flags.gateOpen && !this.entered && player.z < FIELD.enterZ) {
+    // staff entrance: the door swings open, falls shut once the player is inside, then the facility takes over
+    const dz = FIELD.door.z;
+    if (player.z < dz - 0.9 && this.doorWant > 0) {
+      this.doorWant = 0;
+      storyAudio.lever(false);
+    }
+    this.doorOpen += Math.sign(this.doorWant - this.doorOpen) * Math.min(Math.abs(this.doorWant - this.doorOpen), dt / 0.6);
+    this.doorPivot.rotation.y = this.doorOpen * this.doorOpen * (3 - 2 * this.doorOpen) * 1.65;
+    const indoor = THREE.MathUtils.smoothstep(-player.z, -dz + 0.1, -dz + 1.0);
+    this.hemi.intensity *= 1 - indoor * 0.9;
+    this.fill.intensity = 0.22 * (1 - indoor);
+    this.dusk.intensity = 0.12 * (1 - indoor);
+    if (indoor > 0.5) storyAudio.setWind(0.3);
+    if (!this.entered && player.z < dz - 0.6 && this.doorOpen <= 0) {
       this.entered = true;
       this.host.onEnterFacility();
     }

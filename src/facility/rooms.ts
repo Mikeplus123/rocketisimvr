@@ -207,13 +207,23 @@ export class FacilityRooms {
     const fixtures = fx.build((k) => (k === 'panel' ? zoneGlow(r.id, 0xfff2dd, 2.6, 'lit') : k === 'strip' ? zoneGlow(r.id, 0xff1a0a, 3, 'dark') : zoneGlow(r.id, 0x7fe0b4, 1.3, 'always')), false);
     b.add('exitSign', box(0.05, 0.25, 0.6), { x: sx - r.side * 0.04, y: r.doorH + 0.65, z: r.doorZ });
 
-    // walls as colliders (thin boxes just outside the interior)
+    // walls as colliders (thin boxes just outside the interior), split around the personnel doors
     const t = 0.3;
-    this.colliders.push(
-      { minX: r.x0 - t, maxX: r.x1 + t, minZ: r.z0 - t, maxZ: r.z0 },
-      { minX: r.x0 - t, maxX: r.x1 + t, minZ: r.z1, maxZ: r.z1 + t },
-      r.side > 0 ? { minX: r.x1, maxX: r.x1 + t, minZ: r.z0, maxZ: r.z1 } : { minX: r.x0 - t, maxX: r.x0, minZ: r.z0, maxZ: r.z1 },
-    );
+    const cut = (wl: string, lo: number, hi: number): Array<[number, number]> => {
+      const out: Array<[number, number]> = [];
+      let a0 = lo;
+      for (const o of side.filter((q) => q.wall === wl).sort((p, q) => p.a0 - q.a0)) {
+        out.push([a0, o.a0]);
+        a0 = o.a1;
+      }
+      out.push([a0, hi]);
+      return out;
+    };
+    for (const [a0, a1] of cut('z0', r.x0 - t, r.x1 + t)) this.colliders.push({ minX: a0, maxX: a1, minZ: r.z0 - t, maxZ: r.z0 });
+    for (const [a0, a1] of cut('z1', r.x0 - t, r.x1 + t)) this.colliders.push({ minX: a0, maxX: a1, minZ: r.z1, maxZ: r.z1 + t });
+    for (const [a0, a1] of cut(r.side > 0 ? 'x1' : 'x0', r.z0, r.z1)) {
+      this.colliders.push(r.side > 0 ? { minX: r.x1, maxX: r.x1 + t, minZ: a0, maxZ: a1 } : { minX: r.x0 - t, maxX: r.x0, minZ: a0, maxZ: a1 });
+    }
 
     // hangar side: door frame, sign, hazard stripes on the floor (always visible)
     const interior = b;

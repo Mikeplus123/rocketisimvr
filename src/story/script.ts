@@ -53,6 +53,7 @@ export const SCRIPT: Record<string, RadioLine[]> = {
   crankHint: [R('Gates there have a hand crank on the post. I remember cursing it.')],
   gateOpen: [S("It's open. Up to the entrance.")],
   batteryLow: [S('The flashlight is dimming. I need batteries.')],
+  reveal: [S('The assembly hall. The tower. Everything I need is down there.')],
 
   // ---------------------------------------------------------- facility
   facilityEnter: [R("Inside? I have nothing on my screens. Find the generator - the Power Room.")],
@@ -163,6 +164,7 @@ export const META: Record<string, CallMeta> = {
   crankHint: { pri: 1, loc: 'field', ttl: 25 },
   gateOpen: { pri: 2, loc: 'field', ttl: 6 },
   facilityEnter: { pri: 1, loc: 'facility', ttl: 40 },
+  reveal: { pri: 2, loc: 'facility', ttl: 10 },
   generatorOn: { pri: 2, loc: 'facility' },
   generatorDry: { pri: 2, loc: 'facility' },
   firstPower: { pri: 1, loc: 'facility', ttl: 40 },

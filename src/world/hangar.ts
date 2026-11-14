@@ -23,11 +23,23 @@ function sideSegments(side: 1 | -1): Array<[number, number]> {
   return out;
 }
 
-/** Box colliders for the VAB side walls (with the doorway gaps). */
-export function sideWallColliders(): Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> {
-  const out: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+/** Box colliders for the VAB side walls (with the doorway gaps; an upper door only frees its own level). */
+export function sideWallColliders(): Array<{ minX: number; maxX: number; minZ: number; maxZ: number; maxY?: number }> {
+  const out: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; maxY?: number }> = [];
   for (const side of [-1, 1] as const) {
-    for (const [z0, z1] of sideSegments(side)) out.push({ minX: side * W - (side > 0 ? 0 : 0.4), maxX: side * W + (side > 0 ? 0.4 : 0), minZ: z0, maxZ: z1 });
+    const x0 = side * W - (side > 0 ? 0 : 0.4);
+    const x1 = side * W + (side > 0 ? 0.4 : 0);
+    const upper = vabOpenings(side).filter((o) => o.y0 >= 0.5 && o.y1 - o.y0 > 2.05).sort((p, q) => p.a0 - q.a0);
+    for (const [z0, z1] of sideSegments(side)) {
+      let a = z0;
+      for (const o of upper) {
+        if (o.a0 < z0 || o.a1 > z1) continue;
+        out.push({ minX: x0, maxX: x1, minZ: a, maxZ: o.a0 });
+        out.push({ minX: x0, maxX: x1, minZ: o.a0, maxZ: o.a1, maxY: o.y0 - 0.6 });
+        a = o.a1;
+      }
+      out.push({ minX: x0, maxX: x1, minZ: a, maxZ: z1 });
+    }
   }
   return out;
 }

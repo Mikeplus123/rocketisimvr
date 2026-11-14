@@ -90,7 +90,7 @@ export interface ItemSpot {
 
 /** Fuel cans (the first `CONFIG.story.fuelCans[d]` are used). */
 export const FUEL_CANS: ItemSpot[] = [
-  { id: 'can:vab1', x: 12.2, y: 0, z: 30.5 },
+  { id: 'can:vab1', x: 44.6, y: 0, z: 47.2 },
   { id: 'can:power', x: 31.4, y: 0, z: 17.4 },
   { id: 'can:warehouse', x: -47.2, y: 0, z: -14.2 },
   { id: 'can:bunker', x: -31.4, y: 0, z: 19 },
@@ -101,6 +101,7 @@ export const FUEL_CANS: ItemSpot[] = [
 /** Flashlight batteries inside the facility. */
 export const BATTERIES: ItemSpot[] = [
   { id: 'bat:bench', x: -29.15, y: 0.96, z: 3.05 },
+  { id: 'bat:locker', x: 43.5, y: 0.49, z: 48.9 },
   { id: 'bat:bunker', x: -41.2, y: 0, z: 18.6 },
   { id: 'bat:lab', x: 44.2, y: 0.95, z: 10.2 },
 ];
@@ -113,8 +114,8 @@ export const MODULE_SPOTS: Array<ItemSpot & { module: string }> = [
   { id: 'mod:switches', module: 'switches', x: 31.8, y: 0.83, z: 30.7 },
   { id: 'mod:camera', module: 'camera', x: -48.6, y: 0, z: -13.2 },
   { id: 'mod:fuel', module: 'fuel', x: 31.2, y: 0, z: -9.6 },
-  { id: 'mod:nav', module: 'nav', x: 22.4, y: 0, z: 40.4 },
-  { id: 'mod:guidance', module: 'guidance', x: -9.6, y: 0, z: 12.6 },
+  { id: 'mod:nav', module: 'nav', x: 39.3, y: 4.17, z: -23.2 },
+  { id: 'mod:guidance', module: 'guidance', x: 45.2, y: 0.02, z: 35.9 },
 ];
 
 /** Cockpit workstation: capsule mock-up against the VAB east wall, open side facing the hall. */
@@ -122,15 +123,16 @@ export const WORKSTATION = { x: 27.6, z: 12.4, yaw: -Math.PI / 2 };
 
 /** Notes in the facility. */
 export const FACILITY_NOTES: Array<ItemSpot & { note: string }> = [
-  { id: 'note:window', note: 'window', x: 3.6, y: 0.02, z: 41.5 },
+  { id: 'note:window', note: 'window', x: 45.9, y: 0.76, z: 40.4 },
   { id: 'note:powerBudget', note: 'powerBudget', x: 41.3, y: 0.95, z: 21.2 },
   { id: 'note:generator', note: 'generator', x: 36.2, y: 0.32, z: 26.9 },
-  { id: 'note:lastShift', note: 'lastShift', x: 32.5, y: 0.83, z: 31 },
+  { id: 'note:lastShift', note: 'lastShift', x: 43.9, y: 0.49, z: 48.95 },
+  { id: 'note:tli', note: 'tli', x: 39.0, y: 4.17, z: -24.6 },
   { id: 'note:vanAllen', note: 'vanAllen', x: 33.6, y: 0.95, z: -10.2 },
   { id: 'note:hydrogen', note: 'hydrogen', x: 43.2, y: 0.95, z: 10.2 },
   { id: 'note:solid', note: 'solid', x: -34.3, y: 0.96, z: 9.5 },
   { id: 'note:southPole', note: 'southPole', x: 9.4, y: 0.02, z: 11.6 },
-  { id: 'note:artemis', note: 'artemis', x: -12.6, y: 0.02, z: 14.4 },
+  { id: 'note:artemis', note: 'artemis', x: 41.8, y: 1.1, z: 56.5 },
   { id: 'note:workbench', note: 'workbench', x: -29.2, y: 0.955, z: 1.45 },
   { id: 'note:partsMap', note: 'partsMap', x: -13.6, y: 0.02, z: 12.9 },
   { id: 'note:cockpitKit', note: 'cockpitKit', x: 26.3, y: 0.31, z: 12.4 },

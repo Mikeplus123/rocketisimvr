@@ -899,7 +899,7 @@ export class FacilityStory {
       const st = store.state;
       const vis: Partial<Record<RoomId, boolean>> = {};
       for (const r of ROOM_LIST) {
-        vis[r.id] = rooms.roomVisible(r, pp.x, pp.z);
+        vis[r.id] = rooms.roomVisible(r, pp.x, pp.z) || this.h.world.visibleIds.has(r.id);
         const g = rooms.interiors[r.id];
         if (g) g.visible = !!vis[r.id];
       }

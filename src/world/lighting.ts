@@ -17,6 +17,8 @@ export interface Lighting {
    */
   setStory(on: boolean): void;
   setVab(k: number): void;
+  /** Story: extra aurora light through the clerestory windows 0..1 (the control room reveal). */
+  setAurora(k: number): void;
   /** Story: hemisphere fill of the zone the player is in (the light rig drives it). */
   setAmbient(intensity: number, sky: THREE.Color): void;
 }
@@ -78,17 +80,24 @@ export function setupLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer)
       key.shadow.map = null;
     }
   };
+  let vabK = 0;
+  let aurora = 0;
   const keyDark = new THREE.Color(0x7fd8b4);
   const keyLit = new THREE.Color(0xfff0dc);
   const setVab = (k: number) => {
     if (!story) return;
     // dark: a trace of aurora light through the clerestory windows, so the hall reads as silhouettes
-    key.intensity = 0.035 + 1.15 * k;
+    vabK = k;
+    key.intensity = 0.035 + 1.8 * aurora * (1 - k) + 1.15 * k;
     key.color.copy(keyDark).lerp(keyLit, Math.min(1, k * 3));
+  };
+  const setAurora = (k: number) => {
+    aurora = k;
+    setVab(vabK);
   };
   const setAmbient = (intensity: number, sky: THREE.Color) => {
     if (!story) return;
-    hemi.intensity = intensity;
+    hemi.intensity = intensity + 0.14 * aurora;
     hemi.color.copy(sky);
     hemi.groundColor.copy(sky).multiplyScalar(0.45);
     scene.environmentIntensity = 0.02 + 0.32 * Math.min(1, intensity);
@@ -112,5 +121,5 @@ export function setupLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer)
       applyQuality(quality);
     }
   };
-  return { key, environment, applyQuality, setStory, setVab, setAmbient };
+  return { key, environment, applyQuality, setStory, setVab, setAmbient, setAurora };
 }

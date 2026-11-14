@@ -51,7 +51,36 @@ inventory, no CameraRig) - treated as NOT done and rebuilt here where this sessi
   kicks, pole falls across the road, first contact from the car radio, badge in the glovebox, transformer flash, satellite
   impact, lights out section by section, dead reader + hand crank at the gate. All gated by flags (continue works).
   Test: `GPU=1 node scripts/shot.mjs scripts/scenes/opening.mjs` plays every beat and prints the flags.
-- [ ] Phase 5 – facility: entry wing (checkpoint, lobby, rooms, service hallway, control room reveal), side corridors
+- [x] Phase 5 – facility. `facility/wing.ts`: vestibule -> lobby (reception, emblem posters, dead screens) -> corridor A ->
+  locker room -> offices (whiteboard launch plan) -> server room (blinking racks) -> break room -> service hallway (branches:
+  maintenance corridor to the Power Room, side door of the Lab) -> stairwell -> control room with a 10 m window over the VAB
+  (reveal: aurora flare + stinger + one thought line, once) -> steel stair down to the VAB floor. West: personnel door, link
+  corridor and stubs to the Warehouse and Bunker. Every space is a zone with thick walls and its own lights; hinged doors are
+  culling / light portals and swing shut behind you; hallways are dressed with instanced kit modules. Wayfinding: yellow floor
+  line to the control room, blue to power, white to the lab / west rooms, signs over every door. Outside: checkpoint barriers
+  and the staff entrance in the field scene at matching coordinates, so entering is a seamless hand-over (no fade, no teleport).
+  Tests: `scripts/scenes/entrance.mjs` (gate -> vestibule on foot), `scripts/scenes/wing.mjs` (walks vestibule -> VAB floor
+  through every door; ROUTE OK) + shots W1 lobby, W2 hallway, W3 reveal.
+
+**State of the previous overhaul.** Its phases were never in this repo (no commits, no code). This session built the parts it
+needed: CameraRig, viewmodels, 4-slot inventory (phase 2), hero models (phase 3). Anything else that overhaul planned and that
+is not listed above is still NOT done.
+
+**Known issues (this session)**
+- The control-room reveal is moody, not spectacular: only the lower hall catches the aurora flare; the upper hall and roof stay
+  black. A second light through the clerestory windows (a 3rd shadow slot) would sell it better.
+- Wing zones are not saved as such: a save made inside the wing reloads at the right pose, but doors load closed.
+- The light rig has 2 shadowed key slots; in a big open space with several lit rooms visible, far rooms lose their key light
+  (by design, nearest first). The VAB itself has no rig key light (it uses the directional key).
+- Flashlight eye adaptation (`FLASH.eMax`) is a compromise: very close surfaces are still hot, far ones fine. Tune by feel.
+- Hallway emergency pools use narrow cones; a spot whose cone crosses a doorway can still light the floor just past it.
+- The car interior screenshot (L3) is taken from the debug seat; the airbags are deliberately large and bright under the beam.
+- The opening was verified by the scripted run (`scenes/opening.mjs`) and key frames, not played by hand with a mouse.
+  The radio line "walk1" can be dropped as stale if the player sprints off (by design of the queue).
+- Cockpit module viewmodel scale is fit-to-0.3 m; the seat looks toy-like in the hand.
+- `scripts/check.mjs`, `flight-check.mjs` and the sandbox screenshot suite were not re-run this session (sandbox walk speed
+  and camera feel changed with the new controller).
+- Bundle is now ~1.4 MB in one chunk.
 
 ### Session "kit / launch / cockpit" – checklist
 - [x] Part 1 – one model kit: style guide, material library, trim sheet, kit models, `?gallery`

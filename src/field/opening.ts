@@ -501,7 +501,7 @@ export class Opening {
       const f = this.flashK * this.flashK * (0.6 + 0.4 * Math.sin(time * 60));
       (this.flashSprite.material as THREE.SpriteMaterial).opacity = f;
       h.hemi.intensity = this.hemiBase * (1 + 5 * f);
-    }
+    } else h.hemi.intensity = this.hemiBase;
     if (this.boomT > 0) {
       this.boomT -= run;
       if (this.boomT <= 0) {
