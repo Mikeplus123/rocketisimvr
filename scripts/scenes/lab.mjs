@@ -35,8 +35,10 @@ export default async ({ g, ev, shot, page }) => {
   for (let i = 0; i < 40 && (await g('loading')); i++) await page.waitForTimeout(250);
   await ev(() => { window.__game.game.input.locked = true; });
   await g('sample', 'orbital');
-  await ev(() => { const lab = window.__game.lab(); const h = window.__game.hand(); lab.paperHeld.set(h, lab.boards.papers[5]); h.holding = true; });
-  await look(-2.4, -1.0, -3.3, 1.5, -3.9);
+  await ev(() => { const lab = window.__game.lab(); lab.take(2, window.__game.hand()); lab.take(9, window.__game.hand()); lab.holdById('fin', window.__game.hand()); });
+  await look(-4.6, 1.2, -7, 1.05, 0.2);
+  await g('step', 0.8);
+  console.log('held fin scale', await ev(() => { const lab = window.__game.lab(); const h = [...lab.held.values()][0]; return +(h.loose.obj.scale.x).toFixed(3); }), '(true 1:20 = 0.05)');
   await g('step', 0.4);
   await page.waitForTimeout(400);
   console.log('budget', JSON.stringify(await g('fps')));

@@ -93,6 +93,12 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   (menu click, walk, snap turn, crouch, debug panel, B menu, exit); lab = ~67 draw calls and ~100k triangles per eye.
   `npx vitest run src/xr` tests the mapping.
 
+- [x] **Phase B - part sizes.** Shelf previews are normalised from the real bounding box (largest side 0.3 m,
+  centred, standing on the board); a blue tray in front of every preview is where the bought part appears. A carried
+  part is always 0.25 m on its largest side (fins and tanks alike), upright, just in front of the fist / centre dot;
+  near a valid node it eases to the true 1:20 size next to the ghost, snaps at true scale, and dropped parts return
+  to 1:20. Shot L1 (shelves, trays, a held fin at 2.6x its model size).
+
 ## Testing on a Quest (exact steps)
 1. PC: `npm run build`, then `npx vite preview --host --port 4173` and `cloudflared tunnel --url http://localhost:4173`
    (any HTTPS tunnel; or `npm run dev:vr` + `https://<pc-ip>:5173` on the same Wi-Fi and accept the certificate).

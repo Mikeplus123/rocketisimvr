@@ -44,6 +44,22 @@ export { LAB_SPAWN };
 const S = LAB_SCALE;
 const CAT_ORDER = ['engine', 'tank', 'structure', 'control', 'brain', 'top', 'payload'];
 const LOCK_ANGLE = (Math.PI * 2) / 3;
+/** Largest side of a shelf preview / of any part while it is carried (m). */
+const PREVIEW_SIZE = 0.3;
+const HELD_SIZE = 0.25;
+
+const boxCache = new Map<string, THREE.Box3>();
+/** Real bounding box of a part model (unscaled, part-local). */
+function partBox(defId: string): THREE.Box3 {
+  let b = boxCache.get(defId);
+  if (!b) boxCache.set(defId, (b = new THREE.Box3().setFromObject(createPartModel(defId))));
+  return b;
+}
+
+function maxSide(defId: string): number {
+  const s = partBox(defId).getSize(new THREE.Vector3());
+  return Math.max(s.x, s.y, s.z, 0.05);
+}
 
 export interface LabHooks {
   camera: THREE.PerspectiveCamera;
@@ -224,22 +240,28 @@ export class MissionLab implements WalkWorld {
     const show = new Map<number, THREE.Group>();
     const buttons = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.04, 0.03, 16), new THREE.MeshBasicMaterial(), parts.length);
     buttons.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(parts.length * 3), 3);
+    // a small tray in front of every preview: bought parts appear here
+    const trays = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.085, 0.095, 0.012, 20), new THREE.MeshStandardMaterial({ color: 0x2a8fc0, roughness: 0.5 }), parts.length);
     const m = new THREE.Matrix4();
     parts.forEach((def, i) => {
       const slot = order[i];
       if (!slot) return;
       const fx = Math.sin(slot.ry);
       const fz = Math.cos(slot.ry);
+      // preview: every model fits the pedestal (largest side 0.3 m), centred, standing on the board
       const model = createPartModel(def.id);
-      const k = 0.34 / Math.max(def.height, def.radius * 2, 0.4);
+      const box = partBox(def.id);
+      const k = PREVIEW_SIZE / maxSide(def.id);
+      const c = box.getCenter(new THREE.Vector3()).multiplyScalar(k).applyAxisAngle(new THREE.Vector3(0, 1, 0), slot.ry);
       model.scale.setScalar(k);
-      model.position.set(slot.x - fx * 0.1, slot.y + (def.height * k) / 2, slot.z - fz * 0.1);
       model.rotation.y = slot.ry;
+      model.position.set(slot.x - fx * 0.13 - c.x, slot.y - box.min.y * k, slot.z - fz * 0.13 - c.z);
       for (const c of model.children.slice()) if (!c.castShadow) c.removeFromParent();
       model.traverse((o) => (o.castShadow = false));
       if (!show.has(slot.ry)) show.set(slot.ry, new THREE.Group());
       show.get(slot.ry)!.add(model);
       const button = new THREE.Vector3(slot.x + fx * 0.2 + fz * 0.27, slot.y + 0.015, slot.z + fz * 0.2 - fx * 0.27);
+      trays.setMatrixAt(i, m.makeTranslation(slot.x + fx * 0.17, slot.y + 0.006, slot.z + fz * 0.17));
       buttons.setMatrixAt(i, m.makeTranslation(button.x, button.y, button.z));
       buttons.setColorAt(i, new THREE.Color(0x1fa86b));
       const idx = this.pedestals.length;
@@ -250,7 +272,7 @@ export class MissionLab implements WalkWorld {
       mergeStatic(grp);
       this.scene.add(grp);
     }
-    this.scene.add(buttons);
+    this.scene.add(buttons, trays);
     return buttons;
   }
 
@@ -270,7 +292,7 @@ export class MissionLab implements WalkWorld {
     this.snapshot();
     const uid = this.newItem(def, paid, false);
     const l = this.addLoose(uid, def);
-    l.obj.position.set(slot.x + Math.sin(slot.ry) * 0.2, slot.y + (def.height * S) / 2, slot.z + Math.cos(slot.ry) * 0.2);
+    l.obj.position.set(slot.x + Math.sin(slot.ry) * 0.17, slot.y + 0.012 + (def.height * S) / 2, slot.z + Math.cos(slot.ry) * 0.17);
     this.materialize(l);
     this.persist(l);
     audio.buy();
@@ -807,11 +829,9 @@ export class MissionLab implements WalkWorld {
     for (const [other, h] of this.held) if (h.loose === l) this.release(other, h, false);
     const offP = new THREE.Vector3();
     const offQ = new THREE.Quaternion();
-    if (hand.xr && !far) {
-      _q.copy(hand.quat).invert();
-      offP.copy(l.obj.position).sub(hand.pos).applyQuaternion(_q);
-      offQ.copy(_q).multiply(l.obj.quaternion);
-    } else if (hand.xr) offP.set(0, 0, -0.06);
+    void far;
+    // the part sits just in front of the fist, upright, whatever the wrist does
+    if (hand.xr) offP.set(0, 0.02, -0.11);
     this.held.set(hand, { loose: l, offP, offQ, ghosts: [], mem: null, scroll: 0, key: '', place: null });
     hand.holding = true;
     l.rest = true;
@@ -853,13 +873,9 @@ export class MissionLab implements WalkWorld {
     const l = held.loose;
     const def = l.def;
     const obj = l.obj;
-    if (hand.xr) {
-      obj.position.copy(held.offP).applyQuaternion(hand.quat).add(hand.pos);
-      obj.quaternion.copy(hand.quat).multiply(held.offQ);
-    } else {
-      obj.position.lerp(hand.pos, 1 - Math.exp(-dt * 18));
-      obj.quaternion.identity();
-    }
+    const follow = 1 - Math.exp(-dt * (hand.xr ? 30 : 18));
+    obj.position.lerp(hand.xr ? _b.copy(held.offP).applyQuaternion(hand.quat).add(hand.pos) : hand.pos, follow);
+    obj.quaternion.identity();
     if (def.radialAttach) {
       hand.captureStick = true;
       held.scroll += hand.twist;
@@ -945,6 +961,9 @@ export class MissionLab implements WalkWorld {
       g.visible = i < count;
       setGhostOk(g, ok);
     });
+    // carried at one comfortable size; near a valid node it eases to the true 1:20 size
+    const want = ok ? S : HELD_SIZE / maxSide(def.id);
+    obj.scale.setScalar(obj.scale.x + (want - obj.scale.x) * (1 - Math.exp(-dt * 10)));
     if (key !== held.key) {
       held.key = key;
       if (key) hand.tick();
@@ -989,6 +1008,7 @@ export class MissionLab implements WalkWorld {
     l.rest = false;
     l.vy = 0;
     l.obj.quaternion.identity();
+    l.obj.scale.setScalar(S);
     if (sound) audio.release(0.2);
   }
 
