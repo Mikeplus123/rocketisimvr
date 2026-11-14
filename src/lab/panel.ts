@@ -33,7 +33,7 @@ export class Panel {
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.tex.anisotropy = 4;
     const mat = paper
-      ? new THREE.MeshStandardMaterial({ map: this.tex, roughness: 0.95, side: THREE.DoubleSide })
+      ? new THREE.MeshStandardMaterial({ map: this.tex, color: 0xc4c4c4, roughness: 0.95, side: THREE.DoubleSide })
       : new THREE.MeshBasicMaterial({ map: this.tex, transparent, side: THREE.DoubleSide, toneMapped: false });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(wM, hM), mat);
   }

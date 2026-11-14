@@ -35,7 +35,8 @@ export default async ({ g, ev, shot, page }) => {
   for (let i = 0; i < 40 && (await g('loading')); i++) await page.waitForTimeout(250);
   await ev(() => { window.__game.game.input.locked = true; });
   await g('sample', 'orbital');
-  await look(-4.3, 2.2, -7, 1.0, 0.9);
+  await ev(() => { const lab = window.__game.lab(); const h = window.__game.hand(); lab.paperHeld.set(h, lab.boards.papers[5]); h.holding = true; });
+  await look(-2.4, -1.0, -3.3, 1.5, -3.9);
   await g('step', 0.4);
   await page.waitForTimeout(400);
   console.log('budget', JSON.stringify(await g('fps')));

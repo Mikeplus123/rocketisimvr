@@ -58,6 +58,26 @@ export interface PayloadStats {
   missionTag: string;
 }
 
+/** Mission equipment: power, communications, science, crew supplies. */
+export interface UtilityStats {
+  /** Electric power made in sunlight (W). */
+  solarW?: number;
+  /** Stored energy (Wh). */
+  batteryWh?: number;
+  /** 'near' = low Earth orbit radio, 'far' = deep-space dish. */
+  comms?: 'near' | 'far';
+  science?: string;
+  /** Food + water + oxygen for this many crew-days. */
+  supplyDays?: number;
+}
+
+/** Crew module: seats and the interior it adds. */
+export interface CrewStats {
+  seats: number;
+  /** Interior kind used to generate the walkable cabin. */
+  interior: 'capsule' | 'deck' | 'habitat' | 'cupola' | 'airlock' | 'lab';
+}
+
 export interface BrainStats {
   level: 1 | 2;
   assists: string[];
@@ -96,6 +116,8 @@ export interface PartDef {
   control?: ControlStats;
   payload?: PayloadStats;
   brain?: BrainStats;
+  utility?: UtilityStats;
+  crew?: CrewStats;
 }
 
 export type DefLookup = (defId: string) => PartDef;

@@ -13,6 +13,8 @@ import { frost, hammer, spark, thumper, whisper } from './builders/engines';
 import { adapter, interstage, radialSeparator, stackSeparator } from './builders/structure';
 import { capsule, computerAdvanced, computerBasic, fairing, fin, noseM, noseS, rcs, satellite } from './builders/misc';
 
+import { antennaSmall, battery, dishBig, earthCamera, magnetometer, radDetector, solarPanel, supplyRing } from './builders/extras';
+
 /** Mesh builder per part id. A new part only needs an entry here + in the catalog. */
 const BUILDERS: Record<string, PartBuilder> = {
   'tank-kero-s': kerosene('KT-S'),
@@ -40,6 +42,14 @@ const BUILDERS: Record<string, PartBuilder> = {
   'sat-small': satellite,
   'computer-basic': computerBasic,
   'computer-advanced': computerAdvanced,
+  'solar-panel': solarPanel,
+  battery,
+  'antenna-small': antennaSmall,
+  'dish-big': dishBig,
+  magnetometer,
+  'earth-camera': earthCamera,
+  'rad-detector': radDetector,
+  'supply-ring': supplyRing,
 };
 
 interface CachedGeo {

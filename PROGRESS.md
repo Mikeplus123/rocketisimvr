@@ -59,3 +59,11 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   glow disc; pull the lever (press, or grab it in VR) -> existing hologram dissolve (`sellFx.dissolvePart`), counter
   ticks up. Budgets in `CONFIG.economy.budget`: EASY 80,000, HARD 26,000. Symmetry copies are bought automatically.
   Test: buy 26,000 -> 24,400, refund -> 26,000. Shelf wall view: 54 draw calls / 91k tris.
+- [x] **Phase 5 – guides, checklist, missions, equipment.** New parts (`parts/builders/extras.ts`, `PartDef.utility`):
+  Solar Panel, Battery, Small Antenna, Big Dish, Magnetometer, Earth Camera, Radiation Detector (side-mounted) and a
+  stackable Supply Ring (40 crew-days); each has mass, cost and a real-mission note. `lab/missions.ts`: First Orbit,
+  Space Station Crew, Moon Trip (stretch) + `checklist()` = RANGE, LIFT-OFF, BALANCE, CREW SUPPLIES, POWER,
+  COMMUNICATIONS, BUDGET (green / yellow / red, one sentence of advice). `lab/boards.ts`: live paper checklist on
+  the easel with hand-drawn marks, three mission cards on the stand (press to choose; sets the ghost rocket), and
+  eight illustrated guide sheets (one canvas atlas, curled paper; grab to hold up, desktop E; let go = back on the desk).
+  Shot: guide 6 held up with the checklist behind, 71 draw calls.

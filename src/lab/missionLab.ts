@@ -35,6 +35,8 @@ import { buildRoom, LAB_SPAWN, MOUNT, ROOM, TABLE, type LabRoom, type Slot } fro
 import { Panel } from './panel';
 import { buildRecipe } from './recipes';
 import { Shop } from './shop';
+import { Boards, type Paper } from './boards';
+import { missionOf } from './missions';
 
 /** Model scale on the table. */
 export const LAB_SCALE = 1 / 20;
@@ -84,6 +86,8 @@ export interface Pressable {
 type Hover =
   | { kind: 'press'; t: number; p: Pressable }
   | { kind: 'wrist'; t: number; id: string | null }
+  | { kind: 'board'; t: number; id: string | null }
+  | { kind: 'paper'; t: number; paper: Paper }
   | { kind: 'loose'; t: number; l: Loose }
   | { kind: 'port'; t: number; uid: string; engine: boolean }
   | { kind: 'part'; t: number; uid: string; point: THREE.Vector3 };
@@ -126,6 +130,8 @@ export class MissionLab implements WalkWorld {
   private buttons: THREE.InstancedMesh;
   private buttonFlash = new Map<number, number>();
   readonly shop: Shop;
+  readonly boards: Boards;
+  private paperHeld = new Map<Hand, Paper>();
   /** Called after every rebuild (boards refresh). */
   onRebuild: (stats: RocketStats) => void = () => {};
   /** Shop rules (phase 4): may the player take this part? Returns the price paid or null. */
@@ -177,6 +183,8 @@ export class MissionLab implements WalkWorld {
 
     this.buttons = this.buildPedestals();
     this.shop = new Shop(this);
+    this.boards = new Boards(this.scene, room, () => this.setSuggestion());
+    bus.on('credits-changed', () => this.stats && this.boards.refresh(this.stats));
   }
 
   // ---------------------------------------------------------------- pedestals
@@ -311,6 +319,13 @@ export class MissionLab implements WalkWorld {
     this.held.clear();
     for (const hand of this.hose.keys()) hand.holding = false;
     this.hose.clear();
+    for (const [hand, pa] of this.paperHeld) {
+      hand.holding = false;
+      pa.obj.position.copy(pa.home);
+      pa.obj.quaternion.copy(pa.homeQ);
+    }
+    this.paperHeld.clear();
+    this.boards.choose(missionOf(store.state).id);
     for (const l of [...this.loose.values()]) l.obj.removeFromParent();
     this.loose.clear();
     const s = store.state;
@@ -336,7 +351,7 @@ export class MissionLab implements WalkWorld {
     if (!g.visible) return;
     let tree: RocketTree;
     try {
-      tree = buildRecipe('crew');
+      tree = buildRecipe(missionOf(store.state).recipe);
     } catch {
       return;
     }
@@ -401,6 +416,7 @@ export class MissionLab implements WalkWorld {
     const stats = (this.stats = this.h.changed());
     this.console.set(launchCheck(stats));
     if (this.wristOpen) this.drawWrist();
+    this.boards.refresh(stats);
     this.onRebuild(stats);
   }
 
@@ -599,6 +615,13 @@ export class MissionLab implements WalkWorld {
       const w = this.wrist.hit(hand.origin, hand.dir, reach);
       if (w) return { kind: 'wrist', t: w.t, id: w.id };
     }
+    const mb = this.boards.missions.hit(hand.origin, hand.dir, reach);
+    if (mb) take({ kind: 'board', t: mb.t, id: mb.id });
+    for (const pa of this.boards.papers) {
+      if ([...this.paperHeld.values()].includes(pa)) continue;
+      const t = this.raySphere(hand, pa.obj.position, 0.14, reach);
+      if (t < Infinity) take({ kind: 'paper', t, paper: pa });
+    }
     for (const p of this.presses) {
       const t = this.raySphere(hand, p.pos, p.r, reach);
       if (t < Infinity) take({ kind: 'press', t, p });
@@ -649,6 +672,7 @@ export class MissionLab implements WalkWorld {
       const held = this.held.get(hand);
       if (held) label = this.updateHeld(dt, hand, held);
       else if (this.hose.has(hand)) label = this.updateHose(hand);
+      else if (this.paperHeld.has(hand)) label = this.updatePaper(hand);
       else label = this.updateEmpty(hand);
       const f = this.flash.get(hand);
       if (f) {
@@ -690,6 +714,21 @@ export class MissionLab implements WalkWorld {
       case 'wrist':
         if (hand.pressDown && hv.id) this.wristPress(hv.id, hand);
         return '';
+      case 'board':
+        if (hand.pressDown && hv.id) {
+          audio.click();
+          hand.thump();
+          this.boards.choose(hv.id);
+        }
+        return this.boards.missionLabel(hv.id);
+      case 'paper':
+        if (hand.grabDown) {
+          this.paperHeld.set(hand, hv.paper);
+          hand.holding = true;
+          audio.pickup();
+          hand.tick();
+        }
+        return `Guide: ${hv.paper.title} - ${hand.xr ? 'grip' : 'E'}: pick up and read`;
       case 'press':
         if (hand.pressDown || (hand.xr && hand.grabDown && hv.t === 0)) hv.p.press(hand);
         return hv.p.label();
@@ -926,6 +965,27 @@ export class MissionLab implements WalkWorld {
     l.vy = 0;
     l.obj.quaternion.identity();
     if (sound) audio.release(0.2);
+  }
+
+  /** A guide sheet in the hand: held up to read; letting go puts it back on the desk. */
+  private updatePaper(hand: Hand): string {
+    const pa = this.paperHeld.get(hand)!;
+    if (hand.grabUp) {
+      this.paperHeld.delete(hand);
+      hand.holding = false;
+      pa.obj.position.copy(pa.home);
+      pa.obj.quaternion.copy(pa.homeQ);
+      audio.release(0.1);
+      return '';
+    }
+    if (hand.xr) {
+      pa.obj.quaternion.copy(hand.quat).multiply(_q.setFromAxisAngle(_a.set(1, 0, 0), -0.7));
+      pa.obj.position.copy(hand.pos).add(_a.set(0, 0.16, -0.05).applyQuaternion(hand.quat));
+    } else {
+      pa.obj.position.copy(hand.origin).addScaledVector(hand.dir, 0.36);
+      pa.obj.lookAt(hand.origin);
+    }
+    return hand.xr ? '' : 'E: put the guide back';
   }
 
   private updateHose(hand: Hand): string {
