@@ -57,6 +57,12 @@ export class VBatch {
     return this;
   }
 
+  /** Applies a matrix to the geometry added last (console panels on an arc). */
+  applyLast(m: THREE.Matrix4): this {
+    this.geos[this.geos.length - 1].applyMatrix4(m);
+    return this;
+  }
+
   box(w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): this {
     return this.add(new THREE.BoxGeometry(w, h, d), color, x, y, z, rx, ry, rz);
   }

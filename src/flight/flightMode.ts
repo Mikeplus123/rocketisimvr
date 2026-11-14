@@ -31,7 +31,7 @@ import { Boarding } from './boarding';
 import { GROUND_DROP, SUN_INERTIAL, setSunNight } from './frame';
 import { MapView } from './mapView';
 import { HANGAR_DISTANCE } from './padSite';
-import { Cockpit, type CockpitHost } from './cockpit';
+import { CABIN_LAYER, Deck, type DeckHost } from './deck';
 
 export type FlightState = 'idle' | 'rollout' | 'boarding' | 'countdown' | 'flying' | 'ending' | 'debrief';
 export type FlightView = 'hangar' | 'flight' | 'map';
@@ -54,7 +54,7 @@ export interface FlightHost {
   onExit(): void;
   /** Story mode: cockpit flight. */
   story?: {
-    cockpit: CockpitHost;
+    cockpit: DeckHost;
     /** Mission control lines go to the radio (Dr. Ruiz) instead of the HUD. */
     say(text: string, tone: 'info' | 'good' | 'warn' | 'bad'): void;
     /** Called for every sim event (act logic). */
@@ -112,7 +112,7 @@ export class FlightMode {
   private said = new Set<string>();
   private paused = false;
   /** Story: the player flies from the cockpit (no autopilot, no HUD). */
-  cockpit: Cockpit | null = null;
+  cockpit: Deck | null = null;
   private storyFlight = false;
   private storyMode = false;
   boarding: Boarding | null = null;
@@ -163,8 +163,8 @@ export class FlightMode {
     setSunNight(this.storyFlight);
     this.fs.setNight(this.storyFlight ? 1 : 0);
     this.sim = new FlightSim(this.tree, getDef);
-    this.fs.earth.setStorm(this.storyFlight ? 1 : 0);
-    this.fs.earth.setCity(this.storyFlight ? 0 : 1);
+    this.fs.earth.setStorm(0);
+    this.fs.earth.setCity(1);
     this.holdSaid = false;
     this.igniteT = 0;
     const gq = CONFIG.graphics[this.host.render.currentQuality];
@@ -228,9 +228,11 @@ export class FlightMode {
   /** Story: the player is in the seat; the cabin is built into the capsule. */
   private enterCockpit(): void {
     const sim = this.sim!;
-    this.cockpit ??= new Cockpit(this.fs, this.host.story!.cockpit);
-    const capsule = sim.vehicle.list.find((p) => p.def.id === 'capsule');
-    this.cockpit.begin(sim, capsule?.uid ?? null);
+    this.cockpit ??= new Deck(this.fs, this.host.story!.cockpit);
+    const crew = sim.vehicle.list.filter((p) => p.def.crew);
+    const seats = crew.reduce((n, p) => n + p.def.crew!.seats, 0);
+    const top = crew.find((p) => p.def.crew!.seats > 0) ?? crew[0];
+    this.cockpit.begin(sim, top?.uid ?? null, Math.max(1, seats));
     this.hud.setVisible(false);
   }
 
@@ -414,10 +416,9 @@ export class FlightMode {
       this.cockpit.update(paused ? 0 : dt, controls && !paused && !this.autopilot, input, look, this.state === 'flying');
       const rumble = this.shake(sim, dt, paused) * (this.state === 'flying' ? 1 : 0.35 + 0.65 * Math.min(1, this.igniteT / 2));
       if (this.debugShot) this.placeShot();
-      else if (this.debugFeed !== null) this.cockpit.feeds.view(this.debugFeed, sim, fs.camera);
       else this.cockpit.placeCamera(fs.camera, rumble, this.visualTime);
       // the cabin is on layer 1: hidden for outside views
-      fs.camera.layers.mask = this.debugShot || this.debugFeed !== null ? 1 : 3;
+      fs.camera.layers.mask = this.debugShot ? 1 : 1 | (1 << CABIN_LAYER);
     } else {
       const look = controls && !this.map.visible ? input.consumeLook() : { x: 0, y: 0 };
       const wheel = controls ? input.consumeWheel() : 0;

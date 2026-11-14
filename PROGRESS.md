@@ -99,6 +99,17 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   near a valid node it eases to the true 1:20 size next to the ghost, snaps at true scale, and dropped parts return
   to 1:20. Shot L1 (shelves, trays, a held fin at 2.6x its model size).
 
+- [x] **Phase C - cockpit.** `flight/deck.ts` (`Deck`) replaces the old story cockpit; every flight is flown from
+  it (`game.launch` passes the cockpit host). Cabin built with `VBatch` in seat space and mounted in the top crew
+  module so the big front window looks along the nose; the flight camera rides in the player rig inside the cabin
+  (VR: `xr.sit`, desktop: mouse look). Physical controls for hands / centre dot: control wheel (grab + tilt, both
+  hands average; desktop drag or A / D), thrust lever with LOW / CRUISE / FULL detents (grab + drag, clicks; Shift /
+  Ctrl), five toggles with lamps (1-5), IGNITION under a flip-up guard (G, then Space), STAGE (Space), BOOST (hold,
+  B), SEAT RELEASE handle; fists can poke switches and buttons in VR; haptics + sounds. Displays: mission clock,
+  radio subtitle strip on the sill, hologram globe (path + target ring). Crew figures in the other seats. Cabin
+  glows by itself (no extra lights; `stress` tints it for phase E). `scripts/scenes/deck.mjs`: switches -> guard ->
+  ignition -> lift-off at 110 m after 6 s; shot D1.
+
 ## Testing on a Quest (exact steps)
 1. PC: `npm run build`, then `npx vite preview --host --port 4173` and `cloudflared tunnel --url http://localhost:4173`
    (any HTTPS tunnel; or `npm run dev:vr` + `https://<pc-ip>:5173` on the same Wi-Fi and accept the certificate).

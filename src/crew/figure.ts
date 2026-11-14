@@ -41,7 +41,7 @@ export interface Figure {
 }
 
 /** A seated astronaut. Origin = the seat's origin (floor under the seat), facing -z. */
-export function makeAstronaut(seed = 0): Figure {
+export function makeAstronaut(seed = 0, mat: THREE.Material = litMaterial()): Figure {
   const suit = 0xf4f5f7;
   const trim = [0x2a6fdb, 0xe4572e, 0x2e9e4f, 0xe0a100][seed % 4];
   const group = new THREE.Group();
@@ -60,7 +60,7 @@ export function makeAstronaut(seed = 0): Figure {
   body.pill(0.06, 0.24, suit, -0.26, 0.84, 0.08, 0.3);
   body.pill(0.055, 0.24, suit, -0.29, 0.66, -0.1, Math.PI / 2 - 0.2);
   body.sph(0.06, 0x3a4048, -0.29, 0.64, -0.26);
-  group.add(body.mesh(litMaterial()));
+  group.add(body.mesh(mat));
 
   // head: helmet + dark gold visor + neck ring
   const hb = new VBatch();
@@ -68,7 +68,7 @@ export function makeAstronaut(seed = 0): Figure {
   hb.sph(0.135, 0x1a1f29, 0, 0.005, -0.06, 1, 0.82, 0.9);
   hb.sph(0.05, 0xd9a441, 0.05, 0.04, -0.165, 1, 0.5, 0.3);
   hb.cyl(0.12, 0.05, 0xb7bec6, 0, -0.14, 0.01);
-  const head = hb.mesh(litMaterial());
+  const head = hb.mesh(mat);
   head.position.set(0, 1.16, 0.2);
   group.add(head);
 
@@ -77,7 +77,7 @@ export function makeAstronaut(seed = 0): Figure {
   ab.pill(0.06, 0.24, suit, 0, -0.14, 0);
   ab.pill(0.055, 0.26, suit, 0, -0.3, -0.14, Math.PI / 2 - 0.5);
   ab.sph(0.06, 0x3a4048, 0, -0.36, -0.3);
-  const arm = ab.mesh(litMaterial());
+  const arm = ab.mesh(mat);
   arm.position.set(0.25, 0.98, 0.14);
   group.add(arm);
 

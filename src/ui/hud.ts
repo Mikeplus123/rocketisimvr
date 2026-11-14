@@ -75,6 +75,12 @@ export class Hud {
     bus.on('toast', (t) => this.showToast(t.text, t.kind ?? 'info'));
   }
 
+  /** In flight: no money box, no lab key hints. */
+  setFlight(on: boolean): void {
+    this.creditBox.style.display = on ? 'none' : '';
+    this.hint.style.display = on ? 'none' : '';
+  }
+
   /** Story mode hides money and shows a shorter hint. */
   setStory(story: boolean): void {
     this.creditBox.classList.toggle('hidden', story);

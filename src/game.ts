@@ -412,9 +412,32 @@ export class Game {
         hangar: { camera: this.render.camera, setDoors: () => {}, setRollout: () => {} },
         isSandbox: () => true,
         onExit: () => this.leaveFlight(),
+        story: {
+          cockpit: {
+            xr: this.xr,
+            hands: () => this.xr.hands,
+            labCamera: this.render.camera,
+            prompt: (text) => this.hud.setPrompt(text ? { text, tone: 'hover' } : { text: '', tone: 'none' }),
+            keyHelp: (html) => this.hud.setKeyHelp(html),
+            seatRelease: () => false,
+            ruiz: (text) => this.radio(text),
+            self: (text) => this.radio(text),
+          },
+          say: (text) => this.radio(text),
+          onEvent: () => {},
+          ambience: () => {},
+          fade: (k, secs) => this.xr.fade(k, secs),
+        },
       });
     }
     return this.flightMode;
+  }
+
+  /** Mission control / crew line: on the cockpit's subtitle strip when seated, else a toast. */
+  private radio(text: string): void {
+    const f = this.flightMode;
+    if (f?.cockpit && f.cockpitActive) f.cockpit.say(text);
+    else bus.emit('toast', { text, kind: 'info' });
   }
 
   /** LAUNCH console: roll the rocket out to the pad (if it is allowed to fly). */
@@ -434,9 +457,11 @@ export class Game {
     this.save();
     audio.scan();
     this.mode = 'flight';
-    this.hud.setVisible(false);
+    this.hud.setVisible(true);
+    this.hud.setMiniVisible(false);
+    this.hud.setFlight(true);
     this.hud.setPrompt({ text: '', tone: 'none' });
-    this.flight.start(ft.tree, stats, skipRollout);
+    this.flight.start(ft.tree, stats, skipRollout, true);
     return true;
   }
 
@@ -444,6 +469,9 @@ export class Game {
     this.mode = 'playing';
     this.menus.hide();
     this.hud.setVisible(true);
+    this.hud.setMiniVisible(true);
+    this.hud.setFlight(false);
+    this.hud.setKeyHelp(null);
     this.enterLab();
     void this.input.requestLock();
   }
@@ -469,7 +497,10 @@ export class Game {
     if (this.inFlight) {
       const f = this.flightMode!;
       const paused = this.mode === 'paused';
-      f.update(dt, paused, !paused);
+      const active = !paused && this.live && !this.vrMenu.open;
+      this.xr.update(dt, this.input, null, active);
+      f.update(dt, paused, active);
+      this.vrUi(dt, f.fs.scene, f.fs.camera);
       if (f.active) {
         this.render.setView(f.fs.scene, f.fs.camera);
         draw = f.view !== 'map';
