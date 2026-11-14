@@ -21,35 +21,19 @@ import { attachPart, isEmpty, removeSubtree, setRoot } from '../building/rocketT
 import { findSnap, type SnapMemory, type Vec3 } from '../building/snapping';
 import { getDef, PART_LIST } from '../parts/catalog';
 import { createGhost, createPartModel, setGhostOk } from '../parts/partFactory';
-import { makeHoloMaterial } from '../parts/hologram';
 import type { Category, PartDef } from '../parts/types';
 import { InteractionSystem } from '../player/interaction';
 import type { WalkWorld } from '../player/controller';
 import { LaunchConsole } from '../world/launchConsole';
 import { WallDisplay } from '../ui/wallDisplay';
-import { mergeStatic } from '../world/merge';
+import { buildRoom, LAB_SPAWN, MOUNT, ROOM, TABLE } from './room';
 import { resolveBox, resolveCircle, type BoxCollider } from '../world/colliders';
 import { launchCheck } from '../sim/launchCheck';
 import type { RocketStats } from '../sim/stats';
 
 /** Model scale on the table. */
 export const LAB_SCALE = 1 / 20;
-const ROOM = { x0: -7, x1: 7, z0: -5, z1: 6, h: 4 };
-const TABLE = { x: 0, z: 0.6, r: 1.25, top: 0.95 };
-/** Assembly hall behind the window (floor lower than the lab). */
-const HALL = { x0: -32, x1: 32, z0: -78, z1: -5.3, floor: -3, h: 95 };
-const MOUNT = { x: 0, z: -36, top: -3 + 1.6 };
-export const LAB_SPAWN = { x: 0, z: 4.4, yaw: 0 };
-
-const CATS: Array<{ cat: Category; label: string; color: string }> = [
-  { cat: 'brain', label: 'COMPUTERS', color: '#4fc3f7' },
-  { cat: 'top', label: 'CAPSULES / NOSES', color: '#e8ebee' },
-  { cat: 'payload', label: 'PAYLOADS', color: '#c39cff' },
-  { cat: 'tank', label: 'TANKS', color: '#ffb74d' },
-  { cat: 'engine', label: 'ENGINES', color: '#ff7043' },
-  { cat: 'structure', label: 'STRUCTURE', color: '#9ccc65' },
-  { cat: 'control', label: 'CONTROL', color: '#ffd54f' },
-];
+export { LAB_SPAWN };
 
 export interface LabHooks {
   camera: THREE.PerspectiveCamera;
@@ -90,31 +74,17 @@ export class MissionLab implements WalkWorld {
     this.scene.environmentIntensity = 0.45;
     this.interaction = new InteractionSystem(h.camera);
 
-    // ---- lights (3, fixed)
-    this.scene.add(new THREE.HemisphereLight(0xdfe9f5, 0x3a3d42, 1.1));
-    const key = (this.key = new THREE.DirectionalLight(0xfff2e0, 2.2));
-    key.position.set(26, 110, 18);
-    key.target.position.set(0, 0, -30);
-    key.castShadow = true;
-    key.shadow.autoUpdate = false;
-    key.shadow.mapSize.set(2048, 2048);
-    const sc = key.shadow.camera;
-    sc.left = -40; sc.right = 40; sc.top = 50; sc.bottom = -50; sc.near = 10; sc.far = 220;
-    key.shadow.bias = -0.0006;
-    key.shadow.normalBias = 0.05;
-    this.scene.add(key, key.target);
-    const glow = new THREE.PointLight(0x7fdcff, 2.2, 5, 2);
-    glow.position.set(TABLE.x, 2.2, TABLE.z);
-    this.scene.add(glow);
-
-    // ---- static room + hall (merged by material)
-    const st = new THREE.Group();
-    this.buildRoom(st);
-    this.buildHall(st);
-    this.tableTop = this.buildTable(st);
-    this.buildBins(st);
-    mergeStatic(st, new Set([this.tableTop]));
-    this.scene.add(st);
+    const room = buildRoom(this.scene);
+    this.key = room.key;
+    this.tableTop = room.tableTop;
+    this.colliders = room.colliders;
+    // interim (phase 2): any shelf opens the full part list
+    for (const [x, z, w, d] of [[ROOM.x0 + 0.3, 1.15, 0.7, 7.9], [ROOM.x1 - 0.3, 1.15, 0.7, 7.9], [0, ROOM.z1 - 0.3, 11.9, 0.7]]) {
+      const hit = new THREE.Mesh(new THREE.BoxGeometry(w, 2, d), new THREE.MeshBasicMaterial({ visible: false }));
+      hit.position.set(x, 1, z);
+      this.scene.add(hit);
+      this.interaction.add({ targets: [hit], range: 3, label: () => '[E] Part shelves - choose a part', onInteract: () => this.openPicker(null, 'ALL PARTS') });
+    }
 
     // ---- review screen (left wall) and launch console (right of the table)
     const outer = new THREE.Group();
@@ -125,15 +95,17 @@ export class MissionLab implements WalkWorld {
     this.wall = new WallDisplay(inner as unknown as THREE.Scene);
     const s = 3.2 / (d.width + 1.8);
     outer.scale.setScalar(s);
-    outer.position.set(ROOM.x0 + 0.12, 2.1, 1.2);
-    outer.rotation.y = Math.PI / 2;
+    outer.position.set(room.checklist.x, room.checklist.y, room.checklist.z);
+    outer.rotation.y = room.checklist.ry;
+    outer.scale.multiplyScalar(0.42);
+    outer.translateZ(0.03);
     this.scene.add(outer);
     this.console = new LaunchConsole(() => h.launch());
-    this.console.group.position.set(4.6, 0, 3.2);
-    this.console.group.rotation.y = -Math.PI / 2.4;
+    this.console.group.position.set(room.console.x, 0, room.console.z);
+    this.console.group.rotation.y = 0;
     this.scene.add(this.console.group);
     this.interaction.add(this.console.interactable);
-    this.colliders.push(box(4.6, 3.2, 1.6, 1.6));
+    this.colliders.push(box(room.console.x, room.console.z, 1.6, 1.2));
 
     this.model.name = 'lab-model';
     this.model.scale.setScalar(LAB_SCALE);
@@ -148,136 +120,13 @@ export class MissionLab implements WalkWorld {
     });
   }
 
-  // ------------------------------------------------------------------ build
-  private buildRoom(g: THREE.Group): void {
-    const R = ROOM;
-    const floor = std(0x2a2f36, 0.85);
-    const wall = std(0xc9ced4, 0.9);
-    const trim = std(0x1b1f24, 0.6, 0.4);
-    const panel = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xeef4ff, emissiveIntensity: 2.4 });
-    const w = R.x1 - R.x0;
-    const d = R.z1 - R.z0;
-    add(g, new THREE.BoxGeometry(w, 0.2, d), floor, 0, -0.1, (R.z0 + R.z1) / 2);
-    add(g, new THREE.BoxGeometry(w, 0.2, d), wall, 0, R.h + 0.1, (R.z0 + R.z1) / 2);
-    add(g, new THREE.BoxGeometry(0.2, R.h, d), wall, R.x0 - 0.1, R.h / 2, (R.z0 + R.z1) / 2);
-    add(g, new THREE.BoxGeometry(0.2, R.h, d), wall, R.x1 + 0.1, R.h / 2, (R.z0 + R.z1) / 2);
-    add(g, new THREE.BoxGeometry(w, R.h, 0.2), wall, 0, R.h / 2, R.z1 + 0.1);
-    // window wall: sill, header, posts, glass
-    add(g, new THREE.BoxGeometry(w, 0.9, 0.3), trim, 0, 0.45, R.z0);
-    add(g, new THREE.BoxGeometry(w, 0.35, 0.3), trim, 0, R.h - 0.175, R.z0);
-    for (let x = R.x0; x <= R.x1 + 0.01; x += w / 4) add(g, new THREE.BoxGeometry(0.16, R.h, 0.3), trim, x, R.h / 2, R.z0);
-    const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, R.h - 1.25), new THREE.MeshStandardMaterial({ color: 0x9fc6e0, transparent: true, opacity: 0.08, roughness: 0.05, metalness: 0, depthWrite: false }));
-    glass.position.set(0, 0.9 + (R.h - 1.25) / 2, R.z0);
-    glass.renderOrder = 2;
-    this.scene.add(glass);
-    this.colliders.push({ minX: R.x0 - 1, maxX: R.x1 + 1, minZ: R.z0 - 1, maxZ: R.z0 + 0.15 });
-    // ceiling light panels = the room's "baked" light
-    for (const x of [-4.5, 0, 4.5]) for (const z of [-2, 1.5, 4.5]) add(g, new THREE.BoxGeometry(1.6, 0.04, 0.8), panel, x, R.h - 0.02, z);
-    // skirting + floor ring around the table
-    for (const [x, z, sx, sz] of [[0, R.z1 - 0.02, w, 0.04], [R.x0 + 0.02, (R.z0 + R.z1) / 2, 0.04, d], [R.x1 - 0.02, (R.z0 + R.z1) / 2, 0.04, d]] as const) add(g, new THREE.BoxGeometry(sx, 0.12, sz), trim, x, 0.06, z);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(1.9, 2.0, 48), new THREE.MeshBasicMaterial({ color: 0x2a8fc0 }));
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(TABLE.x, 0.005, TABLE.z);
-    g.add(ring);
-  }
-
-  private buildHall(g: THREE.Group): void {
-    const H = HALL;
-    const concrete = std(0x8a8f94, 0.92);
-    const dark = std(0x3b4046, 0.8);
-    const strip = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xfff1d6, emissiveIntensity: 3 });
-    const yellow = std(0xe9b20a, 0.6);
-    const w = H.x1 - H.x0;
-    const d = H.z1 - H.z0;
-    const cz = (H.z0 + H.z1) / 2;
-    add(g, new THREE.BoxGeometry(w, 0.4, d), concrete, 0, H.floor - 0.2, cz);
-    add(g, new THREE.BoxGeometry(0.6, H.h, d), dark, H.x0 - 0.3, H.floor + H.h / 2, cz);
-    add(g, new THREE.BoxGeometry(0.6, H.h, d), dark, H.x1 + 0.3, H.floor + H.h / 2, cz);
-    add(g, new THREE.BoxGeometry(w, H.h, 0.6), dark, 0, H.floor + H.h / 2, H.z0 - 0.3);
-    add(g, new THREE.BoxGeometry(w, 0.6, d), dark, 0, H.floor + H.h + 0.3, cz);
-    // lab wall face seen from the hall, below the window
-    add(g, new THREE.BoxGeometry(w, -H.floor, 0.4), dark, 0, H.floor / 2, H.z1);
-    // vertical light strips on the hall walls (emissive: they light nothing, they read as lit)
-    for (let z = H.z0 + 8; z < H.z1 - 4; z += 12) {
-      for (const sx of [H.x0 + 0.05, H.x1 - 0.05]) add(g, new THREE.BoxGeometry(0.08, H.h * 0.8, 0.5), strip, sx, H.floor + H.h * 0.45, z);
-    }
-    for (let x = H.x0 + 8; x < H.x1 - 4; x += 12) add(g, new THREE.BoxGeometry(0.5, H.h * 0.8, 0.08), strip, x, H.floor + H.h * 0.45, H.z0 + 0.05);
-    // the mount: plinth, hazard ring, four clamps
-    add(g, new THREE.CylinderGeometry(4.2, 4.6, MOUNT.top - H.floor, 24), dark, MOUNT.x, (MOUNT.top + H.floor) / 2, MOUNT.z);
-    add(g, new THREE.CylinderGeometry(4.7, 4.7, 0.06, 24), yellow, MOUNT.x, H.floor + 0.03, MOUNT.z);
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-      add(g, new THREE.BoxGeometry(0.6, 2.4, 0.6), yellow, MOUNT.x + Math.cos(a) * 3.6, MOUNT.top + 1.2, MOUNT.z + Math.sin(a) * 3.6);
-    }
-    // service tower beside the mount
-    for (const [x, z] of [[9, -40], [13, -40], [9, -44], [13, -44]]) add(g, new THREE.BoxGeometry(0.4, 80, 0.4), yellow, x, H.floor + 40, z);
-    for (let y = 6; y < 80; y += 8) add(g, new THREE.BoxGeometry(4.6, 0.25, 4.6), dark, 11, H.floor + y, -42);
-  }
-
-  private buildTable(g: THREE.Group): THREE.Mesh {
-    const metal = std(0x2c3238, 0.5, 0.6);
-    add(g, new THREE.CylinderGeometry(TABLE.r * 0.7, TABLE.r * 0.85, TABLE.top - 0.06, 32), metal, TABLE.x, (TABLE.top - 0.06) / 2, TABLE.z);
-    add(g, new THREE.CylinderGeometry(TABLE.r + 0.08, TABLE.r + 0.08, 0.06, 40), metal, TABLE.x, TABLE.top - 0.03, TABLE.z);
-    const top = new THREE.Mesh(new THREE.CircleGeometry(TABLE.r, 48), makeHoloMaterial({ color: 0x4fc3f7, opacity: 0.5 }));
-    top.rotation.x = -Math.PI / 2;
-    top.position.set(TABLE.x, TABLE.top + 0.002, TABLE.z);
-    this.scene.add(top);
-    this.colliders.push(box(TABLE.x, TABLE.z, TABLE.r * 2 + 0.2, TABLE.r * 2 + 0.2));
-    return top;
-  }
-
-  /** Part bins along the back and side walls: E opens the part list of that bin. */
-  private buildBins(g: THREE.Group): void {
-    const shelf = std(0x3a4148, 0.7, 0.3);
-    const spots: Array<[number, number, number]> = [
-      [-5, 5.55, Math.PI], [-2.5, 5.55, Math.PI], [0, 5.55, Math.PI], [2.5, 5.55, Math.PI], [5, 5.55, Math.PI],
-      [ROOM.x1 - 0.45, 0, -Math.PI / 2], [ROOM.x1 - 0.45, -2.5, -Math.PI / 2],
-    ];
-    CATS.forEach((c, i) => {
-      const [x, z, ry] = spots[i];
-      const bin = new THREE.Group();
-      bin.position.set(x, 0, z);
-      bin.rotation.y = ry;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.0, 0.8), shelf);
-      body.position.y = 0.5;
-      bin.add(body);
-      const tub = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.35, 0.65), std(new THREE.Color(c.color).multiplyScalar(0.55).getHex(), 0.7));
-      tub.position.y = 1.18;
-      bin.add(tub);
-      const label = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.32), labelMaterial(c.label, c.color));
-      label.position.set(0, 0.72, 0.41);
-      bin.add(label);
-      // two sample models sticking out of the tub
-      // one sample model sticking out of the tub (merged with the room)
-      const p = PART_LIST.find((q) => q.category === c.cat);
-      if (p) {
-        const m = createPartModel(p.id);
-        const s = 0.5 / Math.max(p.height, p.radius * 2, 0.1);
-        m.scale.setScalar(s);
-        m.position.set(0, 1.36 + (p.height * s) / 2, 0);
-        m.traverse((o) => (o.castShadow = false));
-        bin.add(m);
-      }
-      g.add(bin);
-      bin.updateMatrixWorld(true);
-      const hb = new THREE.Box3().setFromObject(body);
-      this.colliders.push({ minX: hb.min.x, maxX: hb.max.x, minZ: hb.min.z, maxZ: hb.max.z });
-      // invisible hit box (the visuals get merged)
-      const hit = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.6, 0.9), new THREE.MeshBasicMaterial({ visible: false }));
-      hit.position.set(x, 0.8, z);
-      hit.rotation.y = ry;
-      this.scene.add(hit);
-      this.interaction.add({ targets: [hit], range: 2.6, label: () => `[E] ${c.label} - choose a part`, onInteract: () => this.openPicker(c.cat, c.label) });
-    });
-  }
-
   // ------------------------------------------------------------------ parts
-  private openPicker(cat: Category, title: string): void {
-    const parts = PART_LIST.filter((p) => p.category === cat);
+  private openPicker(cat: Category | null, title: string): void {
+    const parts = PART_LIST.filter((p) => !cat || p.category === cat);
     this.picker.innerHTML = '';
     const head = document.createElement('div');
     head.className = 'lab-picker-title';
-    head.textContent = `${title} - unlimited parts`;
+    head.textContent = title;
     this.picker.append(head);
     const grid = document.createElement('div');
     grid.className = 'lab-picker-grid';
@@ -508,35 +357,7 @@ export class MissionLab implements WalkWorld {
 }
 
 // ---------------------------------------------------------------- helpers
-function std(color: number, roughness: number, metalness = 0): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness });
-}
-
-function add(g: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(x, y, z);
-  m.castShadow = m.receiveShadow = true;
-  g.add(m);
-  return m;
-}
-
 function box(x: number, z: number, w: number, d: number): BoxCollider {
   return { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 };
 }
 
-function labelMaterial(text: string, color: string): THREE.MeshBasicMaterial {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 92;
-  const x = c.getContext('2d')!;
-  x.fillStyle = '#0d1217';
-  x.fillRect(0, 0, 512, 92);
-  x.fillStyle = color;
-  x.fillRect(0, 0, 12, 92);
-  x.font = "600 40px 'Segoe UI', sans-serif";
-  x.textBaseline = 'middle';
-  x.fillText(text, 34, 48);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshBasicMaterial({ map: t });
-}

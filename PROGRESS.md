@@ -34,3 +34,9 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   `https://<pc-ip>:5173` in the Quest browser, accept the certificate warning, press Enter VR.
 - **Public HTTPS link:** `npm run build`, then `npx vercel deploy dist --prod` or `npx netlify deploy --dir=dist --prod`
   (static site, `base: './'`, no server code). Any HTTPS host works.
+- [x] **Phase 2 – Mission Lab hangar.** `src/lab/room.ts` `buildRoom()`: bright compact room (14 x 11 m), hologram
+  build table, two-tier shelves on 3 walls (one InstancedMesh, 66 part slots), refund pad + lever post, money-counter
+  header over the window, checklist easel, guide stand, mission-card stand, launch console, tall window into the
+  hall with the full-size rocket on a crawler + hangar doors. 3 fixed lights (hemi, static-shadow key, table glow),
+  emissive ceiling / hall strips, everything static merged by material. Shot `screenshots/L1-mission-lab.png`:
+  100 draw calls with a 3-part rocket (parts are merged in phase 3). Interim: shelves open the old part list.

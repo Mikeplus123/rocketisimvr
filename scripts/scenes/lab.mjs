@@ -1,6 +1,6 @@
 // Mission Lab: build a rocket on the table through the real snap path, check the mirror, budget and launch readiness.
 export default async ({ g, ev, shot, page }) => {
-  await g('start', 'sandbox');
+  await g('start', 'normal');
   for (let i = 0; i < 40 && (await g('loading')); i++) await page.waitForTimeout(250);
   await g('step', 0.3);
   const look = (x, z, tx, ty, tz) => g('pose', x, z, Math.atan2(-(tx - x), -(tz - z)), Math.atan2(ty - 1.72, Math.hypot(tx - x, tz - z)));
@@ -9,7 +9,7 @@ export default async ({ g, ev, shot, page }) => {
   // parts come from the catalog through the lab (same object as the picker hands over)
   for (const [i, id] of ids.entries()) {
     await ev((id) => { const lab = window.__game.lab(); lab.holdById(id); }, id);
-    await look(0, 2.4, 0, [0.95, 0.99, 0.975][i], 0.6);
+    await look(0, 2.2, 0, [0.95, 0.99, 0.975][i], 0.4);
     await ev(() => { window.__game.game.input.locked = true; });
     await g('step', 0.1);
     console.log('  prompt:', await ev(() => window.__game.lab().promptText));
@@ -26,7 +26,7 @@ export default async ({ g, ev, shot, page }) => {
   });
   console.log('LAB', JSON.stringify(r));
   await ev(() => window.__game.lab().holdById(null));
-  await look(-2.6, 4.6, 0, 3.5, -30);
+  await look(3.2, 4.2, -1.5, 1.6, -6);
   await g('step', 0.4);
   await page.waitForTimeout(400);
   console.log('budget', JSON.stringify(await g('fps')));
