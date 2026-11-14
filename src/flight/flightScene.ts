@@ -11,7 +11,7 @@ import { createPartView, type PartView } from '../parts/partFactory';
 import type { FuelType } from '../parts/types';
 import type { Debris, FlightSim } from '../sim/flight/flightSim';
 import { SEA_LEVEL_DENSITY } from '../sim/flight/atmosphere';
-import { buildAuroraSky } from '../field/aurora';
+import { buildAuroraSky } from './aurora';
 import { EarthSky } from './earth';
 import { GROUND_DROP, LocalFrame } from './frame';
 import { buildPadSite, type PadSite } from './padSite';

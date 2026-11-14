@@ -266,7 +266,8 @@ export const CONFIG = {
   economy: {
     /** Cost of the cheapest sensible suborbital rocket; budgets derive from it. */
     referenceRocketCost: 3300,
-    spare: { normal: 0.5, hard: 0.15 },
+    /** Extra money on top of the reference rocket. 'normal' = EASY (large budget), hard = tight. */
+    spare: { normal: 11, hard: 1.4 },
     refundUnused: 1.0,
     refundUsed: 0.8,
     startingTier: { sandbox: 3, normal: 1, hard: 1 } as Record<Difficulty, number>,

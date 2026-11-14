@@ -2,7 +2,7 @@
 import { CONFIG } from '../config';
 import { bus } from '../core/events';
 import { credits, formatCredits } from '../economy/economy';
-import type { Prompt } from '../building/assembly';
+export interface Prompt { text: string; tone: 'none' | 'hover' | 'ok' | 'bad' }
 import type { RocketStats } from '../sim/stats';
 import { el, fmtDv } from './format';
 

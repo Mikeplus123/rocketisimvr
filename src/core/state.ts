@@ -103,8 +103,7 @@ export function newStoryState(d: StoryDifficulty): StoryState {
 }
 
 export function newGameState(difficulty: Difficulty): GameState {
-  // Story mode has no money: parts are scavenged.
-  const budget = difficulty === 'sandbox' ? startingBudget(difficulty) : 0;
+  const budget = startingBudget(difficulty);
   return {
     version: 1,
     difficulty,
@@ -114,12 +113,12 @@ export function newGameState(difficulty: Difficulty): GameState {
     items: {},
     loose: {},
     rocket: createTree(),
-    story: difficulty === 'sandbox' ? undefined : newStoryState(difficulty),
   };
 }
 
-export function isStory(state: GameState): boolean {
-  return state.difficulty !== 'sandbox' && !!state.story;
+/** Story mode is archived (branch archive/story-mode). */
+export function isStory(_state: GameState): boolean {
+  return false;
 }
 
 export function isSandbox(state: GameState): boolean {

@@ -1,15 +1,11 @@
 import './ui/styles.css';
 import './ui/flight.css';
-import './ui/story.css';
 import { Game } from './game';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ui = document.getElementById('ui') as HTMLElement;
 
-if (new URLSearchParams(location.search).has('gallery')) {
-  // dev: every kit model on one page under neutral light (docs/STYLE.md)
-  void import('./kit/gallery').then((m) => m.runGallery(canvas));
-} else {
+{
   try {
     new Game(canvas, ui);
   } catch (err) {
