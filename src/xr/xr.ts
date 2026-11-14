@@ -241,10 +241,9 @@ export class XRSystem {
 
   /** Menu "Recenter": turn the play space so the player faces `yaw`, standing where they are. */
   recenter(yaw: number): void {
-    this.camera.getWorldPosition(_head);
     this.camera.getWorldDirection(_v);
     const cur = Math.atan2(-_v.x, -_v.z);
-    this.rotateAround(_head, yaw - cur);
+    this.rotateAround(this.localHead(_head), yaw - cur);
     this.rig.position.y = this.floorY + (settings.seated && !this.seat ? 0.4 : 0);
   }
 
@@ -278,6 +277,11 @@ export class XRSystem {
   headYaw(): number {
     this.camera.getWorldDirection(_v);
     return Math.atan2(-_v.x, -_v.z);
+  }
+
+  /** Head position in the rig parent's frame. */
+  private localHead(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.camera.position).applyAxisAngle(UP, this.rig.rotation.y).add(this.rig.position);
   }
 
   private rotateAround(pivot: THREE.Vector3, a: number): void {
@@ -397,8 +401,8 @@ export class XRSystem {
   private locomote(dt: number, world: WalkWorld, active: boolean): number {
     const L = this.left;
     const R = this.right;
-    this.rig.updateMatrixWorld(true);
-    this.camera.getWorldPosition(_head);
+    // everything in the rig parent's frame (the lab, the launch pad, ...)
+    this.localHead(_head);
     const before = { x: _head.x, z: _head.z };
     const p = { x: _head.x, z: _head.z };
     let speed = 0;
@@ -406,13 +410,14 @@ export class XRSystem {
     if (active && !L.captureStick) {
       if (settings.locomotion === 'smooth') {
         // head-relative: forward = where the head looks, flattened
-        const yaw = this.headYaw();
+        _v.set(0, 0, -1).applyQuaternion(this.camera.quaternion).applyAxisAngle(UP, this.rig.rotation.y);
+        const yaw = Math.atan2(-_v.x, -_v.z);
         const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
         const sx = L.stickX, sy = -L.stickY;
         speed = Math.hypot(sx, sy) * 2.2;
         p.x += (fx * sy - fz * sx) * 2.2 * dt;
         p.z += (fz * sy + fx * sx) * 2.2 * dt;
-      } else if (L.connected) {
+      } else if (L.connected && this.rig.parent === this.arc.parent) {
         aim = L.stickY < -0.6;
         if (aim) this.aimTeleport(L, world);
         else if (this.arc.visible && this.tpValid) {
@@ -435,8 +440,7 @@ export class XRSystem {
     if (active && !R.captureStick) {
       if (Math.abs(R.stickX) > 0.7 && this.turnArmed) {
         this.turnArmed = false;
-        this.camera.getWorldPosition(_head);
-        this.rotateAround(_head, -Math.sign(R.stickX) * THREE.MathUtils.degToRad(settings.snapTurn));
+        this.rotateAround(this.localHead(_head), -Math.sign(R.stickX) * THREE.MathUtils.degToRad(settings.snapTurn));
       } else if (Math.abs(R.stickX) < 0.3) this.turnArmed = true;
     }
     return speed;

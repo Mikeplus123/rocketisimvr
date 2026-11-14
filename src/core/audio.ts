@@ -399,6 +399,14 @@ export class AudioSystem {
   }
 
   /** Heavy machinery: hangar doors, the crawler. */
+  /** Soft music swell under the launch cutscene: a slow open chord. */
+  swell(dur = 20): void {
+    for (const [f, d] of [[110, 0], [164.8, 1.5], [220, 3], [329.6, 5], [440, 8]] as const) {
+      this.tone('sine', f, f, dur - d, 0.035, d);
+      this.tone('triangle', f * 1.003, f * 1.003, dur - d, 0.012, d);
+    }
+  }
+
   rumbleShort(dur = 2): void {
     this.burst(120, 0.6, dur, 0.16, 0, 'lowpass');
     this.tone('sawtooth', 48, 42, dur, 0.04);

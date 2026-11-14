@@ -426,8 +426,9 @@ export class Deck {
     xr.rig.position.set(0, 0, 0);
     xr.rig.rotation.set(0, 0, 0);
     xr.extraVignette = 0;
+    // back into the free scene: outside cameras (chase, debrief) place the camera in world space
     const cam = this.fs.camera;
-    xr.useCamera(this.host.labCamera);
+    this.fs.scene.add(xr.rig);
     cam.position.set(0, 0, 0);
     cam.quaternion.identity();
     cam.layers.disable(CABIN_LAYER);

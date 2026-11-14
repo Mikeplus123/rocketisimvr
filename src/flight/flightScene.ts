@@ -161,7 +161,7 @@ export class FlightScene {
     const control = v.structure.control ? v.parts[v.structure.control] : v.list[0];
     this.mountY = control ? control.y : 0;
     this.mountR = control ? control.def.radius : 1;
-    const cap = v.list.find((p) => p.def.id === 'capsule');
+    const cap = v.list.find((p) => (p.def.crew?.seats ?? 0) > 0);
     this.site = buildPadSite(v.length, v.maxR, cap ? { y: cap.y - v.minY - 0.95, r: cap.def.radius * 0.86 } : undefined);
     this.scene.add(this.site.group);
     this.site.group.add(this.air.mesh);

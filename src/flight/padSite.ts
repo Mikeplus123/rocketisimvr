@@ -411,7 +411,7 @@ export function buildPadSite(rocketHeight: number, rocketRadius: number, crew?: 
     setVabDoors: (k) => vabDoors.forEach((d) => (d.position.z = (d.userData.side as number) * (7.6 + k * 15.4))),
     setNight: (k) => {
       floods.forEach((l) => (l.intensity = 14000 * k));
-      fires.visible = k > 0.01;
+      fires.visible = false;
     },
   };
   return site;

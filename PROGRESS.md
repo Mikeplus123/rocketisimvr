@@ -110,6 +110,17 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   glows by itself (no extra lights; `stress` tints it for phase E). `scripts/scenes/deck.mjs`: switches -> guard ->
   ignition -> lift-off at 110 m after 6 s; shot D1.
 
+- [x] **Phase D - launch cutscene + walk.** LAUNCH = a 25 s no-text cutscene in the pad frame (existing pad /
+  crawler / tower models): hangar doors slide open, the crawler at night, floodlights come on one after the other
+  (clunks), a slow pass up the venting rocket, the wide shot with tower and stars; rumble, wind and a soft synth
+  swell (`audio.swell`). Desktop: slow camera moves; VR: five fixed viewpoints (head tracked, no camera motion),
+  every cut is a fade. Hold Space / a trigger 0.8 s to skip. Then the walk (`flight/boarding.ts`, rewritten, also
+  the VR `WalkWorld`; the rig is parented to the pad): 44 m of road with running floor arrows, guide posts and a
+  pulsing marker, elevator cage with a physical UP button, the access arm in the wind, yellow hatch handle, blue
+  seat handle -> seated, hatch thud. The flight camera now rides in the player rig for the whole flight
+  (`rigTo` pad / cabin / scene). `scripts/scenes/walk.mjs` passes every step; shot W1.
+  Deviation: the walk starts on the pad road, not at the hangar doors (the hangar is 900 m away).
+
 ## Testing on a Quest (exact steps)
 1. PC: `npm run build`, then `npx vite preview --host --port 4173` and `cloudflared tunnel --url http://localhost:4173`
    (any HTTPS tunnel; or `npm run dev:vr` + `https://<pc-ip>:5173` on the same Wi-Fi and accept the certificate).

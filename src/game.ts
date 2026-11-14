@@ -409,6 +409,7 @@ export class Game {
         ui: this.ui,
         environment: this.environment,
         debug: this.debug,
+        xr: this.xr,
         hangar: { camera: this.render.camera, setDoors: () => {}, setRollout: () => {} },
         isSandbox: () => true,
         onExit: () => this.leaveFlight(),
@@ -498,7 +499,7 @@ export class Game {
       const f = this.flightMode!;
       const paused = this.mode === 'paused';
       const active = !paused && this.live && !this.vrMenu.open;
-      this.xr.update(dt, this.input, null, active);
+      this.xr.update(dt, this.input, f.walkWorld, active);
       f.update(dt, paused, active);
       this.vrUi(dt, f.fs.scene, f.fs.camera);
       if (f.active) {
