@@ -77,3 +77,26 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   the whole interior is 3 draw calls + 3 per astronaut (`crew/figure.ts`: padded seat with harness / headrest, suited
   figures with idle head turns and a reaching arm). Lab sign "LOOK INSIDE" (or `__game.inside()`) = walk-through
   preview; Tab / X returns. `scripts/scenes/crew.mjs`: 6 rooms, 4 seats, 24 draw calls / 14k tris (shot C1).
+
+## STOPPED HERE (usage limit) – next: Phase 7
+Phases 7-11 are NOT started. Plan worked out for phase 7 (no code yet): new `flight/deck.ts` replacing the old
+story `flight/cockpit.ts` in `FlightMode` (keep its duck-typed surface: begin / end / update / placeCamera /
+countdownGo / ignited / countdownLeft / renderMonitors); pass `story` host + `story = true` from `game.launch` so
+every flight is a cockpit flight; build the cabin with `crew/vbatch.ts` in seat space (camera forward = capsule +Y,
+up = capsule -X), parent `fs.camera` under `xr.rig` inside the cabin root so VR (`xr.sit`) and desktop share it;
+controls as cabin-local pressables / grabbables driven by `Hand`s (yoke -> `sim.input.pitch`, 3-detent lever ->
+`sim.input.throttle`, 5 switches, guarded ignition -> `sim.ignite()`, STAGE -> `sim.stage()`, BOOST, seat release).
+
+## Controls so far
+Desktop: WASD move, mouse look, E grab / let go, click = press, hold R + mouse or wheel = twist, Tab = build menu,
+Esc = pause, F3 = FPS. Flight (old external camera, until phase 7): Shift / Ctrl throttle, A / D tilt, Space stage.
+VR: grip = grab, trigger = press, left stick walk / teleport, right stick snap turn, X = build menu.
+
+## Known issues
+- Nothing was tested on a headset or in the Immersive Web Emulator; VR code paths are untested. Flight is not VR-ready.
+- The renderer still uses a logarithmic depth buffer (needed by the flight scene); costly on Quest.
+- Lab with a big rocket: ~110-117 draw calls, ~240k triangles (part models are detailed; shelf displays are not decimated).
+- No in-VR main / pause menu (DOM only): pick Easy / Hard on the flat page, then Enter VR.
+- `scripts/check.mjs`, `screenshots.mjs`, `flight-*.mjs` still target the removed hangar API. `npm test` was not re-run
+  (sim code untouched; only catalog entries and `deadEngine` were added).
+- Hard-mode zero-thrust engine variant and the crew interior were only checked by script / one screenshot.
