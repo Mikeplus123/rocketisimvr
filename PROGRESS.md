@@ -40,3 +40,14 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   hall with the full-size rocket on a crawler + hangar doors. 3 fixed lights (hemi, static-shadow key, table glow),
   emissive ceiling / hall strips, everything static merged by material. Shot `screenshots/L1-mission-lab.png`:
   100 draw calls with a 3-part rocket (parts are merged in phase 3). Interim: shelves open the old part list.
+- [x] **Phase 3 – building by hand.** `src/lab/missionLab.ts` rewritten around `Hand`s: pedestal button -> part
+  materialises (scan ring) on the shelf; grab (grip / E; laser-grab from a distance in VR), ghost preview + light
+  haptic when the snap target changes, release = attach (clunk + strong haptic), grab an attached part = take it
+  off (its children drop onto the table). VR snaps by proximity (`nearPart`), desktop by the centre-dot ray; both
+  feed the unchanged `findSnap`. Table model + hall rocket are merged by material on every change (parts are
+  picked analytically as cylinders). Wrist menu (`lab/panel.ts`; X on the left controller / Tab): symmetry 1-4x,
+  undo (JSON snapshots), ghost toggle, checklist summary. EASY: attach = done, suggested-rocket ghost on the table.
+  HARD: parts attach LOOSE (amber ring) - hold trigger + twist the wrist (desktop: R + mouse / wheel) for ratchet
+  clicks until locked; fuel hoses from a tank port to each liquid engine port (curve, fuel type checked);
+  `flightTree()` drops unlocked parts and swaps hose-less engines for a zero-thrust variant (`deadEngine`), sim untouched.
+  Scripted test `scripts/scenes/lab.mjs`: 111 draw calls / 237k tris with a 20-part rocket and the wrist menu open.

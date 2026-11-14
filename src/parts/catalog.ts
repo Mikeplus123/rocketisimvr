@@ -255,3 +255,13 @@ export function getDef(id: string): PartDef {
   if (!def) throw new Error(`Unknown part: ${id}`);
   return def;
 }
+
+/** Variant of an engine that cannot fire (Hard mode: no fuel hose plugged in). */
+export function deadEngine(id: string): string {
+  const key = `${id}#dry`;
+  if (!CATALOG[key]) {
+    const def = getDef(id);
+    CATALOG[key] = { ...def, id: key, engine: def.engine ? { ...def.engine, thrustSL: 0, thrustVac: 0 } : undefined };
+  }
+  return key;
+}

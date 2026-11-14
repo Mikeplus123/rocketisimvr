@@ -1,36 +1,38 @@
-// Mission Lab: build a rocket on the table through the real snap path, check the mirror, budget and launch readiness.
+// Mission Lab: build through the hand path (grab -> ghost -> release), pedestal press, lock, undo, budget, launch.
 export default async ({ g, ev, shot, page }) => {
-  await g('start', 'normal');
+  await g('start', 'hard');
   for (let i = 0; i < 40 && (await g('loading')); i++) await page.waitForTimeout(250);
+  await ev(() => { window.__game.game.input.locked = true; });
   await g('step', 0.3);
   const look = (x, z, tx, ty, tz) => g('pose', x, z, Math.atan2(-(tx - x), -(tz - z)), Math.atan2(ty - 1.72, Math.hypot(tx - x, tz - z)));
-  await ev(() => { window.__labDefs = {}; });
-  const ids = ['capsule', 'tank-kero-m', 'engine-hammer'];
-  // parts come from the catalog through the lab (same object as the picker hands over)
-  for (const [i, id] of ids.entries()) {
-    await ev((id) => { const lab = window.__game.lab(); lab.holdById(id); }, id);
+  const press = (a) => ev((a) => window.__game.game.input.pressed.add(a), a);
+  const parts = () => ev(() => Object.keys(window.__game.lab().tree().nodes).length);
+  for (const [i, id] of ['capsule', 'tank-kero-m', 'engine-hammer'].entries()) {
+    await ev((id) => window.__game.lab().holdById(id, window.__game.hand()), id);
     await look(0, 2.2, 0, [0.95, 0.99, 0.975][i], 0.4);
-    await ev(() => { window.__game.game.input.locked = true; });
-    await g('step', 0.1);
+    await g('step', 0.2);
     console.log('  prompt:', await ev(() => window.__game.lab().promptText));
-    await ev(() => window.__game.game.input.pressed.add('primary'));
+    await press('interact');
     await g('step', 0.05);
-    const n = await ev(() => Object.keys(window.__game.lab().tree().nodes).length);
-    console.log('placed', id, '-> parts', n);
+    console.log('placed', id, '-> parts', await parts());
   }
-  const r = await ev(() => {
-    const gm = window.__game.game; const lab = window.__game.lab();
-    const lights = []; lab.scene.traverse((o) => { if (o.isLight) lights.push(o.type + (o.castShadow ? '*' : '')); });
-    const full = lab.scene.getObjectByName('lab-full'), model = lab.scene.getObjectByName('lab-model');
-    return { lights, fullParts: full.children.length, modelParts: model.children.filter((c) => c.userData.uid).length, modelScale: model.scale.x, stats: { mass: gm.stats.totalMass ?? gm.stats.mass, dv: gm.stats.deltaV ?? gm.stats.dv } };
-  });
-  console.log('LAB', JSON.stringify(r));
-  await ev(() => window.__game.lab().holdById(null));
-  await look(3.2, 4.2, -1.5, 1.6, -6);
+  console.log('hard issues', JSON.stringify(await ev(() => window.__game.lab().hardIssues())));
+  // pedestal: look at the first button and click
+  const b = await ev(() => { const p = window.__game.lab().pedestals[0]; return { x: p.button.x, y: p.button.y, z: p.button.z, name: p.def.name }; });
+  await g('pose', b.x + 1.2, b.z, Math.PI / 2, Math.atan2(b.y - 1.72, 1.2));
+  await g('step', 0.1);
+  console.log('  pedestal prompt:', await ev(() => window.__game.lab().promptText));
+  await press('primary');
+  await g('step', 0.6);
+  console.log('loose after press', await ev(() => Object.keys(window.__game.store.state.loose).length), 'credits', await ev(() => window.__game.store.state.credits));
+  console.log('undo', await ev(() => window.__game.lab().undo()), 'parts', await parts());
+  await g('sample', 'orbital');
+  await press('close');
+  await look(2.6, 3.2, -0.6, 1.3, -2);
   await g('step', 0.4);
   await page.waitForTimeout(400);
   console.log('budget', JSON.stringify(await g('fps')));
-  await shot('L1-mission-lab');
+  if (!process.env.NOSHOT) await shot('L1-mission-lab');
   const launched = await ev(() => { const gm = window.__game.game; const ok = gm.launch(true); return { ok, mode: gm.mode }; });
   console.log('LAUNCH from lab', JSON.stringify(launched));
 };

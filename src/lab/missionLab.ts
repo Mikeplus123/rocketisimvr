@@ -1,334 +1,1099 @@
 /**
- * MISSION LAB (sandbox). One compact scene, no story: a design room with a
- * hologram build table, part bins, a mission review screen and a launch console,
- * and a long window into the assembly hall where the full-size rocket stands on
- * the mount. The player builds a 1:20 model on the table with the normal snap
- * rules (findSnap); the full-size rocket mirrors the tree in real time.
+ * MISSION LAB: the compact hangar where the player builds a 1:20 model rocket by hand
+ * on the hologram table. The full-size rocket in the hall mirrors the tree; stats are
+ * real scale. Everything is driven by input-agnostic hands (grab / release / press /
+ * twist), so VR controllers and the desktop centre dot share one code path.
  *
- * Budget (also for Quest later): 3 lights (hemi fill, one static-shadow key,
- * one table glow), emissive panels for the "baked" look, static geometry merged
- * by material, simple standard materials.
+ * EASY: release near a node = attached, fuel connects itself, a ghost of a suggested
+ * rocket can be shown. HARD: twist each part to lock it (unlocked parts fall off at
+ * launch) and plug a fuel hose from a tank to every liquid engine.
  */
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import { store } from '../core/store';
+import { audio } from '../core/audio';
 import { bus } from '../core/events';
-import type { Input } from '../core/input';
+import { store } from '../core/store';
+import { tween, ease } from '../core/tween';
 import type { Surface } from '../core/storyAudio';
+import { scanRing } from '../building/effects';
 import { computeLayout, layoutBounds, type Layout } from '../building/layout';
 import { RocketView } from '../building/rocketView';
-import { attachPart, isEmpty, removeSubtree, setRoot } from '../building/rocketTree';
+import { attachPart, cloneTree, isEmpty, removeSubtree, setRoot, type RocketTree } from '../building/rocketTree';
 import { findSnap, type SnapMemory, type Vec3 } from '../building/snapping';
-import { getDef, PART_LIST } from '../parts/catalog';
+import { deadEngine, getDef, PART_LIST } from '../parts/catalog';
 import { createGhost, createPartModel, setGhostOk } from '../parts/partFactory';
-import type { Category, PartDef } from '../parts/types';
-import { InteractionSystem } from '../player/interaction';
+import { makeHoloMaterial } from '../parts/hologram';
+import type { PartDef } from '../parts/types';
 import type { WalkWorld } from '../player/controller';
 import { LaunchConsole } from '../world/launchConsole';
-import { WallDisplay } from '../ui/wallDisplay';
-import { buildRoom, LAB_SPAWN, MOUNT, ROOM, TABLE } from './room';
+import { mergeStatic } from '../world/merge';
 import { resolveBox, resolveCircle, type BoxCollider } from '../world/colliders';
 import { launchCheck } from '../sim/launchCheck';
 import type { RocketStats } from '../sim/stats';
+import type { Hand } from '../xr/hands';
+import { buildRoom, LAB_SPAWN, MOUNT, ROOM, TABLE, type LabRoom, type Slot } from './room';
+import { Panel } from './panel';
+import { buildRecipe } from './recipes';
 
 /** Model scale on the table. */
 export const LAB_SCALE = 1 / 20;
 export { LAB_SPAWN };
+const S = LAB_SCALE;
+const CAT_ORDER = ['engine', 'tank', 'structure', 'control', 'brain', 'top', 'payload'];
+const LOCK_ANGLE = (Math.PI * 2) / 3;
 
 export interface LabHooks {
   camera: THREE.PerspectiveCamera;
-  input: Input;
+  renderer: THREE.WebGLRenderer;
   environment: THREE.Texture | null;
   launch(): void;
   /** The rocket changed: recompute stats (returns them). */
   changed(): RocketStats;
+  /** Desktop centre-dot label. */
   prompt(text: string): void;
-  requestLock(): void;
-  exitLock(): void;
 }
+
+interface Loose {
+  uid: string;
+  def: PartDef;
+  obj: THREE.Group;
+  vy: number;
+  rest: boolean;
+}
+
+interface Held {
+  loose: Loose;
+  offP: THREE.Vector3;
+  offQ: THREE.Quaternion;
+  ghosts: THREE.Group[];
+  mem: SnapMemory | null;
+  scroll: number;
+  key: string;
+  place: (() => void) | null;
+}
+
+/** Something a hand can press (pedestal button, lever, console...). */
+export interface Pressable {
+  pos: THREE.Vector3;
+  r: number;
+  label(): string;
+  press(hand: Hand): void;
+}
+
+type Hover =
+  | { kind: 'press'; t: number; p: Pressable }
+  | { kind: 'wrist'; t: number; id: string | null }
+  | { kind: 'loose'; t: number; l: Loose }
+  | { kind: 'port'; t: number; uid: string; engine: boolean }
+  | { kind: 'part'; t: number; uid: string; point: THREE.Vector3 };
+
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _q = new THREE.Quaternion();
 
 export class MissionLab implements WalkWorld {
   readonly scene = new THREE.Scene();
-  readonly interaction: InteractionSystem;
+  readonly room: LabRoom;
+  /** Pedestal of every catalog part (shop). */
+  readonly pedestals: Array<{ def: PartDef; slot: Slot; button: THREE.Vector3 }> = [];
+  readonly presses: Pressable[] = [];
+  /** Extra boards that take presses (checklist, guides...): ray-tested like the wrist menu. */
+  symmetry = 1;
+  promptText = '';
+  stats: RocketStats | null = null;
   private model = new THREE.Group();
+  private modelParts = new THREE.Group();
   private full = new THREE.Group();
-  private colliders: BoxCollider[] = [];
-  private key: THREE.DirectionalLight;
-  private wall: WallDisplay;
-  private console: LaunchConsole;
-  private picker: HTMLElement;
-  private ray = new THREE.Raycaster();
-  private held: PartDef | null = null;
-  private ghosts: THREE.Group[] = [];
-  private symmetry = 1;
-  private scroll = 0;
-  private snapMem: SnapMemory | null = null;
+  private mergedGeos: THREE.BufferGeometry[] = [];
   private layout: Layout = {};
-  private tableTop: THREE.Mesh;
-  pickerOpen = false;
+  private colliders: BoxCollider[];
+  private loose = new Map<string, Loose>();
+  private held = new Map<Hand, Held>();
+  private hose = new Map<Hand, string>();
+  private lockAcc = new Map<string, number>();
+  private prevQ = new Map<Hand, THREE.Quaternion>();
+  private flash = new Map<Hand, { text: string; t: number }>();
+  private undoStack: string[] = [];
+  private console: LaunchConsole;
+  private wrist: Panel;
+  private wristOpen = false;
+  private suggestion = new THREE.Group();
+  private rings: THREE.InstancedMesh;
+  private ports: THREE.InstancedMesh;
+  private portList: Array<{ uid: string; engine: boolean; pos: THREE.Vector3 }> = [];
+  private hoseLines: THREE.LineSegments;
+  private buttons: THREE.InstancedMesh;
+  private buttonFlash = new Map<number, number>();
+  /** Called after every rebuild (boards refresh). */
+  onRebuild: (stats: RocketStats) => void = () => {};
+  /** Shop rules (phase 4): may the player take this part? Returns the price paid or null. */
+  pay: (def: PartDef) => number | null = () => 0;
 
   constructor(private h: LabHooks) {
     this.scene.name = 'mission-lab';
-    this.scene.background = new THREE.Color(0x0b0f14);
+    this.scene.background = new THREE.Color(0xcfd8e2);
     this.scene.environment = h.environment;
-    this.scene.environmentIntensity = 0.45;
-    this.interaction = new InteractionSystem(h.camera);
-
-    const room = buildRoom(this.scene);
-    this.key = room.key;
-    this.tableTop = room.tableTop;
+    this.scene.environmentIntensity = 0.5;
+    const room = (this.room = buildRoom(this.scene));
     this.colliders = room.colliders;
-    // interim (phase 2): any shelf opens the full part list
-    for (const [x, z, w, d] of [[ROOM.x0 + 0.3, 1.15, 0.7, 7.9], [ROOM.x1 - 0.3, 1.15, 0.7, 7.9], [0, ROOM.z1 - 0.3, 11.9, 0.7]]) {
-      const hit = new THREE.Mesh(new THREE.BoxGeometry(w, 2, d), new THREE.MeshBasicMaterial({ visible: false }));
-      hit.position.set(x, 1, z);
-      this.scene.add(hit);
-      this.interaction.add({ targets: [hit], range: 3, label: () => '[E] Part shelves - choose a part', onInteract: () => this.openPicker(null, 'ALL PARTS') });
-    }
 
-    // ---- review screen (left wall) and launch console (right of the table)
-    const outer = new THREE.Group();
-    const inner = new THREE.Group();
-    const d = CONFIG.world.wallDisplay;
-    inner.position.set(0, -d.y, CONFIG.world.hangar.halfLength - 0.9);
-    outer.add(inner);
-    this.wall = new WallDisplay(inner as unknown as THREE.Scene);
-    const s = 3.2 / (d.width + 1.8);
-    outer.scale.setScalar(s);
-    outer.position.set(room.checklist.x, room.checklist.y, room.checklist.z);
-    outer.rotation.y = room.checklist.ry;
-    outer.scale.multiplyScalar(0.42);
-    outer.translateZ(0.03);
-    this.scene.add(outer);
     this.console = new LaunchConsole(() => h.launch());
     this.console.group.position.set(room.console.x, 0, room.console.z);
-    this.console.group.rotation.y = 0;
     this.scene.add(this.console.group);
-    this.interaction.add(this.console.interactable);
-    this.colliders.push(box(room.console.x, room.console.z, 1.6, 1.2));
+    this.colliders.push({ minX: room.console.x - 0.8, maxX: room.console.x + 0.8, minZ: room.console.z - 0.6, maxZ: room.console.z + 0.6 });
+    this.presses.push({
+      pos: new THREE.Vector3(room.console.x, 1.14, room.console.z + 0.13),
+      r: 0.2,
+      label: () => this.console.interactable.label().replace('[E]', 'press:'),
+      press: () => h.launch(),
+    });
 
     this.model.name = 'lab-model';
-    this.model.scale.setScalar(LAB_SCALE);
+    this.model.scale.setScalar(S);
+    this.model.add(this.modelParts);
     this.full.name = 'lab-full';
-    this.scene.add(this.model, this.full);
+    this.scene.add(this.model, this.full, this.suggestion);
 
-    this.picker = document.createElement('div');
-    this.picker.className = 'lab-picker hidden';
-    document.getElementById('ui')?.appendChild(this.picker);
-    window.addEventListener('keydown', (e) => {
-      if (this.pickerOpen && (e.code === 'Escape' || e.code === 'KeyE')) this.closePicker(true);
+    // unlocked-part markers, hose ports and hoses (HARD) live in model space
+    this.rings = new THREE.InstancedMesh(new THREE.TorusGeometry(1, 0.06, 6, 24).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb020 }), 64);
+    this.ports = new THREE.InstancedMesh(new THREE.SphereGeometry(0.32, 10, 8), new THREE.MeshBasicMaterial(), 48);
+    this.ports.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(48 * 3), 3);
+    const hg = new THREE.BufferGeometry();
+    hg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(20 * 12 * 2 * 3), 3));
+    this.hoseLines = new THREE.LineSegments(hg, new THREE.LineBasicMaterial({ color: 0xff7a1a }));
+    for (const o of [this.rings, this.ports, this.hoseLines]) {
+      o.frustumCulled = false;
+      this.model.add(o);
+    }
+    this.rings.count = this.ports.count = 0;
+
+    // wrist menu
+    this.wrist = new Panel(0.3, 0.24, 600, 480);
+    this.wrist.mesh.visible = false;
+    this.wrist.mesh.renderOrder = 40;
+    this.scene.add(this.wrist.mesh);
+
+    this.buttons = this.buildPedestals();
+  }
+
+  // ---------------------------------------------------------------- pedestals
+  /** Every catalog part gets a shelf place with a display model and a button. */
+  private buildPedestals(): THREE.InstancedMesh {
+    const slots = this.room.slots;
+    const half = slots.length / 2;
+    const order: Slot[] = [];
+    for (let i = 0; i < half; i++) order.push(slots[i], slots[i + half]);
+    const parts = PART_LIST.filter((p) => !p.id.includes('#')).sort((a, b) => CAT_ORDER.indexOf(a.category) - CAT_ORDER.indexOf(b.category));
+    // one merged group per wall, so shelves behind the player are frustum-culled; no decals (draw calls)
+    const show = new Map<number, THREE.Group>();
+    const buttons = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.04, 0.03, 16), new THREE.MeshBasicMaterial(), parts.length);
+    buttons.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(parts.length * 3), 3);
+    const m = new THREE.Matrix4();
+    parts.forEach((def, i) => {
+      const slot = order[i];
+      if (!slot) return;
+      const fx = Math.sin(slot.ry);
+      const fz = Math.cos(slot.ry);
+      const model = createPartModel(def.id);
+      const k = 0.34 / Math.max(def.height, def.radius * 2, 0.4);
+      model.scale.setScalar(k);
+      model.position.set(slot.x - fx * 0.1, slot.y + (def.height * k) / 2, slot.z - fz * 0.1);
+      model.rotation.y = slot.ry;
+      for (const c of model.children.slice()) if (!c.castShadow) c.removeFromParent();
+      model.traverse((o) => (o.castShadow = false));
+      if (!show.has(slot.ry)) show.set(slot.ry, new THREE.Group());
+      show.get(slot.ry)!.add(model);
+      const button = new THREE.Vector3(slot.x + fx * 0.2 + fz * 0.27, slot.y + 0.015, slot.z + fz * 0.2 - fx * 0.27);
+      buttons.setMatrixAt(i, m.makeTranslation(button.x, button.y, button.z));
+      buttons.setColorAt(i, new THREE.Color(0x1fa86b));
+      const idx = this.pedestals.length;
+      this.pedestals.push({ def, slot, button });
+      this.presses.push({ pos: button, r: 0.09, label: () => this.pedestalLabel(def), press: (hand) => this.take(idx, hand) });
     });
-  }
-
-  // ------------------------------------------------------------------ parts
-  private openPicker(cat: Category | null, title: string): void {
-    const parts = PART_LIST.filter((p) => !cat || p.category === cat);
-    this.picker.innerHTML = '';
-    const head = document.createElement('div');
-    head.className = 'lab-picker-title';
-    head.textContent = title;
-    this.picker.append(head);
-    const grid = document.createElement('div');
-    grid.className = 'lab-picker-grid';
-    for (const p of parts) {
-      const b = document.createElement('button');
-      b.innerHTML = `<b>${p.name}</b><small>${(p.dryMass / 1000).toFixed(2)} t dry  ·  ${p.height.toFixed(1)} m tall  ·  ${(p.radius * 2).toFixed(1)} m wide</small><span>${p.description}</span>`;
-      b.onclick = () => {
-        this.hold(p);
-        this.closePicker(true);
-      };
-      grid.append(b);
+    for (const grp of show.values()) {
+      mergeStatic(grp);
+      this.scene.add(grp);
     }
-    this.picker.append(grid);
-    const close = document.createElement('button');
-    close.className = 'lab-picker-close';
-    close.textContent = 'Close (Esc)';
-    close.onclick = () => this.closePicker(true);
-    this.picker.append(close);
-    this.picker.classList.remove('hidden');
-    this.pickerOpen = true;
-    this.h.exitLock();
+    this.scene.add(buttons);
+    return buttons;
   }
 
-  private closePicker(lock: boolean): void {
-    this.picker.classList.add('hidden');
-    this.pickerOpen = false;
-    if (lock) this.h.requestLock();
-  }
+  /** Label under the centre dot / at the hand (phase 4 adds the price). */
+  pedestalLabel: (def: PartDef) => string = (def) => `${def.name} - press to take`;
 
-  private hold(def: PartDef | null): void {
-    for (const g of this.ghosts) g.removeFromParent();
-    this.ghosts = [];
-    this.held = def;
-    this.snapMem = null;
-  }
-
-  /** Last prompt line (also for tests). */
-  promptText = '';
-  private say(text: string): void {
-    this.promptText = text;
-    this.h.prompt(text);
-  }
-
-  /** Dev / tests: hold a catalog part (null = empty hands); the current tree. */
-  holdById(id: string | null): void {
-    this.hold(id ? getDef(id) : null);
-  }
-
-  tree(): typeof store.state.rocket {
-    return store.state.rocket;
-  }
-
-  private ghost(i: number): THREE.Group {
-    while (this.ghosts.length <= i) {
-      const g = createGhost(this.held!.id);
-      this.model.add(g);
-      this.ghosts.push(g);
+  /** Pedestal button: the part materialises on the shelf in front of its display. */
+  private take(index: number, hand: Hand): void {
+    const { def, slot } = this.pedestals[index];
+    const paid = this.pay(def);
+    if (paid === null) {
+      audio.error();
+      this.buttonFlash.set(index, 0.6);
+      this.say(hand, 'Not enough money');
+      return;
     }
-    return this.ghosts[i];
+    this.snapshot();
+    const uid = this.newItem(def, paid, false);
+    const l = this.addLoose(uid, def);
+    l.obj.position.set(slot.x + Math.sin(slot.ry) * 0.2, slot.y + (def.height * S) / 2, slot.z + Math.cos(slot.ry) * 0.2);
+    this.materialize(l);
+    this.persist(l);
+    audio.buy();
+    hand.thump();
+    bus.emit('credits-changed');
   }
 
-  /** Rebuild the table model and the full-size rocket from the tree. */
-  rebuild(): void {
-    const tree = store.state.rocket;
-    this.layout = computeLayout(tree, getDef);
-    for (const grp of [this.model, this.full]) {
-      for (const c of grp.children.slice()) if (!this.ghosts.includes(c as THREE.Group)) c.removeFromParent();
-    }
-    for (const uid of Object.keys(tree.nodes)) {
-      const pl = this.layout[uid];
-      if (!pl) continue;
-      for (const grp of [this.model, this.full]) {
-        const m = createPartModel(tree.nodes[uid].defId);
-        RocketView.applyPlacement(m, pl);
-        m.userData.uid = uid;
-        if (grp === this.model) m.traverse((o) => (o.castShadow = false));
-        grp.add(m);
-      }
-    }
-    const minY = isEmpty(tree) ? 0 : layoutBounds(tree, this.layout, getDef).minY;
-    this.model.position.set(TABLE.x, TABLE.top - minY * LAB_SCALE, TABLE.z);
-    this.full.position.set(MOUNT.x, MOUNT.top - minY, MOUNT.z);
-    this.key.shadow.needsUpdate = true;
-    const stats = this.h.changed();
-    this.wall.render(stats);
-    this.console.set(launchCheck(stats));
+  /** Hologram build-up: the part scans in from nothing. */
+  private materialize(l: Loose): void {
+    l.obj.scale.setScalar(0.001);
+    scanRing(l.obj, l.def.radius, l.def.height, 0.5);
+    tween(0.4, (k) => l.obj.scale.setScalar(Math.max(0.001, S * k)), { ease: ease.outCubic });
   }
 
-  private newUid(defId: string): string {
+  // ---------------------------------------------------------------- state
+  private newItem(def: PartDef, paid: number, attached: boolean): string {
     const s = store.state;
     const uid = `i${s.nextUid++}`;
-    s.items[uid] = { uid, defId, paid: 0, everAttached: true };
+    s.items[uid] = { uid, defId: def.id, paid, everAttached: attached };
     return uid;
   }
 
-  /** One frame. `active` = pointer locked and playing. */
-  update(dt: number, active: boolean): void {
-    void dt;
-    const input = this.h.input;
-    if (!active) {
-      this.ghosts.forEach((g) => (g.visible = false));
+  private get hard(): boolean {
+    return store.state.difficulty === 'hard';
+  }
+
+  private addLoose(uid: string, def: PartDef): Loose {
+    const obj = createPartModel(def.id);
+    obj.scale.setScalar(S);
+    obj.traverse((o) => (o.castShadow = false));
+    this.scene.add(obj);
+    const l: Loose = { uid, def, obj, vy: 0, rest: true };
+    this.loose.set(uid, l);
+    return l;
+  }
+
+  private removeLoose(l: Loose): void {
+    l.obj.removeFromParent();
+    this.loose.delete(l.uid);
+    delete store.state.loose[l.uid];
+  }
+
+  private persist(l: Loose): void {
+    const p = l.obj.position;
+    store.state.loose[l.uid] = { x: p.x, z: p.z, y: p.y, rotY: 0, pad: -1 };
+  }
+
+  /** Undo point: the whole build state (small JSON). */
+  private snapshot(): void {
+    const s = store.state;
+    this.undoStack.push(JSON.stringify({ rocket: s.rocket, items: s.items, loose: s.loose, credits: s.credits, nextUid: s.nextUid, hoses: s.hoses ?? {} }));
+    if (this.undoStack.length > 30) this.undoStack.shift();
+  }
+
+  undo(): boolean {
+    const raw = this.undoStack.pop();
+    if (!raw) return false;
+    Object.assign(store.state, JSON.parse(raw));
+    this.load(false);
+    bus.emit('credits-changed');
+    return true;
+  }
+
+  /** A new state was installed: rebuild every object from it. */
+  load(clearUndo = true): void {
+    if (clearUndo) this.undoStack = [];
+    for (const [hand, held] of this.held) {
+      held.ghosts.forEach((g) => g.removeFromParent());
+      hand.holding = false;
+    }
+    this.held.clear();
+    for (const hand of this.hose.keys()) hand.holding = false;
+    this.hose.clear();
+    for (const l of [...this.loose.values()]) l.obj.removeFromParent();
+    this.loose.clear();
+    const s = store.state;
+    for (const [uid, ls] of Object.entries(s.loose)) {
+      const item = s.items[uid];
+      if (!item) continue;
+      const l = this.addLoose(uid, getDef(item.defId));
+      l.obj.position.set(ls.x, ls.y ?? 1, ls.z);
+      l.rest = false;
+    }
+    this.setSuggestion();
+    this.rebuild();
+  }
+
+  /** The suggested-rocket ghost for the chosen mission (EASY, toggle on the wrist menu). */
+  setSuggestion(): void {
+    const g = this.suggestion;
+    for (const c of g.children.slice()) {
+      (c as THREE.Mesh).geometry?.dispose();
+      c.removeFromParent();
+    }
+    g.visible = !this.hard && store.state.ghostOn !== false;
+    if (!g.visible) return;
+    let tree: RocketTree;
+    try {
+      tree = buildRecipe('crew');
+    } catch {
       return;
     }
-    this.interaction.update();
-    const it = this.interaction.focus?.interactable;
-    if (it?.onInteract && input.wasPressed('interact')) it.onInteract();
-    if (input.wasPressed('symmetry')) this.symmetry = (this.symmetry % 4) + 1;
-    this.scroll += input.consumeWheel() * (Math.PI / 12);
+    const layout = computeLayout(tree, getDef);
+    const mat = makeHoloMaterial({ color: 0x9fe4ff, opacity: 0.1 });
+    const tmp = new THREE.Group();
+    for (const uid of Object.keys(tree.nodes)) {
+      const m = createPartModel(tree.nodes[uid].defId);
+      RocketView.applyPlacement(m, layout[uid]);
+      m.traverse((o) => {
+        const me = o as THREE.Mesh;
+        if (me.isMesh) me.material = mat;
+      });
+      tmp.add(m);
+    }
+    mergeStatic(tmp);
+    const minY = layoutBounds(tree, layout, getDef).minY;
+    tmp.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.renderOrder = 5) : 0));
+    g.add(tmp);
+    g.scale.setScalar(S);
+    g.position.set(TABLE.x, TABLE.top - minY * S, TABLE.z);
+  }
 
-    // view ray in the model's local frame (= rocket-local, unscaled)
-    const cam = this.h.camera;
-    this.ray.setFromCamera(new THREE.Vector2(0, 0), cam);
-    this.model.updateMatrixWorld(true);
-    const inv = new THREE.Matrix4().copy(this.model.matrixWorld).invert();
-    const o = this.ray.ray.origin.clone().applyMatrix4(inv);
-    const dir = this.ray.ray.direction.clone().transformDirection(inv);
-    // at 1:20 the eye is ~40 model-metres away; the snap rules expect a builder standing near the
-    // rocket (reach 22 m), so the ray starts 8 m before its closest approach to the rocket axis
-    {
-      const t = -(o.x * dir.x + o.z * dir.z) / Math.max(1e-6, dir.x * dir.x + dir.z * dir.z);
-      if (t > 8) o.addScaledVector(dir, t - 8);
-    }
-    const parts = this.model.children.filter((c) => c.userData.uid);
-    const hits = this.ray.intersectObjects(parts, true);
-    const near = hits.length && hits[0].distance < 4 ? hits[0] : null;
-    let hitUid: string | null = null;
-    if (near) {
-      let n: THREE.Object3D | null = near.object;
-      while (n && !n.userData.uid) n = n.parent;
-      hitUid = n?.userData.uid ?? null;
-    }
+  /** Rebuild the table model and the full-size rocket (both merged by material) from the tree. */
+  rebuild(): void {
     const tree = store.state.rocket;
-    const onTable = this.ray.intersectObject(this.tableTop).some((hh) => hh.distance < 4);
-
-    if (!this.held) {
-      if (it) this.say(it.label());
-      else if (hitUid) this.say(`${getDef(tree.nodes[hitUid].defId).name}   [R] remove (and what hangs on it)`);
-      else this.say(onTable || near ? 'Pick a part from a bin [E]' : '');
-      if (hitUid && input.wasPressed('detach')) {
-        for (const n of removeSubtree(tree, hitUid)) delete store.state.items[n.uid];
-        this.rebuild();
+    this.layout = computeLayout(tree, getDef);
+    this.mergedGeos.forEach((g) => g.dispose());
+    this.mergedGeos = [];
+    this.modelParts.clear();
+    this.full.clear();
+    const tmp = new THREE.Group();
+    for (const uid of Object.keys(tree.nodes)) {
+      const pl = this.layout[uid];
+      if (!pl) continue;
+      const m = createPartModel(tree.nodes[uid].defId);
+      RocketView.applyPlacement(m, pl);
+      tmp.add(m);
+    }
+    mergeStatic(tmp);
+    tmp.updateMatrixWorld(true);
+    tmp.traverse((o) => {
+      const me = o as THREE.Mesh;
+      if (!me.isMesh) return;
+      if (me.name.startsWith('merged:')) this.mergedGeos.push(me.geometry);
+      for (const grp of [this.modelParts, this.full]) {
+        if (grp === this.modelParts && !me.castShadow) continue; // no decals on the 1:20 model
+        const c = new THREE.Mesh(me.geometry, me.material);
+        c.matrixAutoUpdate = false;
+        c.matrix.copy(me.matrixWorld);
+        c.castShadow = grp === this.full;
+        c.receiveShadow = grp === this.full;
+        grp.add(c);
       }
-      return;
-    }
+    });
+    const minY = isEmpty(tree) ? 0 : layoutBounds(tree, this.layout, getDef).minY;
+    this.model.position.set(TABLE.x, TABLE.top - minY * S, TABLE.z);
+    this.full.position.set(MOUNT.x, MOUNT.top - minY, MOUNT.z);
+    this.room.key.shadow.needsUpdate = true;
+    this.h.renderer.shadowMap.needsUpdate = true;
+    this.refreshMarks();
+    const stats = (this.stats = this.h.changed());
+    this.console.set(launchCheck(stats));
+    if (this.wristOpen) this.drawWrist();
+    this.onRebuild(stats);
+  }
 
-    // ---- holding a part: preview on the model, LMB places (unlimited copies), R puts it back
-    const def = this.held;
-    if (input.wasPressed('detach')) {
-      this.hold(null);
+  /** Lock rings, hose ports and hoses (HARD). */
+  private refreshMarks(): void {
+    const tree = store.state.rocket;
+    const s = store.state;
+    const m = new THREE.Matrix4();
+    let n = 0;
+    this.portList = [];
+    if (this.hard) {
+      for (const uid of Object.keys(tree.nodes)) {
+        const pl = this.layout[uid];
+        const def = getDef(tree.nodes[uid].defId);
+        if (s.items[uid]?.locked === false && n < 64) {
+          const r = Math.max(def.radius, 0.3) + 0.25;
+          this.rings.setMatrixAt(n++, m.compose(_a.set(pl.x, pl.y, pl.z), _q.identity(), _b.set(r, r, r)));
+        }
+        const liquid = def.engine && def.engine.fuelType !== 'solid';
+        if ((def.tank || liquid) && this.portList.length < 48) {
+          const off = Math.hypot(pl.x, pl.z);
+          const dx = off > 0.1 ? pl.x / off : 1;
+          const dz = off > 0.1 ? pl.z / off : 0;
+          const r = def.radius + 0.2;
+          this.portList.push({ uid, engine: !!liquid, pos: new THREE.Vector3(pl.x + dx * r, pl.y + (liquid ? def.height * 0.25 : 0), pl.z + dz * r) });
+        }
+      }
+    }
+    this.rings.count = n;
+    this.rings.instanceMatrix.needsUpdate = true;
+    const hoses = s.hoses ?? {};
+    this.portList.forEach((p, i) => {
+      this.ports.setMatrixAt(i, m.makeTranslation(p.pos.x, p.pos.y, p.pos.z));
+      const ok = p.engine ? !!hoses[p.uid] : true;
+      this.ports.setColorAt(i, new THREE.Color(p.engine ? (ok ? 0x4be08a : 0xff5040) : 0x4fc3f7));
+    });
+    this.ports.count = this.portList.length;
+    this.ports.instanceMatrix.needsUpdate = true;
+    if (this.ports.instanceColor) this.ports.instanceColor.needsUpdate = true;
+    this.drawHoses();
+  }
+
+  private portOf(uid: string): THREE.Vector3 | null {
+    return this.portList.find((p) => p.uid === uid)?.pos ?? null;
+  }
+
+  private drawHoses(): void {
+    const pos = this.hoseLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let n = 0;
+    const curve = (a: THREE.Vector3, b: THREE.Vector3) => {
+      if (n >= 20 * 24) return;
+      const sag = Math.min(1.2, a.distanceTo(b) * 0.25);
+      let px = a.x, py = a.y, pz = a.z;
+      for (let i = 1; i <= 12; i++) {
+        const t = i / 12;
+        const x = a.x + (b.x - a.x) * t;
+        const y = a.y + (b.y - a.y) * t - Math.sin(t * Math.PI) * sag;
+        const z = a.z + (b.z - a.z) * t;
+        pos.setXYZ(n++, px, py, pz);
+        pos.setXYZ(n++, x, y, z);
+        px = x; py = y; pz = z;
+      }
+    };
+    for (const [eng, tank] of Object.entries(store.state.hoses ?? {})) {
+      const a = this.portOf(tank);
+      const b = this.portOf(eng);
+      if (a && b) curve(a, b);
+    }
+    for (const [hand, tank] of this.hose) {
+      const a = this.portOf(tank);
+      if (a) curve(a, this.toModel(_b.copy(hand.pos)));
+    }
+    pos.needsUpdate = true;
+    this.hoseLines.geometry.setDrawRange(0, n);
+  }
+
+  /** The tree that actually flies: HARD drops unlocked parts and starves hose-less engines. */
+  flightTree(): { tree: RocketTree; fell: number; dry: number } {
+    const s = store.state;
+    const tree = cloneTree(s.rocket);
+    let fell = 0;
+    let dry = 0;
+    if (this.hard) {
+      for (const uid of Object.keys(s.rocket.nodes)) {
+        if (uid !== tree.rootUid && tree.nodes[uid] && s.items[uid]?.locked === false) fell += removeSubtree(tree, uid).length;
+      }
+      for (const n of Object.values(tree.nodes)) {
+        const e = getDef(n.defId).engine;
+        const tank = s.hoses?.[n.uid];
+        if (e && e.fuelType !== 'solid' && (!tank || !tree.nodes[tank])) {
+          n.defId = deadEngine(n.defId);
+          dry++;
+        }
+      }
+    }
+    return { tree, fell, dry };
+  }
+
+  /** HARD problems for the checklist: [unlocked parts, liquid engines without a hose]. */
+  hardIssues(): { unlocked: number; noHose: number } {
+    const s = store.state;
+    if (!this.hard) return { unlocked: 0, noHose: 0 };
+    let unlocked = 0;
+    let noHose = 0;
+    for (const n of Object.values(s.rocket.nodes)) {
+      if (s.items[n.uid]?.locked === false) unlocked++;
+      const e = getDef(n.defId).engine;
+      if (e && e.fuelType !== 'solid' && !s.hoses?.[n.uid]) noHose++;
+    }
+    return { unlocked, noHose };
+  }
+
+  // ---------------------------------------------------------------- geometry helpers
+  private toModel(v: THREE.Vector3): THREE.Vector3 {
+    return v.sub(this.model.position).multiplyScalar(1 / S);
+  }
+
+  private toWorld(v: THREE.Vector3): THREE.Vector3 {
+    return v.multiplyScalar(S).add(this.model.position);
+  }
+
+  /** Ray (model space) against the attached parts (as cylinders). */
+  private rayParts(o: THREE.Vector3, d: THREE.Vector3): { uid: string; point: THREE.Vector3; t: number } | null {
+    const tree = store.state.rocket;
+    let best: { uid: string; t: number } | null = null;
+    for (const uid of Object.keys(tree.nodes)) {
+      const pl = this.layout[uid];
+      if (!pl) continue;
+      const def = getDef(tree.nodes[uid].defId);
+      const r = Math.max(def.radius, 0.3);
+      const y0 = pl.y - def.height / 2;
+      const y1 = pl.y + def.height / 2;
+      const ox = o.x - pl.x;
+      const oz = o.z - pl.z;
+      const a = d.x * d.x + d.z * d.z;
+      let t = Infinity;
+      if (a > 1e-9) {
+        const b = 2 * (ox * d.x + oz * d.z);
+        const disc = b * b - 4 * a * (ox * ox + oz * oz - r * r);
+        if (disc >= 0) {
+          const ts = (-b - Math.sqrt(disc)) / (2 * a);
+          const y = o.y + d.y * ts;
+          if (ts > 0 && y >= y0 && y <= y1) t = ts;
+        }
+      }
+      if (Math.abs(d.y) > 1e-6) {
+        for (const yc of [y0, y1]) {
+          const tc = (yc - o.y) / d.y;
+          const x = ox + d.x * tc;
+          const z = oz + d.z * tc;
+          if (tc > 0 && tc < t && x * x + z * z <= r * r) t = tc;
+        }
+      }
+      if (t < (best?.t ?? Infinity)) best = { uid, t };
+    }
+    return best ? { uid: best.uid, t: best.t, point: o.clone().addScaledVector(d, best.t) } : null;
+  }
+
+  /** Closest attached part to a point (model space). */
+  private nearPart(p: THREE.Vector3): { uid: string; point: THREE.Vector3; dist: number } | null {
+    const tree = store.state.rocket;
+    let best: { uid: string; point: THREE.Vector3; dist: number } | null = null;
+    for (const uid of Object.keys(tree.nodes)) {
+      const pl = this.layout[uid];
+      if (!pl) continue;
+      const def = getDef(tree.nodes[uid].defId);
+      const r = Math.max(def.radius, 0.3);
+      const dx = p.x - pl.x;
+      const dz = p.z - pl.z;
+      const rad = Math.hypot(dx, dz);
+      const k = rad > r ? r / rad : 1;
+      const point = new THREE.Vector3(pl.x + dx * k, THREE.MathUtils.clamp(p.y, pl.y - def.height / 2, pl.y + def.height / 2), pl.z + dz * k);
+      const dist = point.distanceTo(p);
+      if (!best || dist < best.dist) best = { uid, point, dist };
+    }
+    return best;
+  }
+
+  private raySphere(hand: Hand, c: THREE.Vector3, r: number, reach: number): number {
+    // VR: touching counts
+    if (hand.xr && hand.pos.distanceTo(c) < r + 0.04) return 0;
+    _a.copy(c).sub(hand.origin);
+    const t = _a.dot(hand.dir);
+    if (t < 0 || t > reach) return Infinity;
+    return _a.addScaledVector(hand.dir, -t).length() < r ? t : Infinity;
+  }
+
+  /** What an empty hand points at / touches. */
+  private hover(hand: Hand): Hover | null {
+    const reach = hand.xr ? 5 : 3.4;
+    let best: Hover | null = null;
+    const take = (h: Hover) => {
+      if (h.t < (best?.t ?? Infinity)) best = h;
+    };
+    if (this.wristOpen && (!hand.xr || hand.id === 'right')) {
+      const w = this.wrist.hit(hand.origin, hand.dir, reach);
+      if (w) return { kind: 'wrist', t: w.t, id: w.id };
+    }
+    for (const p of this.presses) {
+      const t = this.raySphere(hand, p.pos, p.r, reach);
+      if (t < Infinity) take({ kind: 'press', t, p });
+    }
+    for (const l of this.loose.values()) {
+      const r = Math.max(0.05, Math.max(l.def.height, l.def.radius * 2) * S * 0.55);
+      const t = this.raySphere(hand, l.obj.position, r, reach);
+      if (t < Infinity) take({ kind: 'loose', t, l });
+    }
+    for (const p of this.portList) {
+      const t = this.raySphere(hand, this.toWorld(_b.copy(p.pos)), 0.03, reach);
+      if (t < Infinity) take({ kind: 'port', t: t - 0.02, uid: p.uid, engine: p.engine });
+    }
+    if (!isEmpty(store.state.rocket)) {
+      if (hand.xr) {
+        const near = this.nearPart(this.toModel(_a.copy(hand.pos)));
+        if (near && near.dist < 1.4) take({ kind: 'part', t: 0.001, uid: near.uid, point: near.point });
+      }
+      const o = this.toModel(hand.origin.clone());
+      const hit = this.rayParts(o, hand.dir);
+      if (hit && hit.t * S < reach) take({ kind: 'part', t: hit.t * S, uid: hit.uid, point: hit.point });
+    }
+    return best;
+  }
+
+  // ---------------------------------------------------------------- frame
+  /** One frame. `active` = playing with live input. */
+  update(dt: number, active: boolean, hands: Hand[]): void {
+    this.physics(dt);
+    for (const [i, t] of this.buttonFlash) {
+      const left = t - dt;
+      this.buttons.setColorAt(i, new THREE.Color(left > 0 && Math.sin(left * 40) > 0 ? 0xff3020 : 0x1fa86b));
+      if (left <= 0) this.buttonFlash.delete(i);
+      else this.buttonFlash.set(i, left);
+      this.buttons.instanceColor!.needsUpdate = true;
+    }
+    if (!active) {
+      for (const held of this.held.values()) held.ghosts.forEach((g) => (g.visible = false));
       return;
     }
+    for (const hand of hands) {
+      if (!hand.connected) continue;
+      hand.laser = 0;
+      hand.captureStick = false;
+      let label = '';
+      if (hand.menuDown && (!hand.xr || hand.id === 'left')) this.toggleWrist(hand);
+      const held = this.held.get(hand);
+      if (held) label = this.updateHeld(dt, hand, held);
+      else if (this.hose.has(hand)) label = this.updateHose(hand);
+      else label = this.updateEmpty(hand);
+      const f = this.flash.get(hand);
+      if (f) {
+        f.t -= dt;
+        label = f.text;
+        if (f.t <= 0) this.flash.delete(hand);
+      }
+      hand.label = label;
+      if (!hand.xr) {
+        this.promptText = label;
+        this.h.prompt(label);
+      }
+      const pq = this.prevQ.get(hand) ?? new THREE.Quaternion();
+      this.prevQ.set(hand, pq.copy(hand.quat));
+    }
+    if (this.hose.size) this.drawHoses();
+    this.placeWrist(hands);
+  }
+
+  private say(hand: Hand, text: string): void {
+    this.flash.set(hand, { text, t: 2.2 });
+    bus.emit('toast', { text, kind: 'bad' });
+  }
+
+  /** Wrist roll this frame about the pointing axis (VR), rad. */
+  private roll(hand: Hand): number {
+    const pq = this.prevQ.get(hand);
+    if (!pq || !hand.xr) return 0;
+    _q.copy(pq).invert().premultiply(hand.quat);
+    return 2 * Math.atan2(_a.set(_q.x, _q.y, _q.z).dot(hand.dir), _q.w);
+  }
+
+  private updateEmpty(hand: Hand): string {
+    const hv = this.hover(hand);
+    if (!hv) return '';
+    if (hand.xr && hv.t > 0.05) hand.laser = hv.t;
+    const tree = store.state.rocket;
+    switch (hv.kind) {
+      case 'wrist':
+        if (hand.pressDown && hv.id) this.wristPress(hv.id, hand);
+        return '';
+      case 'press':
+        if (hand.pressDown || (hand.xr && hand.grabDown && hv.t === 0)) hv.p.press(hand);
+        return hv.p.label();
+      case 'loose':
+        if (hand.grabDown) this.grab(hand, hv.l, hv.t > 0.05);
+        return `${hv.l.def.name} - ${hand.xr ? 'grip' : 'E'}: grab`;
+      case 'port': {
+        const def = getDef(tree.nodes[hv.uid].defId);
+        if (hv.engine) return store.state.hoses?.[hv.uid] ? `${def.name}: fuel hose connected` : `${def.name}: needs a fuel hose from a tank`;
+        if (hand.grabDown) {
+          this.hose.set(hand, hv.uid);
+          hand.holding = true;
+          audio.pickup();
+          hand.tick();
+        }
+        return `${def.name} fuel port - ${hand.xr ? 'grip' : 'E'}: pull a hose`;
+      }
+      case 'part': {
+        const def = getDef(tree.nodes[hv.uid].defId);
+        const item = store.state.items[hv.uid];
+        if (this.hard && item?.locked === false) {
+          hand.captureStick = true;
+          const turn = Math.abs(hand.twist) + (hand.xr && hand.press ? Math.abs(this.roll(hand)) : 0);
+          if (turn > 0) {
+            const before = this.lockAcc.get(hv.uid) ?? 0;
+            const now = before + turn;
+            this.lockAcc.set(hv.uid, now);
+            if (Math.floor(now / (Math.PI / 6)) > Math.floor(before / (Math.PI / 6))) {
+              audio.tick(1.2);
+              hand.tick();
+            }
+            if (now >= LOCK_ANGLE) {
+              item.locked = true;
+              this.lockAcc.delete(hv.uid);
+              audio.clunk(0.4);
+              hand.thump();
+              this.rebuild();
+            }
+          }
+          if (hand.grabDown) this.detach(hand, hv.uid);
+          const pct = Math.round((100 * (this.lockAcc.get(hv.uid) ?? 0)) / LOCK_ANGLE);
+          return `${def.name} is LOOSE (${pct}%) - ${hand.xr ? 'hold trigger and twist your wrist' : 'hold R + move mouse, or wheel'} to lock`;
+        }
+        if (hand.grabDown) this.detach(hand, hv.uid);
+        return `${def.name} - ${hand.xr ? 'grip' : 'E'}: take off`;
+      }
+    }
+  }
+
+  private grab(hand: Hand, l: Loose, far: boolean): void {
+    for (const [other, h] of this.held) if (h.loose === l) this.release(other, h, false);
+    const offP = new THREE.Vector3();
+    const offQ = new THREE.Quaternion();
+    if (hand.xr && !far) {
+      _q.copy(hand.quat).invert();
+      offP.copy(l.obj.position).sub(hand.pos).applyQuaternion(_q);
+      offQ.copy(_q).multiply(l.obj.quaternion);
+    } else if (hand.xr) offP.set(0, 0, -0.06);
+    this.held.set(hand, { loose: l, offP, offQ, ghosts: [], mem: null, scroll: 0, key: '', place: null });
+    hand.holding = true;
+    l.rest = true;
+    audio.pickup();
+    hand.tick();
+  }
+
+  /** Grab an attached part: it comes off; whatever hung on it drops onto the table. */
+  private detach(hand: Hand, uid: string): void {
+    this.snapshot();
+    const s = store.state;
+    const removed = removeSubtree(s.rocket, uid);
+    let mine: Loose | null = null;
+    for (const n of removed) {
+      const pl = this.layout[n.uid];
+      const l = this.addLoose(n.uid, getDef(n.defId));
+      this.toWorld(l.obj.position.set(pl.x, pl.y, pl.z));
+      l.rest = false;
+      delete s.items[n.uid].locked;
+      this.persist(l);
+      if (n.uid === uid) mine = l;
+      for (const [eng, tank] of Object.entries(s.hoses ?? {})) if (eng === n.uid || tank === n.uid) delete s.hoses![eng];
+    }
+    audio.release(0.4);
+    this.rebuild();
+    if (mine) this.grab(hand, mine, hand.xr && hand.pos.distanceTo(mine.obj.position) > 0.15);
+  }
+
+  private ghost(held: Held, i: number): THREE.Group {
+    while (held.ghosts.length <= i) {
+      const g = createGhost(held.loose.def.id);
+      this.model.add(g);
+      held.ghosts.push(g);
+    }
+    return held.ghosts[i];
+  }
+
+  private updateHeld(dt: number, hand: Hand, held: Held): string {
+    const l = held.loose;
+    const def = l.def;
+    const obj = l.obj;
+    if (hand.xr) {
+      obj.position.copy(held.offP).applyQuaternion(hand.quat).add(hand.pos);
+      obj.quaternion.copy(hand.quat).multiply(held.offQ);
+    } else {
+      obj.position.lerp(hand.pos, 1 - Math.exp(-dt * 18));
+      obj.quaternion.identity();
+    }
+    if (def.radialAttach) {
+      hand.captureStick = true;
+      held.scroll += hand.twist;
+    }
+    // ---- where would it go?
+    const tree = store.state.rocket;
     let ok = false;
-    let place: (() => void) | null = null;
     let count = 0;
     let reason = '';
+    let key = '';
+    held.place = null;
+    const P = this.toModel(obj.position.clone());
+    let o: THREE.Vector3;
+    let d: THREE.Vector3;
+    let hit: { uid: string; point: THREE.Vector3 } | null = null;
+    let onTable: boolean;
+    if (hand.xr) {
+      const near = this.nearPart(P);
+      if (near && near.dist < 3) hit = near;
+      const rad = Math.hypot(P.x, P.z);
+      d = rad > 0.05 ? new THREE.Vector3(-P.x / rad, 0, -P.z / rad) : new THREE.Vector3(1, 0, 0);
+      o = P.clone().addScaledVector(d, -8);
+      onTable = Math.hypot(obj.position.x - TABLE.x, obj.position.z - TABLE.z) < TABLE.r && obj.position.y < TABLE.top + 0.5;
+    } else {
+      o = this.toModel(hand.origin.clone());
+      d = hand.dir.clone();
+      const t = -(o.x * d.x + o.z * d.z) / Math.max(1e-6, d.x * d.x + d.z * d.z);
+      const rh = this.rayParts(o, d);
+      if (rh && rh.t * S < 4) hit = rh;
+      if (t > 8) o.addScaledVector(d, t - 8);
+      const ty = (TABLE.top - hand.origin.y) / (hand.dir.y || -1e-6);
+      onTable = ty > 0 && ty < 4 && Math.hypot(hand.origin.x + hand.dir.x * ty - TABLE.x, hand.origin.z + hand.dir.z * ty - TABLE.z) < TABLE.r;
+    }
     if (isEmpty(tree)) {
       if (onTable) {
-        const g = this.ghost(0);
-        RocketView.applyPlacement(g, { x: 0, y: def.height / 2, z: 0, rotY: 0, flipped: false });
+        RocketView.applyPlacement(this.ghost(held, 0), { x: 0, y: def.height / 2, z: 0, rotY: 0, flipped: false });
         ok = true;
         count = 1;
-        place = () => setRoot(tree, this.newUid(def.id), def.id);
+        key = 'root';
+        held.place = () => {
+          setRoot(tree, l.uid, def.id);
+          this.finishAttach(hand, held, [l.uid]);
+        };
       }
     } else {
       const res = findSnap({
         tree, layout: this.layout, getDef, held: def,
-        origin: o.toArray() as Vec3, dir: dir.toArray() as Vec3,
-        hit: hitUid && near ? { uid: hitUid, point: near.point.clone().applyMatrix4(inv).toArray() as Vec3 } : null,
-        symmetry: this.symmetry, scrollAngle: this.scroll, prev: this.snapMem,
+        origin: o.toArray() as Vec3, dir: d.toArray() as Vec3,
+        hit: hit ? { uid: hit.uid, point: hit.point.toArray() as Vec3 } : null,
+        symmetry: this.symmetry, scrollAngle: held.scroll, prev: held.mem,
       });
-      if (res && (onTable || near || hits.length)) {
-        this.snapMem = { key: res.key, baseAngle: res.baseAngle, height: res.height };
+      const close = hand.xr ? !!res && P.distanceTo(_a.fromArray(res.marker)) < 4.5 : onTable || !!hit;
+      if (res && close) {
+        held.mem = { key: res.key, baseAngle: res.baseAngle, height: res.height };
         ok = res.ok;
         reason = res.reason ?? '';
+        key = res.key + (res.ok ? '' : '!');
         if (res.ok) {
-          res.targets.forEach((t, i) => RocketView.applyPlacement(this.ghost(i), t.placement));
+          res.targets.forEach((t, i) => RocketView.applyPlacement(this.ghost(held, i), t.placement));
           count = res.targets.length;
-          const sym = res.targets.length > 1 ? `s${store.state.nextUid}` : undefined;
-          place = () => {
-            for (const t of res.targets) attachPart(tree, t.parentUid, this.newUid(def.id), def.id, t.attach, t.flipped, sym);
+          held.place = () => {
+            const uids = [l.uid];
+            for (let i = 1; i < res.targets.length; i++) {
+              const paid = this.pay(def);
+              if (paid === null) {
+                this.say(hand, `Not enough money for ${res.targets.length} copies`);
+                audio.error();
+                return;
+              }
+              uids.push(this.newItem(def, paid, true));
+            }
+            const sym = uids.length > 1 ? `s${store.state.nextUid}` : undefined;
+            res.targets.forEach((t, i) => attachPart(tree, t.parentUid, uids[i], def.id, t.attach, t.flipped, sym));
+            this.finishAttach(hand, held, uids);
           };
         } else if (res.preview) {
-          RocketView.applyPlacement(this.ghost(0), res.preview);
+          RocketView.applyPlacement(this.ghost(held, 0), res.preview);
           count = 1;
         }
       }
     }
-    this.ghosts.forEach((g, i) => {
+    held.ghosts.forEach((g, i) => {
       g.visible = i < count;
       setGhostOk(g, ok);
     });
-    const symTxt = def.category === 'tank' || def.category === 'engine' || def.category === 'control' || def.category === 'structure' ? `   [Q] symmetry x${this.symmetry}   wheel: rotate` : '';
-    this.say(`${def.name}: ${ok ? '[LMB] place' : reason || 'aim at the model on the table'}${symTxt}   [R] put back`);
-    if (ok && place && input.wasPressed('primary')) {
-      place();
-      this.snapMem = null;
-      this.rebuild();
-      bus.emit('toast', { text: `${def.name} added`, kind: 'good' });
+    if (key !== held.key) {
+      held.key = key;
+      if (key) hand.tick();
+    }
+    // ---- release = snap (or drop); desktop may also click
+    if (hand.grabUp || (!hand.xr && hand.pressDown && ok)) {
+      if (ok && held.place) {
+        this.snapshot();
+        held.place();
+      } else this.release(hand, held, true);
+      return '';
+    }
+    const how = hand.xr ? 'let go' : 'E / click';
+    const sym = def.radialAttach ? `   x${this.symmetry} (${hand.xr ? 'stick' : 'wheel'}: turn)` : '';
+    return ok ? `${def.name}: ${how} to attach${sym}` : reason ? `${def.name}: ${reason}` : `${def.name}: bring it to the model on the table`;
+  }
+
+  private finishAttach(hand: Hand, held: Held, uids: string[]): void {
+    const s = store.state;
+    const root = s.rocket.rootUid;
+    for (const uid of uids) {
+      s.items[uid].everAttached = true;
+      if (this.hard && uid !== root) s.items[uid].locked = false;
+      else delete s.items[uid].locked;
+    }
+    held.ghosts.forEach((g) => g.removeFromParent());
+    this.removeLoose(held.loose);
+    this.held.delete(hand);
+    hand.holding = false;
+    audio.clunk(0.5);
+    hand.thump();
+    this.rebuild();
+    bus.emit('credits-changed');
+    bus.emit('rocket-changed');
+  }
+
+  private release(hand: Hand, held: Held, sound: boolean): void {
+    held.ghosts.forEach((g) => g.removeFromParent());
+    this.held.delete(hand);
+    hand.holding = false;
+    const l = held.loose;
+    l.rest = false;
+    l.vy = 0;
+    l.obj.quaternion.identity();
+    if (sound) audio.release(0.2);
+  }
+
+  private updateHose(hand: Hand): string {
+    const tankUid = this.hose.get(hand)!;
+    const tree = store.state.rocket;
+    if (!tree.nodes[tankUid]) {
+      this.hose.delete(hand);
+      hand.holding = false;
+      return '';
+    }
+    let target: string | null = null;
+    for (const p of this.portList) {
+      if (!p.engine) continue;
+      if (this.raySphere(hand, this.toWorld(_b.copy(p.pos)), 0.05, hand.xr ? 0.02 : 3.4) < Infinity) target = p.uid;
+    }
+    if (hand.grabUp) {
+      this.hose.delete(hand);
+      hand.holding = false;
+      if (target) {
+        const tank = getDef(tree.nodes[tankUid].defId).tank!;
+        const eng = getDef(tree.nodes[target].defId);
+        if (tank.fuelType !== eng.engine!.fuelType) {
+          this.say(hand, `Wrong fuel: ${eng.name} burns ${eng.engine!.fuelType}`);
+          audio.error();
+        } else {
+          this.snapshot();
+          (store.state.hoses ??= {})[target] = tankUid;
+          audio.clunk(0.3);
+          hand.thump();
+          this.rebuild();
+        }
+      }
+      this.drawHoses();
+      return '';
+    }
+    return target ? `${hand.xr ? 'Let go' : 'E'}: plug the hose in` : 'Bring the hose to an engine port';
+  }
+
+  /** Loose parts fall onto whatever is below them (floor, table, shelf, refund pad). */
+  private physics(dt: number): void {
+    for (const l of this.loose.values()) {
+      if (l.rest) continue;
+      const p = l.obj.position;
+      const halfH = (l.def.height * S) / 2;
+      p.x = THREE.MathUtils.clamp(p.x, ROOM.x0 + 0.1, ROOM.x1 - 0.1);
+      p.z = THREE.MathUtils.clamp(p.z, ROOM.z0 + 0.3, ROOM.z1 - 0.1);
+      const ground = this.surfaceBelow(p.x, p.z, p.y - halfH) + halfH;
+      l.vy -= 9.8 * dt;
+      p.y += l.vy * dt;
+      if (p.y <= ground) {
+        p.y = ground;
+        l.rest = true;
+        l.vy = 0;
+        audio.drop(0.15);
+        this.persist(l);
+      }
     }
   }
 
-  // ------------------------------------------------------------------ WalkWorld
+  private surfaceBelow(x: number, z: number, baseY: number): number {
+    const y = baseY + 0.06;
+    if (Math.hypot(x - TABLE.x, z - TABLE.z) < TABLE.r + 0.06 && y >= TABLE.top) return TABLE.top;
+    const r = this.room.refund;
+    if (Math.hypot(x - r.x, z - r.z) < 0.78) return 0.08;
+    if (x < ROOM.x0 + 0.6 || x > ROOM.x1 - 0.6 || z > ROOM.z1 - 0.6) {
+      if (y >= 1.5) return 1.5;
+      if (y >= 0.72) return 0.72;
+    }
+    return 0;
+  }
+
+  /** Loose parts standing on the refund pad. */
+  onRefundPad(): Loose[] {
+    const r = this.room.refund;
+    return [...this.loose.values()].filter((l) => l.rest && Math.hypot(l.obj.position.x - r.x, l.obj.position.z - r.z) < 0.8 && l.obj.position.y < 0.6 && ![...this.held.values()].some((h) => h.loose === l));
+  }
+
+  /** Remove a loose part for good (refund); returns its model for the dissolve effect. */
+  takeLoose(l: Loose): THREE.Group {
+    this.loose.delete(l.uid);
+    delete store.state.loose[l.uid];
+    delete store.state.items[l.uid];
+    return l.obj;
+  }
+
+  // ---------------------------------------------------------------- wrist menu
+  private toggleWrist(hand: Hand): void {
+    this.wristOpen = !this.wristOpen;
+    this.wrist.mesh.visible = this.wristOpen;
+    audio.click();
+    if (this.wristOpen) {
+      this.drawWrist();
+      if (!hand.xr) {
+        this.wrist.mesh.scale.setScalar(0.75);
+        this.wrist.mesh.position.copy(hand.origin).addScaledVector(hand.dir, 0.55).addScaledVector(_a.set(0, 1, 0).cross(hand.dir), 0.16);
+        this.wrist.mesh.lookAt(hand.origin);
+      }
+    }
+  }
+
+  private placeWrist(hands: Hand[]): void {
+    const left = hands.find((h) => h.xr && h.id === 'left');
+    if (!this.wristOpen || !left) return;
+    this.wrist.mesh.scale.setScalar(1);
+    this.wrist.mesh.position.copy(left.pos).add(_a.set(0, 0.2, 0));
+    this.wrist.mesh.lookAt(this.h.camera.getWorldPosition(_a));
+  }
+
+  private drawWrist(): void {
+    const st = this.stats;
+    const hi = this.hardIssues();
+    this.wrist.redraw((c, p) => {
+      c.fillStyle = '#0c1620';
+      c.beginPath();
+      c.roundRect(0, 0, 600, 480, 28);
+      c.fill();
+      c.fillStyle = '#7fdcff';
+      c.font = "700 30px 'Segoe UI', sans-serif";
+      c.textAlign = 'left';
+      c.textBaseline = 'alphabetic';
+      c.fillText('BUILD MENU', 28, 46);
+      c.fillStyle = '#9db4c4';
+      c.font = "600 22px 'Segoe UI', sans-serif";
+      c.fillText('COPIES AROUND THE ROCKET', 28, 86);
+      for (let n = 1; n <= 4; n++) p.button(`sym${n}`, 28 + (n - 1) * 138, 98, 126, 66, `${n}x`, this.symmetry === n);
+      p.button('undo', 28, 180, 264, 66, 'UNDO', false, this.undoStack.length ? '#1d6f9c' : '#33414f');
+      if (!this.hard) p.button('ghost', 304, 180, 264, 66, store.state.ghostOn === false ? 'GHOST: OFF' : 'GHOST: ON', store.state.ghostOn !== false);
+      c.textAlign = 'left';
+      c.textBaseline = 'alphabetic';
+      c.font = "600 24px 'Segoe UI', sans-serif";
+      const rows: Array<[string, boolean]> = st && st.partCount
+        ? [
+            [`Range ${(st.totalDeltaV / 1000).toFixed(1)} km/s (orbit needs ${(CONFIG.physics.targets[1].dv / 1000).toFixed(1)})`, st.totalDeltaV >= CONFIG.physics.targets[1].dv],
+            [`Lift-off push ${st.twr.toFixed(2)} x weight`, st.twr >= CONFIG.physics.twrYellow],
+            [st.stable || st.gimbalAssist ? 'Balance: flies straight' : 'Balance: will tumble (add fins low)', st.stable || st.gimbalAssist],
+          ]
+        : [['Put the first part on the table', false]];
+      if (this.hard) rows.push([hi.unlocked ? `${hi.unlocked} part(s) not locked` : 'All parts locked', !hi.unlocked], [hi.noHose ? `${hi.noHose} engine(s) without fuel hose` : 'Fuel hoses connected', !hi.noHose]);
+      rows.forEach(([text, ok], i) => {
+        c.fillStyle = ok ? '#58e08a' : '#ffb347';
+        c.fillText(`${ok ? '✔' : '!'}  ${text}`, 28, 296 + i * 36);
+      });
+    });
+  }
+
+  private wristPress(id: string, hand: Hand): void {
+    audio.click();
+    hand.thump();
+    if (id.startsWith('sym')) this.symmetry = Number(id.slice(3));
+    else if (id === 'undo') {
+      if (!this.undo()) audio.error();
+    } else if (id === 'ghost') {
+      store.state.ghostOn = store.state.ghostOn === false;
+      this.setSuggestion();
+    }
+    this.drawWrist();
+  }
+
+  // ---------------------------------------------------------------- tests / debug
+  /** Debug: put a catalog part into the hand (free). */
+  holdById(id: string, hand: Hand): void {
+    const def = getDef(id);
+    const l = this.addLoose(this.newItem(def, 0, false), def);
+    l.obj.position.copy(hand.pos);
+    this.grab(hand, l, false);
+  }
+
+  tree(): RocketTree {
+    return store.state.rocket;
+  }
+
+  // ---------------------------------------------------------------- WalkWorld
   groundAt(): number {
     return 0;
   }
@@ -337,7 +1102,7 @@ export class MissionLab implements WalkWorld {
     const r = CONFIG.player.radius;
     for (let pass = 0; pass < 2; pass++) {
       for (const c of this.colliders) resolveBox(p, r, c);
-      resolveCircle(p, r, { x: TABLE.x, z: TABLE.z, r: TABLE.r + 0.1 });
+      resolveCircle(p, r, { x: TABLE.x, z: TABLE.z, r: TABLE.r + 0.05 });
     }
     p.x = Math.max(ROOM.x0 + r, Math.min(ROOM.x1 - r, p.x));
     p.z = Math.max(ROOM.z0 + 0.15 + r, Math.min(ROOM.z1 - r, p.z));
@@ -355,9 +1120,3 @@ export class MissionLab implements WalkWorld {
     return 'concrete';
   }
 }
-
-// ---------------------------------------------------------------- helpers
-function box(x: number, z: number, w: number, d: number): BoxCollider {
-  return { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 };
-}
-

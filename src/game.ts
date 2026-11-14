@@ -15,7 +15,7 @@ import { settings } from './core/settings';
 import { newGameState, type GameState } from './core/state';
 import { store } from './core/store';
 import { updateTweens } from './core/tween';
-import { TreeBuilder } from './building/treeBuilder';
+import { buildRecipe, type Recipe } from './lab/recipes';
 import { PART_LIST, getDef } from './parts/catalog';
 import { holoTime } from './parts/hologram';
 import { warmUpParts } from './parts/partFactory';
@@ -106,7 +106,7 @@ export class Game {
     this.render.applyQuality(settings.quality);
     this.bindEvents(canvas);
     store.state = newGameState('normal');
-    this.ensureLab().rebuild();
+    this.ensureLab().load();
     this.menus.showMain();
     this.loop = new Loop((dt, time) => this.tick(dt, time), (fn) => void renderer.setAnimationLoop(fn));
     this.loop.start();
@@ -191,7 +191,7 @@ export class Game {
     store.state = state;
     this.recompute();
     bus.emit('state-loaded');
-    this.enterLab();
+    this.enterLab(true);
   }
 
   startNew(difficulty: Difficulty): void {
@@ -239,7 +239,7 @@ export class Game {
     if (!this.lab) {
       this.lab = new MissionLab({
         camera: this.render.camera,
-        input: this.input,
+        renderer: this.render.renderer,
         environment: this.environment,
         launch: () => this.launch(),
         changed: () => {
@@ -247,16 +247,15 @@ export class Game {
           return this.recompute();
         },
         prompt: (text) => this.hud.setPrompt(text ? { text, tone: 'hover' } : { text: '', tone: 'none' }),
-        requestLock: () => void this.input.requestLock(),
-        exitLock: () => this.input.exitLock(),
       });
     }
     return this.lab;
   }
 
-  private enterLab(): void {
+  private enterLab(reload = false): void {
     const lab = this.ensureLab();
-    lab.rebuild();
+    if (reload) lab.load();
+    else lab.rebuild();
     this.player.sit(null);
     this.player.setPose(LAB_SPAWN.x, LAB_SPAWN.z, LAB_SPAWN.yaw);
     if (this.xr.presenting) this.xr.place(LAB_SPAWN.x, 0, LAB_SPAWN.z, LAB_SPAWN.yaw);
@@ -326,7 +325,12 @@ export class Game {
   /** LAUNCH console: roll the rocket out to the pad (if it is allowed to fly). */
   launch(skipRollout = false): boolean {
     if (this.mode !== 'playing') return false;
-    const check = launchCheck(this.stats);
+    const lab = this.ensureLab();
+    const ft = lab.flightTree();
+    const stats = ft.fell || ft.dry ? computeStats(ft.tree, getDef) : this.stats;
+    if (ft.fell) bus.emit('toast', { text: `${ft.fell} unlocked part(s) fell off on the pad!`, kind: 'bad' });
+    if (ft.dry) bus.emit('toast', { text: `${ft.dry} engine(s) have no fuel hose and will not fire`, kind: 'bad' });
+    const check = launchCheck(stats);
     if (!check.ready) {
       audio.error();
       bus.emit('toast', { text: `Not ready for launch: ${check.blocking[0]}`, kind: 'bad' });
@@ -337,7 +341,7 @@ export class Game {
     this.mode = 'flight';
     this.hud.setVisible(false);
     this.hud.setPrompt({ text: '', tone: 'none' });
-    this.flight.start(store.state.rocket, this.stats, skipRollout);
+    this.flight.start(ft.tree, stats, skipRollout);
     return true;
   }
 
@@ -388,7 +392,7 @@ export class Game {
         this.player.yaw = Math.atan2(-_dir.x, -_dir.z);
       } else if (this.mode === 'menu') this.menuCamera(dt);
       else this.player.update(dt, this.input, lab, active);
-      lab.update(dt, active);
+      lab.update(dt, active, this.xr.hands);
       this.hud.setResumeVisible(this.mode === 'playing' && !this.live);
       this.render.setView(lab.scene, this.render.camera);
       this.render.camera.updateMatrixWorld();
@@ -424,35 +428,17 @@ export class Game {
   }
 
   /** Debug: a ready-made rocket on the table. */
-  sample(kind: 'small' | 'orbital' | 'heavy' = 'orbital'): void {
+  sample(kind: Recipe = 'orbital'): void {
     const s = store.state;
     s.items = {};
-    const b = new TreeBuilder(getDef, (defId) => {
+    s.loose = {};
+    s.hoses = {};
+    s.rocket = buildRecipe(kind, (defId) => {
       const uid = `i${s.nextUid++}`;
       s.items[uid] = { uid, defId, paid: 0, everAttached: true };
       return uid;
     });
-    if (kind === 'heavy') {
-      const e = b.root('engine-spark');
-      b.stackUp(e, ['tank-kero-s', 'tank-kero-s', 'tank-kero-s', 'tank-kero-s', 'computer-basic', 'nose-s']);
-    } else if (kind === 'small') {
-      const e = b.root('engine-spark');
-      const [tank] = b.stackUp(e, ['tank-kero-s', 'computer-basic', 'nose-s']);
-      b.radial(tank, 'fin', 3, -1.1);
-    } else {
-      const e = b.root('engine-hammer');
-      const st = b.stackUp(e, ['tank-kero-m', 'tank-kero-m', 'sep-stack-m', 'engine-frost', 'tank-hydro-m', 'computer-advanced', 'fairing-m']);
-      b.radial(st[0], 'fin', 4, -2.0, Math.PI / 4);
-      const seps = b.radial(st[0], 'sep-radial', 2, 0.6, Math.PI / 2);
-      seps.forEach((sp) => {
-        const [th] = b.radial(sp, 'engine-thumper', 1, 0);
-        b.stack(th, 'nose-s');
-      });
-      b.radial(st[4], 'rcs', 4, 2.4, Math.PI / 4);
-      b.stack(st[6], 'sat-small');
-    }
-    s.rocket = b.tree;
-    this.ensureLab().rebuild();
+    this.ensureLab().load();
   }
 
   private exposeDebug(): void {
@@ -461,8 +447,9 @@ export class Game {
       game: this,
       store,
       start: (d: Difficulty = 'normal') => this.startNew(d),
-      sample: (kind: 'small' | 'orbital' | 'heavy' = 'orbital') => this.sample(kind),
+      sample: (kind: Recipe = 'orbital') => this.sample(kind),
       lab: () => this.lab,
+      hand: () => this.xr.desk,
       loading: () => this.loadingEl.classList.contains('show'),
       launch: (skipRollout = false) => this.launch(skipRollout),
       flight: () => this.flightMode,

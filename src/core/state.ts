@@ -12,6 +12,8 @@ export interface ItemState {
   paid: number;
   /** Was ever attached to a rocket -> lower refund. */
   everAttached: boolean;
+  /** Hard mode: false until the part is twisted tight. Missing = locked. */
+  locked?: boolean;
   /** Story: 0 = perfect .. 1 = wrecked. Missing = undamaged. */
   damage?: number;
   /** Story: false until the player has seen it (Salvage Log). Missing = known. */
@@ -83,8 +85,14 @@ export interface GameState {
   rocket: RocketTree;
   /** Lift height when saved (parts may rest on the deck). The lift loads parked. */
   liftHeight?: number;
-  /** Story mode only. */
+  /** Story mode only (archived). */
   story?: StoryState;
+  /** Hard mode fuel hoses: engine uid -> tank uid. */
+  hoses?: Record<string, string>;
+  /** Chosen mission id. */
+  mission?: string;
+  /** Easy mode: show the suggested-rocket ghost. */
+  ghostOn?: boolean;
 }
 
 export function newStoryState(d: StoryDifficulty): StoryState {

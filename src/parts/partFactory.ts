@@ -52,7 +52,7 @@ const cache = new Map<string, CachedGeo>();
 function geometryFor(def: PartDef): CachedGeo {
   let c = cache.get(def.id);
   if (!c) {
-    const builder = BUILDERS[def.id];
+    const builder = BUILDERS[def.id.split('#')[0]];
     if (!builder) throw new Error(`No mesh builder for part ${def.id}`);
     const built = builder(def);
     c = { main: built.main.merged(), shroud: built.shroud?.merged() };
