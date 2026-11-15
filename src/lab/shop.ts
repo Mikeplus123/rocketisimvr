@@ -190,7 +190,7 @@ export class Shop {
       }
       c.fillStyle = '#1565c0';
       c.font = "italic 500 17px 'Segoe UI', sans-serif";
-      wrapText(c, `NASA: ${def.realWorld}`, 14, CH - 40, CW - 28, 20, 2);
+      wrapText(c, `NASA: ${def.realWorld}`, 14, CH - 62, CW - 28, 20, 3);
       c.strokeStyle = '#c9d1d9';
       c.lineWidth = 4;
       c.strokeRect(2, 2, CW - 4, CH - 4);

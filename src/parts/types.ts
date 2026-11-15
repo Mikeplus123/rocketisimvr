@@ -107,7 +107,7 @@ export interface PartDef {
   /** Relative drag coefficient (1 = plain cylinder end-on). */
   drag: number;
   description: string;
-  /** One-sentence real NASA / industry comparison for the info card. */
+  /** Part heritage: one or two true, kid-friendly sentences of NASA history for the label card (sources: docs/NASA_DATA.md). */
   realWorld: string;
 
   engine?: EngineStats;

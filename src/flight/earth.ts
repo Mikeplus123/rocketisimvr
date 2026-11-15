@@ -98,6 +98,35 @@ const BAKE_SURFACE = /* glsl */ `
   }
 `;
 
+/**
+ * Flight frame -> geographic direction. The launch pad is put at Kennedy Space Center (28.57 N, 80.65 W):
+ * a launch due east from there flies in a plane tilted 28.5 degrees to the equator, which is the plane the
+ * 2-D simulation flies in. (Simplification: the Earth turns about the normal of that plane, not its real pole.)
+ */
+const GEO = /* glsl */ `
+  vec2 geoUv(vec3 d) {
+    float cl = cos(0.4987), sl = sin(0.4987), co = cos(-1.4076), so = sin(-1.4076);
+    vec3 g = d.x * vec3(cl * co, cl * so, sl) + d.y * vec3(-so, co, 0.0) + d.z * vec3(-sl * co, -sl * so, cl);
+    return vec2(atan(g.y, g.x) / 6.2831853 + 0.5, asin(clamp(g.z, -1.0, 1.0)) / 3.14159265 + 0.5);
+  }
+`;
+
+/**
+ * Surface from NASA Blue Marble Next Generation (topography + bathymetry, December 2004; NASA Earth
+ * Observatory / Reto Stockli), public/nasa/earth_day_2k.jpg. rgb = the picture, a = coast height derived
+ * from its colour (water is blue-dominant).
+ */
+const BAKE_SURFACE_NASA = /* glsl */ `
+  varying vec3 vDir;
+  uniform sampler2D uDay;
+  ${GEO}
+  void main() {
+    vec3 t = texture2D(uDay, geoUv(normalize(vDir))).rgb;
+    float water = smoothstep(0.0, 0.06, t.b - max(t.r, t.g) - 0.01);
+    gl_FragColor = vec4(pow(t, vec3(1.6)) * 0.8, 0.5 + (0.5 - water) * 0.24);
+  }
+`;
+
 const BAKE_CLOUDS = /* glsl */ `
   varying vec3 vDir;
   ${NOISE}
@@ -118,6 +147,15 @@ const BAKE_CLOUDS = /* glsl */ `
     gl_FragColor = vec4(c, c, c, 1.0);
   }
 `;
+
+/**
+ * Same clouds (procedural, NOT NASA data) in r / b; g = city lights from NASA Black Marble 2016
+ * (Suomi NPP VIIRS; NASA Earth Observatory), public/nasa/earth_night_2k.jpg.
+ */
+const BAKE_CLOUDS_NASA = BAKE_CLOUDS.replace('varying vec3 vDir;', `varying vec3 vDir;\n  uniform sampler2D uNight;\n${GEO}`).replace(
+  'gl_FragColor = vec4(c, c, c, 1.0);',
+  'float nl = smoothstep(0.14, 0.7, dot(texture2D(uNight, geoUv(d)).rgb, vec3(0.5, 0.4, 0.1)));\n    gl_FragColor = vec4(c, nl, c, 1.0);',
+);
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
@@ -149,6 +187,7 @@ const SKY_FRAG = /* glsl */ `
   uniform float uCity;
   uniform float uCitySweep;
   uniform float uStorm;
+  uniform float uNasa;
   uniform samplerCube uSurface;
   uniform samplerCube uClouds;
   varying vec3 vDir;
@@ -301,6 +340,7 @@ const SKY_FRAG = /* glsl */ `
       // sea: darker with depth, a bright glint under the sun
       float deep = clamp((0.5 - h) * 9.0, 0.0, 1.0);
       vec3 seaCol = mix(vec3(0.02, 0.15, 0.20), vec3(0.006, 0.028, 0.09), pow(deep, 0.6));
+      seaCol = mix(seaCol, base.rgb * 1.3 + vec3(0.002, 0.008, 0.02), uNasa * (1.0 - siteW));
       vec3 hv = normalize(uSun - dir);
       float rough = 0.012 + 0.03 * n4 * w4;
       float spec = pow(max(dot(n, hv), 0.0), 1.0 / rough) * 1.6;
@@ -314,13 +354,18 @@ const SKY_FRAG = /* glsl */ `
       lit += (1.0 - land) * (spec * sunT * 2.2 + fres * vec3(0.2, 0.32, 0.5) * day * 0.3);
       // city lights on the night side
       float lonE = atan(ed.y, ed.x) + 3.14159265;
+      if (day < 0.98 && uNasa > 0.5) {
+        // real city lights: NASA Black Marble, baked into the green channel of the cloud cube
+        float nl = textureCube(uClouds, ed).g;
+        lit += (1.0 - day) * nl * vec3(1.0, 0.8, 0.5) * 1.5 * uCity * (1.0 - siteW);
+      }
       if (day < 0.98 && land > 0.01) {
-        float city = step(0.83, vnoise(pk / 26.0 + 50.0)) * smoothstep(0.55, 0.9, vnoise(pk / 5.0 + 60.0)) * w2;
+        float city = step(0.83, vnoise(pk / 26.0 + 50.0)) * smoothstep(0.55, 0.9, vnoise(pk / 5.0 + 60.0)) * w2 * (1.0 - uNasa);
         // the restart signal: the grid comes back region by region (a sweep in longitude)
         float on = uCity * smoothstep(uCitySweep - 0.06, uCitySweep - 0.12, lonE);
         lit += land * (1.0 - day) * city * vec3(1.0, 0.72, 0.36) * 0.5 * on;
         // from far away cities blur into glowing regions
-        float region = smoothstep(0.5, 0.8, vnoise(pk / 220.0 + 50.0)) * smoothstep(0.35, 0.7, vnoise(pk / 60.0 + 4.0));
+        float region = smoothstep(0.5, 0.8, vnoise(pk / 220.0 + 50.0)) * smoothstep(0.35, 0.7, vnoise(pk / 60.0 + 4.0)) * (1.0 - uNasa);
         lit += land * (1.0 - day) * region * (1.0 - w2) * vec3(1.0, 0.7, 0.32) * 0.35 * on;
         // the storm: scattered fires instead of cities
         if (uStorm > 0.0) {
@@ -424,8 +469,8 @@ const POLAR_VERT = /* glsl */ `
   }
 `;
 
-function bakeCube(renderer: THREE.WebGLRenderer, fragmentShader: string, size: number): THREE.WebGLCubeRenderTarget {
-  const target = new THREE.WebGLCubeRenderTarget(size, {
+function bakeCube(renderer: THREE.WebGLRenderer, fragmentShader: string, size: number, uniforms: Record<string, THREE.IUniform> = {}, into?: THREE.WebGLCubeRenderTarget): THREE.WebGLCubeRenderTarget {
+  const target = into ?? new THREE.WebGLCubeRenderTarget(size, {
     generateMipmaps: true,
     minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
@@ -435,7 +480,7 @@ function bakeCube(renderer: THREE.WebGLRenderer, fragmentShader: string, size: n
   const scene = new THREE.Scene();
   const mesh = new THREE.Mesh(
     new THREE.BoxGeometry(2, 2, 2),
-    new THREE.ShaderMaterial({ vertexShader: BAKE_VERT, fragmentShader, side: THREE.BackSide, depthTest: false, depthWrite: false, toneMapped: false }),
+    new THREE.ShaderMaterial({ uniforms, vertexShader: BAKE_VERT, fragmentShader, side: THREE.BackSide, depthTest: false, depthWrite: false, toneMapped: false }),
   );
   scene.add(mesh);
   const cam = new THREE.CubeCamera(0.1, 10, target);
@@ -467,6 +512,10 @@ export class EarthSky {
     this.uniforms.uCitySweep.value = sweep;
   }
 
+  /** True once the NASA Blue Marble / Black Marble pictures are on the planet. */
+  nasa = false;
+  private polar: HTMLCanvasElement | null = null;
+
   /** Brightness of the sky around the camera, 0 (space / night) .. 1 (day at the ground). */
   skyBrightness = 1;
 
@@ -496,7 +545,28 @@ export class EarthSky {
       uStorm: { value: 0 },
       uSurface: { value: this.surface.texture },
       uClouds: { value: this.clouds.texture },
+      uNasa: { value: 0 },
     };
+    // NASA Blue Marble (day) + Black Marble (night), 2K: re-bake the cubes when they arrive.
+    // Until then (or offline) the procedural planet above is shown.
+    const loader = new THREE.TextureLoader();
+    Promise.all([loader.loadAsync('./nasa/earth_day_2k.jpg'), loader.loadAsync('./nasa/earth_night_2k.jpg')])
+      .then(([day, night]) => {
+        for (const t of [day, night]) {
+          t.colorSpace = THREE.NoColorSpace;
+          t.wrapS = THREE.RepeatWrapping;
+          t.generateMipmaps = false;
+          t.minFilter = THREE.LinearFilter;
+        }
+        bakeCube(renderer, BAKE_SURFACE_NASA, 1024, { uDay: { value: day } }, this.surface);
+        bakeCube(renderer, BAKE_CLOUDS_NASA, 512, { uNight: { value: night } }, this.clouds);
+        day.dispose();
+        night.dispose();
+        this.uniforms.uNasa.value = 1;
+        this.nasa = true;
+        if (this.polar) this.drawPolar(renderer, this.polar);
+      })
+      .catch((err) => console.warn('NASA Earth pictures not loaded: showing the procedural Earth', err));
     this.mesh = new THREE.Mesh(
       new THREE.IcosahedronGeometry(1, 2),
       new THREE.ShaderMaterial({
@@ -577,6 +647,14 @@ export class EarthSky {
    * Picture axes: right = towards the launch pad, up = east at the pad.
    */
   polarImage(renderer: THREE.WebGLRenderer, size = 768): HTMLCanvasElement {
+    const canvas = (this.polar = document.createElement('canvas'));
+    canvas.width = canvas.height = size;
+    this.drawPolar(renderer, canvas);
+    return canvas;
+  }
+
+  private drawPolar(renderer: THREE.WebGLRenderer, canvas: HTMLCanvasElement): void {
+    const size = canvas.width;
     const target = new THREE.WebGLRenderTarget(size, size, { type: THREE.UnsignedByteType, colorSpace: THREE.NoColorSpace, depthBuffer: false });
     const scene = new THREE.Scene();
     const mat = new THREE.ShaderMaterial({
@@ -596,8 +674,6 @@ export class EarthSky {
     renderer.readRenderTargetPixels(target, 0, 0, size, size, px);
     renderer.setRenderTarget(prev);
     renderer.toneMapping = prevTone;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = size;
     const ctx = canvas.getContext('2d')!;
     const img = ctx.createImageData(size, size);
     // WebGL rows run bottom-up
@@ -606,7 +682,6 @@ export class EarthSky {
     target.dispose();
     quad.geometry.dispose();
     mat.dispose();
-    return canvas;
   }
 
   dispose(): void {

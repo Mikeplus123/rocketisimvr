@@ -238,8 +238,8 @@ const GUIDES: Array<{ title: string; draw: Draw }> = [
       };
       bars(128, 1, 0.35);
       bars(384, 0.3, 1);
-      text(c, 'Kerosene engines and boosters: huge push to get off the ground.', 22, 590, 18, INK, 500, 'left', 220);
-      text(c, 'Hydrogen engines: gentle push, but sip fuel. Best in space.', 272, 590, 18, INK, 500, 'left', 220);
+      text(c, 'Kerosene engines and boosters: huge push off the ground, like the F-1s of the Saturn V.', 22, 590, 18, INK, 500, 'left', 220);
+      text(c, 'Hydrogen engines sip fuel. Best in space: NASA\'s RL10 and RS-25.', 272, 590, 18, INK, 500, 'left', 220);
     },
   },
   {
@@ -323,9 +323,9 @@ const GUIDES: Array<{ title: string; draw: Draw }> = [
         text(c, amount, 160, y + 20, 22, col, 700);
         text(c, note, 160, y + 46, 16);
       };
-      item(190, '#ffb74d', 'FOOD', '1.8 kg a day', 'dried, in packets', () => { c.fillStyle = '#fff'; c.fillRect(70, 172, 40, 36); });
-      item(320, '#4fc3f7', 'WATER', '3 kg a day', 'recycled again and again', () => { c.fillStyle = '#fff'; c.beginPath(); c.moveTo(90, 292); c.quadraticCurveTo(120, 340, 90, 346); c.quadraticCurveTo(60, 340, 90, 292); c.fill(); });
-      item(450, '#81c784', 'OXYGEN', '0.8 kg a day', 'air to breathe', () => { text(c, 'O₂', 90, 462, 34, '#fff', 700, 'center'); });
+      item(190, '#ffb74d', 'FOOD', '2.4 kg a day', 'in packets (NASA planning value)', () => { c.fillStyle = '#fff'; c.fillRect(70, 172, 40, 36); });
+      item(320, '#4fc3f7', 'WATER', '2.5 kg a day', 'to drink and to wet the food', () => { c.fillStyle = '#fff'; c.beginPath(); c.moveTo(90, 292); c.quadraticCurveTo(120, 340, 90, 346); c.quadraticCurveTo(60, 340, 90, 292); c.fill(); });
+      item(450, '#81c784', 'OXYGEN', '0.9 kg a day', 'air to breathe', () => { text(c, 'O₂', 90, 462, 34, '#fff', 700, 'center'); });
       text(c, 'Crew x days = crew-days.', 30, 560, 23, '#1f3a5f', 700);
       text(c, '2 astronauts for 3 days need 6 crew-days of supplies. Supplies are heavy, so longer trips need bigger rockets!', 30, 594, 20, INK, 500, 'left', 452);
     },
@@ -366,7 +366,7 @@ const GUIDES: Array<{ title: string; draw: Draw }> = [
       c.arc(430, 520, 46, 0, Math.PI * 2);
       c.fill();
       text(c, 'Small antenna: near Earth.', 30, 630, 21, '#1f3a5f', 700);
-      text(c, 'Big dish: needed far away, at the Moon.', 30, 660, 21, '#1f3a5f', 700);
+      text(c, 'Big dish: for the Moon and beyond.', 30, 660, 21, '#1f3a5f', 700);
     },
   },
 ];
