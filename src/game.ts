@@ -202,11 +202,11 @@ export class Game {
     }
   }
 
-  private openVrMenu(scene: THREE.Object3D, cam: THREE.Camera): void {
+  private openVrMenu(scene: THREE.Object3D, cam: THREE.Camera, page: 'home' | 'settings' = 'home'): void {
     if (this.mode === 'playing' || this.mode === 'flight') this.pause();
     this.vrMenu.inGame = this.mode === 'paused';
     this.vrMenu.inFlight = this.mode === 'paused' && this.pausedFrom === 'flight';
-    this.vrMenu.show(scene, cam);
+    this.vrMenu.show(scene, cam, page);
   }
 
   /** Per frame in the headset: B / Y menu, laser clicks, wrist debug panel (hold X). */
@@ -216,6 +216,8 @@ export class Game {
     if (this.vrMenuPending && cam.position.lengthSq() > 1e-6) {
       this.vrMenuPending = false;
       this.openVrMenu(scene, cam);
+    } else if (this.xr.left.altHold || this.xr.watchTap) {
+      this.openVrMenu(scene, cam, 'settings');
     } else if (hands.some((h) => h.altDown)) {
       if (!this.vrMenu.open) this.openVrMenu(scene, cam);
       else if (this.mode !== 'menu') {

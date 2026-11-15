@@ -92,6 +92,11 @@ export class XRSystem {
   extraVignette = 0;
   /** Always draw both lasers (a menu is open). */
   lasersOn = false;
+  /** Watch on the left wrist: tap it with the other hand = comfort settings. */
+  readonly watch = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.008, 20), new THREE.MeshBasicMaterial({ color: 0x35d0ff, toneMapped: false }));
+  /** Set for one frame when the watch is tapped. */
+  watchTap = false;
+  private watchArmed = true;
   onSessionChange: (presenting: boolean) => void = () => {};
   onSupported: () => void = () => {};
 
@@ -132,6 +137,12 @@ export class XRSystem {
       return { hand, ray, grip, select: false, squeeze: false, laser, label, labelCtx: cv.getContext('2d')!, labelTex: tex, labelText: '' };
     };
     this.sides = { left: mk(this.left), right: mk(this.right) };
+    // grip space: +z runs back along the forearm
+    this.watch.position.set(0, 0.035, 0.1);
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.004, 0.026), new THREE.MeshBasicMaterial({ color: 0x10202c }));
+    strap.position.y = -0.005;
+    this.watch.add(strap);
+    this.sides.left.grip.add(this.watch);
 
     // comfort vignette + fade: one quad glued to the head
     const u = (this.ou = { uFade: { value: 0 }, uVig: { value: 0 } });
@@ -337,6 +348,17 @@ export class XRSystem {
     this.overlay.scale.setScalar(0.6);
     this.rig.updateMatrixWorld(true);
     for (const s of Object.values(this.sides)) this.worldPose(s);
+    this.watchTap = false;
+    if (this.left.connected && this.right.connected) {
+      const d = this.watch.getWorldPosition(_v).distanceTo(this.right.pos);
+      const dr = _v.distanceTo(this.right.origin);
+      const near = Math.min(d, dr);
+      if (near < 0.06 && this.watchArmed) {
+        this.watchArmed = false;
+        this.watchTap = true;
+        this.right.thump();
+      } else if (near > 0.13) this.watchArmed = true;
+    }
   }
 
   /** session.inputSources -> hands (pose in rig space from the XR frame, buttons from the gamepad). */

@@ -9,7 +9,7 @@ export default async ({ g, ev, shot, page }) => {
   const parts = () => ev(() => Object.keys(window.__game.lab().tree().nodes).length);
   for (const [i, id] of ['capsule', 'tank-kero-m', 'engine-hammer'].entries()) {
     await ev((id) => window.__game.lab().holdById(id, window.__game.hand()), id);
-    await look(0, 2.2, 0, [0.95, 0.99, 0.975][i], 0.4);
+    await look(0, 2.2, 0, [0.9, 0.94, 0.925][i], 0.4);
     await g('step', 0.2);
     console.log('  prompt:', await ev(() => window.__game.lab().promptText));
     await press('interact');

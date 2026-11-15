@@ -30,6 +30,8 @@ export class Hand {
   menuHold = false;
   /** VR: B / Y pressed (system menu). */
   altDown = false;
+  /** VR: B / Y held for 0.6 s (comfort settings). */
+  altHold = false;
   /** Set by gameplay while this hand carries something (desktop E then releases). */
   holding = false;
   /** Gameplay wants the thumbstick for twisting (no snap turn / walking on this hand). */
@@ -49,6 +51,8 @@ export class Hand {
   private menuT = 0;
   private menuFired = false;
   private altWas = false;
+  private altT = 0;
+  private altFired = false;
 
   /** Feed raw button states; derives the edges (short press vs. 1 s hold on the menu button). */
   feed(grab: boolean, press: boolean, menu: boolean, alt = false, dt = 0): void {
@@ -56,7 +60,15 @@ export class Hand {
     this.grabUp = !grab && this.grabWas;
     this.pressDown = press && !this.pressWas;
     this.pressUp = !press && this.pressWas;
-    this.altDown = alt && !this.altWas;
+    this.altDown = this.altHold = false;
+    if (alt) {
+      this.altT += dt;
+      if (this.altT >= 0.6 && !this.altFired) this.altFired = this.altHold = true;
+    } else {
+      if (this.altWas && !this.altFired) this.altDown = true;
+      this.altT = 0;
+      this.altFired = false;
+    }
     this.menuDown = this.menuHold = false;
     if (menu) {
       this.menuT += dt;
@@ -77,7 +89,7 @@ export class Hand {
   }
 
   clear(): void {
-    this.grabDown = this.grabUp = this.pressDown = this.pressUp = this.menuDown = this.menuHold = this.altDown = this.press = false;
+    this.grabDown = this.grabUp = this.pressDown = this.pressUp = this.menuDown = this.menuHold = this.altDown = this.altHold = this.press = false;
     this.twist = this.stickX = this.stickY = 0;
   }
 

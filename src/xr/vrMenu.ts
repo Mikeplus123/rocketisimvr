@@ -150,7 +150,7 @@ export class VRMenu {
       c.fillStyle = '#7f97a8';
       c.font = "500 26px 'Segoe UI', sans-serif";
       c.textAlign = 'center';
-      c.fillText('point + trigger   ·   B / Y opens this menu   ·   hold X: debug panel', W / 2, H - 20);
+      c.fillText('point + trigger  ·  B / Y: menu  ·  hold Y or tap your watch: settings  ·  hold X: debug', W / 2, H - 20);
     });
   }
 }

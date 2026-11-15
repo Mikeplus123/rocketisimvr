@@ -121,6 +121,11 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   (`rigTo` pad / cabin / scene). `scripts/scenes/walk.mjs` passes every step; shot W1.
   Deviation: the walk starts on the pad road, not at the hangar doors (the hangar is 900 m away).
 
+## Session 3 (new phase numbers 1-8)
+- [x] **S3 Phase 1 - VR fixes.** Settings in VR: hold Y 0.6 s or tap the cyan watch on the left wrist with the other hand -> floating settings page (movement, snap turn, vignette, seated, recenter; saved); B / Y tap = game menu (now on release). Build table = fixed world object (`TABLE` r 0.6, top 0.9 m; nothing in the code moved or scaled it before either - it was just 2.2 m wide).
+  Turntable rim (grab + move round, `lab.spin`) and lift lever post (`lab.lift`, sinks the model into the table well so the top node comes to hand height); snap: ghost only within 12 cm (`SNAP_R`), magnet pull + ramping haptics, release = click + particle burst + model pulse + strong haptic.
+  `GPU=1 node scripts/xr-build.mjs` (IWER Quest 2): 27 / 27 checks - walk to table, watch / hold-Y settings, 9-part 3-stage build by controller, lever, turntable 60 deg, laser distance grab; 94 draw calls per eye. Shot X2.
+
 ## Testing on a Quest (exact steps)
 1. PC: `npm run build`, then `npx vite preview --host --port 4173` and `cloudflared tunnel --url http://localhost:4173`
    (any HTTPS tunnel; or `npm run dev:vr` + `https://<pc-ip>:5173` on the same Wi-Fi and accept the certificate).

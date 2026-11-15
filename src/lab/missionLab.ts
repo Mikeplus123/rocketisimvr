@@ -47,6 +47,12 @@ const LOCK_ANGLE = (Math.PI * 2) / 3;
 /** Largest side of a shelf preview / of any part while it is carried (m). */
 const PREVIEW_SIZE = 0.3;
 const HELD_SIZE = 0.25;
+/** A held part within this distance (m) of a valid node shows the ghost and is pulled in. */
+const SNAP_R = 0.12;
+/** Lift lever post next to the table: handle travel y0..y1. */
+const LEVER = { x: TABLE.x + 0.8, z: TABLE.z + 0.45, y0: 0.7, y1: 1.2 };
+const LIFT_MAX = 0.45;
+const UP = new THREE.Vector3(0, 1, 0);
 
 const boxCache = new Map<string, THREE.Box3>();
 /** Real bounding box of a part model (unscaled, part-local). */
@@ -91,6 +97,8 @@ interface Held {
   scroll: number;
   key: string;
   place: (() => void) | null;
+  /** Seconds to the next proximity haptic pulse. */
+  hap: number;
 }
 
 /** Something a hand can press (pedestal button, lever, console...). */
@@ -125,6 +133,25 @@ export class MissionLab implements WalkWorld {
   promptText = '';
   stats: RocketStats | null = null;
   private model = new THREE.Group();
+  /** Turntable angle (rad) and model lift (m), both set by hand. */
+  spin = 0;
+  lift = 0;
+  /** Snaps so far (tests). */
+  snaps = 0;
+  /** Proximity haptic pulses sent by the snap magnet and the last strength (tests). */
+  hapPulses = 0;
+  hapLast = 0;
+  private rim = new THREE.Group();
+  private leverHandle: THREE.Mesh;
+  private turning = new Map<Hand, { a: number; acc: number; touch: boolean }>();
+  private lifting = new Map<Hand, { touch: boolean; last: number }>();
+  private burst: THREE.Points;
+  private burstVel = new Float32Array(64 * 3);
+  private burstT = 9;
+  private pulseT = 0;
+  private minY = 0;
+  private modelH = 0;
+  private sugY = TABLE.top;
   private modelParts = new THREE.Group();
   private full = new THREE.Group();
   private mergedGeos: THREE.BufferGeometry[] = [];
@@ -215,6 +242,34 @@ export class MissionLab implements WalkWorld {
       this.model.add(o);
     }
     this.rings.count = this.ports.count = 0;
+
+    // turntable rim: grab it and walk your hand round the table to turn the model
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xa9b6c2, metalness: 0.6, roughness: 0.35 });
+    this.rim.add(new THREE.Mesh(new THREE.TorusGeometry(TABLE.r + 0.06, 0.024, 8, 48).rotateX(Math.PI / 2), rimMat));
+    const knobs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.02, 0.024, 0.05, 10), new THREE.MeshStandardMaterial({ color: 0xffa726, roughness: 0.5 }), 12);
+    for (let i = 0; i < 12; i++) knobs.setMatrixAt(i, new THREE.Matrix4().makeTranslation(Math.sin((i * Math.PI) / 6) * (TABLE.r + 0.06), 0.02, Math.cos((i * Math.PI) / 6) * (TABLE.r + 0.06)));
+    this.rim.add(knobs);
+    this.rim.position.set(TABLE.x, TABLE.top + 0.012, TABLE.z);
+    // lift lever: raises / lowers the model so every node comes to hand height
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, LEVER.y1 + 0.08, 0.07), new THREE.MeshStandardMaterial({ color: 0x33414f, metalness: 0.5, roughness: 0.5 }));
+    post.position.set(LEVER.x, (LEVER.y1 + 0.08) / 2, LEVER.z);
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(0.014, LEVER.y1 - LEVER.y0 + 0.06, 0.075), new THREE.MeshBasicMaterial({ color: 0x35d0ff, toneMapped: false }));
+    slot.position.set(-0.03, (LEVER.y0 + LEVER.y1) / 2 - post.position.y, 0);
+    post.add(slot);
+    this.leverHandle = new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 12), new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.4 }));
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.1, 8).rotateZ(Math.PI / 2), rimMat);
+    stem.position.x = 0.05;
+    this.leverHandle.add(stem);
+    this.leverHandle.position.set(LEVER.x - 0.1, LEVER.y0, LEVER.z);
+    this.scene.add(this.rim, post, this.leverHandle);
+    this.colliders.push({ minX: LEVER.x - 0.05, maxX: LEVER.x + 0.05, minZ: LEVER.z - 0.05, maxZ: LEVER.z + 0.05 });
+    // hologram particle burst for a snap (one draw call, reused)
+    const bg = new THREE.BufferGeometry();
+    bg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(64 * 3), 3));
+    this.burst = new THREE.Points(bg, new THREE.PointsMaterial({ color: 0x9fecff, size: 0.014, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    this.burst.frustumCulled = false;
+    this.burst.visible = false;
+    this.scene.add(this.burst);
 
     // wrist menu
     this.wrist = new Panel(0.3, 0.24, 600, 480);
@@ -419,7 +474,29 @@ export class MissionLab implements WalkWorld {
     tmp.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.renderOrder = 5) : 0));
     g.add(tmp);
     g.scale.setScalar(S);
-    g.position.set(TABLE.x, TABLE.top - minY * S, TABLE.z);
+    this.sugY = TABLE.top - minY * S;
+    this.placeModel();
+  }
+
+  /** Lowest lift: the top of the model stays 0.3 m above the table. */
+  private get liftMin(): number {
+    return Math.min(0, 0.3 - this.modelH * S);
+  }
+
+  /** Lever handle height that gives this lift (tests). */
+  leverY(lift: number): number {
+    return LEVER.y0 + ((lift - this.liftMin) / (LIFT_MAX - this.liftMin)) * (LEVER.y1 - LEVER.y0);
+  }
+
+  /** Model, suggestion ghost, rim and lever handle from spin / lift. The table itself never moves. */
+  private placeModel(): void {
+    this.lift = THREE.MathUtils.clamp(this.lift, this.liftMin, LIFT_MAX);
+    this.model.position.set(TABLE.x, TABLE.top - this.minY * S + this.lift, TABLE.z);
+    this.model.rotation.y = this.spin;
+    this.suggestion.position.set(TABLE.x, this.sugY + this.lift, TABLE.z);
+    this.suggestion.rotation.y = this.spin;
+    this.rim.rotation.y = this.spin;
+    this.leverHandle.position.y = this.leverY(this.lift);
   }
 
   /** Rebuild the table model and the full-size rocket (both merged by material) from the tree. */
@@ -454,8 +531,11 @@ export class MissionLab implements WalkWorld {
         grp.add(c);
       }
     });
-    const minY = isEmpty(tree) ? 0 : layoutBounds(tree, this.layout, getDef).minY;
-    this.model.position.set(TABLE.x, TABLE.top - minY * S, TABLE.z);
+    const bounds = layoutBounds(tree, this.layout, getDef);
+    const minY = isEmpty(tree) ? 0 : bounds.minY;
+    this.minY = minY;
+    this.modelH = isEmpty(tree) ? 0 : bounds.maxY - bounds.minY;
+    this.placeModel();
     this.full.position.set(MOUNT.x, MOUNT.top - minY, MOUNT.z);
     this.room.key.shadow.needsUpdate = true;
     this.h.renderer.shadowMap.needsUpdate = true;
@@ -578,11 +658,11 @@ export class MissionLab implements WalkWorld {
 
   // ---------------------------------------------------------------- geometry helpers
   private toModel(v: THREE.Vector3): THREE.Vector3 {
-    return v.sub(this.model.position).multiplyScalar(1 / S);
+    return v.sub(this.model.position).applyAxisAngle(UP, -this.spin).multiplyScalar(1 / S);
   }
 
   private toWorld(v: THREE.Vector3): THREE.Vector3 {
-    return v.multiplyScalar(S).add(this.model.position);
+    return v.multiplyScalar(S).applyAxisAngle(UP, this.spin).add(this.model.position);
   }
 
   /** Ray (model space) against the attached parts (as cylinders). */
@@ -688,7 +768,7 @@ export class MissionLab implements WalkWorld {
         if (near && near.dist < 1.4) take({ kind: 'part', t: 0.001, uid: near.uid, point: near.point });
       }
       const o = this.toModel(hand.origin.clone());
-      const hit = this.rayParts(o, hand.dir);
+      const hit = this.rayParts(o, hand.dir.clone().applyAxisAngle(UP, -this.spin));
       if (hit && hit.t * S < reach) take({ kind: 'part', t: hit.t * S, uid: hit.uid, point: hit.point });
     }
     return best;
@@ -699,6 +779,19 @@ export class MissionLab implements WalkWorld {
   update(dt: number, active: boolean, hands: Hand[]): void {
     this.physics(dt);
     this.shop.update(dt);
+    if (this.burstT < 0.55) {
+      this.burstT += dt;
+      const pos = this.burst.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const a = pos.array as Float32Array;
+      for (let i = 0; i < a.length; i++) a[i] += this.burstVel[i] * dt;
+      pos.needsUpdate = true;
+      (this.burst.material as THREE.PointsMaterial).opacity = Math.max(0, 1 - this.burstT / 0.55);
+      this.burst.visible = this.burstT < 0.55;
+    }
+    if (this.pulseT > 0) {
+      this.pulseT = Math.max(0, this.pulseT - dt);
+      this.model.scale.setScalar(S * (1 + 0.06 * Math.sin((Math.PI * this.pulseT) / 0.25)));
+    }
     for (const [i, t] of this.buttonFlash) {
       const left = t - dt;
       this.buttons.setColorAt(i, new THREE.Color(left > 0 && Math.sin(left * 40) > 0 ? 0xff3020 : 0x1fa86b));
@@ -717,7 +810,9 @@ export class MissionLab implements WalkWorld {
       let label = '';
       if (hand.menuDown && (!hand.xr || hand.id === 'left')) this.toggleWrist(hand);
       const held = this.held.get(hand);
-      if (held) label = this.updateHeld(dt, hand, held);
+      if (this.turning.has(hand)) label = this.updateTurn(hand);
+      else if (this.lifting.has(hand)) label = this.updateLift(hand);
+      else if (held) label = this.updateHeld(dt, hand, held);
       else if (this.hose.has(hand)) label = this.updateHose(hand);
       else if (this.paperHeld.has(hand)) label = this.updatePaper(hand);
       else label = this.updateEmpty(hand);
@@ -752,8 +847,96 @@ export class MissionLab implements WalkWorld {
     return 2 * Math.atan2(_a.set(_q.x, _q.y, _q.z).dot(hand.dir), _q.w);
   }
 
+  /** Angle of the hand round the table (touching the rim) or of the point its ray hits on the table plane. */
+  private rimAngle(hand: Hand, touch: boolean): { a: number; rad: number; t: number } | null {
+    if (touch) return { a: Math.atan2(hand.pos.x - TABLE.x, hand.pos.z - TABLE.z), rad: Math.hypot(hand.pos.x - TABLE.x, hand.pos.z - TABLE.z), t: 0 };
+    if (Math.abs(hand.dir.y) < 1e-4) return null;
+    const t = (TABLE.top - hand.origin.y) / hand.dir.y;
+    if (t <= 0) return null;
+    const x = hand.origin.x + hand.dir.x * t - TABLE.x;
+    const z = hand.origin.z + hand.dir.z * t - TABLE.z;
+    return { a: Math.atan2(x, z), rad: Math.hypot(x, z), t };
+  }
+
+  /** Turntable rim or lift lever under an empty hand. */
+  private tableCtl(hand: Hand, reach: number): { kind: 'rim' | 'lever'; t: number; touch: boolean } | null {
+    const R = TABLE.r + 0.06;
+    const lt = this.raySphere(hand, this.leverHandle.position, 0.07, reach);
+    if (lt < Infinity) return { kind: 'lever', t: lt, touch: lt === 0 };
+    if (hand.xr) {
+      const ra = this.rimAngle(hand, true)!;
+      if (Math.abs(ra.rad - R) < 0.07 && Math.abs(hand.pos.y - TABLE.top) < 0.09) return { kind: 'rim', t: 0, touch: true };
+    }
+    const ra = this.rimAngle(hand, false);
+    if (ra && ra.t < reach && ra.rad > R - 0.07 && ra.rad < R + 0.07) return { kind: 'rim', t: ra.t, touch: false };
+    return null;
+  }
+
+  private updateTurn(hand: Hand): string {
+    const st = this.turning.get(hand)!;
+    if (hand.grabUp) {
+      this.turning.delete(hand);
+      hand.holding = false;
+      audio.release(0.1);
+      return '';
+    }
+    const ra = this.rimAngle(hand, st.touch);
+    if (ra && ra.rad > 0.08) {
+      let d = ra.a - st.a;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      st.a = ra.a;
+      this.spin += d;
+      st.acc += Math.abs(d);
+      if (st.acc > Math.PI / 12) {
+        st.acc = 0;
+        hand.tick();
+        audio.tick(0.8);
+      }
+      this.placeModel();
+    }
+    if (hand.xr) hand.laser = st.touch ? 0 : ra?.t ?? 0;
+    return `Turntable - move round the table to turn the rocket${hand.xr ? '' : '   E: let go'}`;
+  }
+
+  private updateLift(hand: Hand): string {
+    const st = this.lifting.get(hand)!;
+    if (hand.grabUp) {
+      this.lifting.delete(hand);
+      hand.holding = false;
+      audio.release(0.1);
+      return '';
+    }
+    let y = hand.pos.y;
+    if (!st.touch) {
+      const hd = Math.hypot(LEVER.x - 0.1 - hand.origin.x, LEVER.z - hand.origin.z);
+      y = hand.origin.y + (hand.dir.y / Math.max(0.05, Math.hypot(hand.dir.x, hand.dir.z))) * hd;
+    }
+    const k = THREE.MathUtils.clamp((y - LEVER.y0) / (LEVER.y1 - LEVER.y0), 0, 1);
+    this.lift = this.liftMin + k * (LIFT_MAX - this.liftMin);
+    if (Math.abs(y - st.last) > 0.025) {
+      st.last = y;
+      hand.tick();
+      audio.tick(0.7);
+    }
+    this.placeModel();
+    return `Lift lever - up / down moves the rocket${hand.xr ? '' : '   E: let go'}`;
+  }
+
   private updateEmpty(hand: Hand): string {
     const hv = this.hover(hand);
+    const ctl = this.tableCtl(hand, hand.xr ? 5 : 3.4);
+    if (ctl && (!hv || ctl.t <= hv.t || (ctl.touch && hv.kind === 'part'))) {
+      if (hand.xr && ctl.t > 0.05) hand.laser = ctl.t;
+      if (hand.grabDown) {
+        if (ctl.kind === 'rim') this.turning.set(hand, { a: this.rimAngle(hand, ctl.touch)!.a, acc: 0, touch: ctl.touch });
+        else this.lifting.set(hand, { touch: ctl.touch, last: hand.pos.y });
+        hand.holding = true;
+        audio.pickup();
+        hand.thump();
+      }
+      const how = hand.xr ? 'grip' : 'E';
+      return ctl.kind === 'rim' ? `Turntable - ${how}: grab the rim and turn the rocket` : `Lift lever - ${how}: grab, move up / down`;
+    }
     if (!hv) return '';
     if (hand.xr && hv.t > 0.05) hand.laser = hv.t;
     const tree = store.state.rocket;
@@ -832,7 +1015,7 @@ export class MissionLab implements WalkWorld {
     void far;
     // the part sits just in front of the fist, upright, whatever the wrist does
     if (hand.xr) offP.set(0, 0.02, -0.11);
-    this.held.set(hand, { loose: l, offP, offQ, ghosts: [], mem: null, scroll: 0, key: '', place: null });
+    this.held.set(hand, { loose: l, offP, offQ, ghosts: [], mem: null, scroll: 0, key: '', place: null, hap: 0 });
     hand.holding = true;
     l.rest = true;
     audio.pickup();
@@ -874,8 +1057,12 @@ export class MissionLab implements WalkWorld {
     const def = l.def;
     const obj = l.obj;
     const follow = 1 - Math.exp(-dt * (hand.xr ? 30 : 18));
-    obj.position.lerp(hand.xr ? _b.copy(held.offP).applyQuaternion(hand.quat).add(hand.pos) : hand.pos, follow);
+    // where the hand wants the part (the magnet below may pull the model of it away from this point)
+    const target = hand.xr ? held.offP.clone().applyQuaternion(hand.quat).add(hand.pos) : hand.pos;
+    obj.position.lerp(target, follow);
     obj.quaternion.identity();
+    let pullTo: { x: number; y: number; z: number; rotY: number } | null = null;
+    let nodeDist = Infinity;
     if (def.radialAttach) {
       hand.captureStick = true;
       held.scroll += hand.twist;
@@ -887,7 +1074,7 @@ export class MissionLab implements WalkWorld {
     let reason = '';
     let key = '';
     held.place = null;
-    const P = this.toModel(obj.position.clone());
+    const P = this.toModel(hand.xr ? target.clone() : obj.position.clone());
     let o: THREE.Vector3;
     let d: THREE.Vector3;
     let hit: { uid: string; point: THREE.Vector3 } | null = null;
@@ -898,10 +1085,10 @@ export class MissionLab implements WalkWorld {
       const rad = Math.hypot(P.x, P.z);
       d = rad > 0.05 ? new THREE.Vector3(-P.x / rad, 0, -P.z / rad) : new THREE.Vector3(1, 0, 0);
       o = P.clone().addScaledVector(d, -8);
-      onTable = Math.hypot(obj.position.x - TABLE.x, obj.position.z - TABLE.z) < TABLE.r && obj.position.y < TABLE.top + 0.5;
+      onTable = Math.hypot(target.x - TABLE.x, target.z - TABLE.z) < TABLE.r && target.y < TABLE.top + 0.5 && target.y > TABLE.top - 0.15;
     } else {
       o = this.toModel(hand.origin.clone());
-      d = hand.dir.clone();
+      d = hand.dir.clone().applyAxisAngle(UP, -this.spin);
       const t = -(o.x * d.x + o.z * d.z) / Math.max(1e-6, d.x * d.x + d.z * d.z);
       const rh = this.rayParts(o, d);
       if (rh && rh.t * S < 4) hit = rh;
@@ -915,6 +1102,8 @@ export class MissionLab implements WalkWorld {
         ok = true;
         count = 1;
         key = 'root';
+        pullTo = { x: 0, y: def.height / 2, z: 0, rotY: 0 };
+        nodeDist = P.distanceTo(_a.set(0, def.height / 2, 0));
         held.place = () => {
           setRoot(tree, l.uid, def.id);
           this.finishAttach(hand, held, [l.uid]);
@@ -927,13 +1116,20 @@ export class MissionLab implements WalkWorld {
         hit: hit ? { uid: hit.uid, point: hit.point.toArray() as Vec3 } : null,
         symmetry: this.symmetry, scrollAngle: held.scroll, prev: held.mem,
       });
-      const close = hand.xr ? !!res && P.distanceTo(_a.fromArray(res.marker)) < 4.5 : onTable || !!hit;
+      // VR: the ghost appears within SNAP_R of the node (or of where the part will sit)
+      if (res) {
+        nodeDist = P.distanceTo(_a.fromArray(res.marker));
+        const pl0 = res.ok ? res.targets[0].placement : res.preview;
+        if (pl0) nodeDist = Math.min(nodeDist, P.distanceTo(_a.set(pl0.x, pl0.y, pl0.z)));
+      }
+      const close = hand.xr ? !!res && nodeDist < SNAP_R / S : onTable || !!hit;
       if (res && close) {
         held.mem = { key: res.key, baseAngle: res.baseAngle, height: res.height };
         ok = res.ok;
         reason = res.reason ?? '';
         key = res.key + (res.ok ? '' : '!');
         if (res.ok) {
+          pullTo = res.targets[0].placement;
           res.targets.forEach((t, i) => RocketView.applyPlacement(this.ghost(held, i), t.placement));
           count = res.targets.length;
           held.place = () => {
@@ -968,6 +1164,21 @@ export class MissionLab implements WalkWorld {
       held.key = key;
       if (key) hand.tick();
     }
+    // magnet: the closer to the node, the harder the part is pulled onto the ghost and turned to match,
+    // with haptic pulses that get stronger and faster
+    if (hand.xr && ok && pullTo) {
+      const k = THREE.MathUtils.clamp(1 - (nodeDist * S) / SNAP_R, 0, 1);
+      const pull = k * k * (3 - 2 * k);
+      obj.position.lerp(this.toWorld(_a.set(pullTo.x, pullTo.y, pullTo.z)), 0.2 + 0.75 * pull);
+      obj.rotation.y = this.spin + pullTo.rotY;
+      held.hap -= dt;
+      if (held.hap <= 0) {
+        held.hap = 0.11 - 0.07 * k;
+        this.hapPulses++;
+        this.hapLast = 0.1 + 0.55 * k;
+        hand.pulse(this.hapLast, 25);
+      }
+    }
     // ---- release = snap (or drop); desktop may also click
     if (hand.grabUp || (!hand.xr && hand.pressDown && ok)) {
       if (ok && held.place) {
@@ -993,11 +1204,38 @@ export class MissionLab implements WalkWorld {
     this.removeLoose(held.loose);
     this.held.delete(hand);
     hand.holding = false;
+    audio.click();
     audio.clunk(0.5);
-    hand.thump();
+    hand.pulse(1, 140);
     this.rebuild();
+    this.snapFx(uids);
     bus.emit('credits-changed');
     bus.emit('rocket-changed');
+  }
+
+  /** Snap feedback: hologram particle burst round every new part and a quick pulse of the whole model. */
+  private snapFx(uids: string[]): void {
+    this.snaps++;
+    this.pulseT = 0.25;
+    this.burstT = 0;
+    const pos = this.burst.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < 64; i++) {
+      const uid = uids[i % uids.length];
+      const pl = this.layout[uid];
+      if (!pl) continue;
+      const def = getDef(store.state.rocket.nodes[uid].defId);
+      const a = (i / 64) * Math.PI * 2 * uids.length + Math.random() * 0.3;
+      const r = Math.max(0.6, def.radius);
+      const h = (Math.random() - 0.5) * def.height;
+      this.toWorld(_a.set(pl.x + Math.cos(a) * r, pl.y + h, pl.z + Math.sin(a) * r));
+      pos.setXYZ(i, _a.x, _a.y, _a.z);
+      const c = this.toWorld(_b.set(pl.x, pl.y + h, pl.z));
+      _a.sub(c).normalize().multiplyScalar(0.25 + Math.random() * 0.35);
+      this.burstVel[i * 3] = _a.x;
+      this.burstVel[i * 3 + 1] = _a.y + 0.12;
+      this.burstVel[i * 3 + 2] = _a.z;
+    }
+    pos.needsUpdate = true;
   }
 
   private release(hand: Hand, held: Held, sound: boolean): void {

@@ -9,7 +9,8 @@ import { mergeStatic } from '../world/merge';
 import type { BoxCollider } from '../world/colliders';
 
 export const ROOM = { x0: -7, x1: 7, z0: -5, z1: 6, h: 5 };
-export const TABLE = { x: 0, z: 0.4, r: 1.1, top: 0.95 };
+/** Build table: a fixed world object with real furniture size (1.2 m wide, top at 0.9 m). Never moved or scaled. */
+export const TABLE = { x: 0, z: 0.4, r: 0.6, top: 0.9 };
 /** Assembly hall behind the window (floor lower than the lab). */
 export const HALL = { x0: -32, x1: 32, z0: -78, z1: -5.3, floor: -3, h: 95 };
 export const MOUNT = { x: 0, z: -36, top: -3 + 3.2 };
@@ -113,7 +114,7 @@ export function buildRoom(scene: THREE.Scene): LabRoom {
   for (const z of [-0.75, 2.75]) add(g, new THREE.BoxGeometry(w, 0.25, 0.25), trim, 0, R.h - 0.125, z);
   // floor markings: ring round the table, walkway lines
   const mark = new THREE.MeshBasicMaterial({ color: 0x2a8fc0 });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(1.75, 1.85, 48).rotateX(-Math.PI / 2), mark);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.33, 48).rotateX(-Math.PI / 2), mark);
   ring.position.set(TABLE.x, 0.004, TABLE.z);
   g.add(ring);
 
