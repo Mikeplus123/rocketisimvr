@@ -126,7 +126,7 @@ export const CONFIG = {
       ambient: 290,
     },
     /** Time-warp factors; the sim picks the highest allowed one <= the request. */
-    warpLevels: [1, 2, 4, 10, 50, 100, 1000, 10000, 50000],
+    warpLevels: [1, 2, 4, 10, 50, 100, 1000, 5000, 10000, 50000],
     /** Warp above 1000x only this far from Earth / the Moon (m). */
     farWarpAltitude: 20_000_000,
     /** Seconds between telemetry samples. */

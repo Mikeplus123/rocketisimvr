@@ -3,6 +3,7 @@
  * branch `archive/story-mode` (tag `story-mode-final`).
  */
 import { inputLock } from './core/inputLock';
+import { progress } from './core/progress';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CONFIG, type Difficulty } from './config';
@@ -507,6 +508,10 @@ export class Game {
     }
     this.render.second = null;
     this.render.secondCamera = null;
+    // mission board in the lab: the ticks of this flight; a completed mission unlocks the next
+    const ck = this.flightMode?.cockpit;
+    if (ck) lab.showObjectives(ck.fsm, ck.flags);
+    if (fsm?.state === 'COMPLETE') progress.complete(m.id);
     const report = diagnose(sim, {
       hangar: this.flown?.stats ?? this.stats,
       getDef,

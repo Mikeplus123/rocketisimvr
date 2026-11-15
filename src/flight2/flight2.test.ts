@@ -229,7 +229,7 @@ describe('guidance', () => {
     expect(burnLead(1000, 1e5, 2e4)).toBe(100);
     expect(warpFor(0)).toBe(1);
     expect(warpFor(1)).toBe(5000);
-    expect(warpFor(1, 2)).toBe(50);
+    expect(warpFor(1, 2)).toBe(100);
   });
 });
 

@@ -22,9 +22,9 @@ export interface Mission {
 }
 
 export const MISSIONS: Mission[] = [
-  { id: 'first-orbit', name: 'First Orbit', text: 'Fly one astronaut around the Earth and stay up there.', dv: 9400, crew: 1, days: 1, far: false, powerW: 300, recipe: 'crew' },
+  { id: 'first-orbit', name: 'First Orbit', text: 'Mission 1, about 8 minutes. Build with the guide arrows, roll out, count down and fly to orbit (lowest point above 150 km). Bonus star: the spacewalk.', dv: 9400, crew: 1, days: 1, far: false, powerW: 300, recipe: 'crew' },
   { id: 'station-crew', name: 'Space Station Crew', text: 'Take two astronauts up for a three-day stay in orbit.', dv: 9700, crew: 2, days: 3, far: false, powerW: 600, recipe: 'crew' },
-  { id: 'moon-trip', name: 'Moon Trip', text: 'Stretch goal: two astronauts, eight days, all the way round the Moon.', dv: 12500, crew: 2, days: 8, far: true, powerW: 900, recipe: 'crew', stretch: true },
+  { id: 'moon-trip', name: 'To the Moon', text: 'Mission 2, about 10 minutes (fly First Orbit first). TLI burn in the window, three-day coast, brake into lunar orbit. No landing.', dv: 12500, crew: 2, days: 8, far: true, powerW: 900, recipe: 'crew', stretch: true },
 ];
 
 export function missionOf(state: GameState): Mission {
@@ -93,3 +93,6 @@ export function checklist(state: GameState, st: RocketStats): CheckRow[] {
     left >= state.budget * 0.1 ? `$${Math.round(left).toLocaleString('en-US')} left. Under budget.` : 'Almost all the money is spent. Refund parts you do not need.');
   return rows;
 }
+
+/** Missions that must be completed first. */
+export const REQUIRES: Record<string, string> = { 'moon-trip': 'first-orbit' };

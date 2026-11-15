@@ -29,6 +29,8 @@ import { NASA_OBJECTS } from '../space/nasaObjects';
 import { Dwell } from '../space/spaceMath';
 import { AIM_CONE } from '../interact/aim';
 import { ZeroG } from '../zerog/zerog';
+import { moonPosition } from '../sim/flight/flightSim';
+import { drain, goodFlyby, lunarState, phaseNow, tliPlan, waitForWindow, type Resources } from './moon';
 import { FlightScreen, GlassDisplay, ObjectivesScreen, StripScreen, type HudModel, type MapMarker } from './screens';
 
 const _m = new THREE.Matrix4();
@@ -105,6 +107,23 @@ export class Cockpit {
   private overSent = false;
   private seatWas = false;
   private assist: Assist = ASSIST.easy;
+  // ---- Moon mission
+  /** Crew supplies / power of this rocket (mission layer); null = not counted. */
+  resources: Resources | null = null;
+  private moonT = 0;
+  private mapNote = '';
+  private moonPath: number[] | null = null;
+  private warpStopIn = Infinity;
+  private windowIn = Infinity;
+  private lastSimT = 0;
+  private transferT0 = 0;
+  private tMin = Infinity;
+  private minDist = Infinity;
+  /** Mid-course correction: +1 = burn prograde, -1 = retrograde, 0 = none needed. */
+  private corrDir = 0;
+  private corrT = 0;
+  private corrOff: number | null = null;
+  private corrBurn = 0;
 
   constructor(private fs: FlightScene, private host: DeckHost) {
     this.model = buildCockpit();
@@ -178,7 +197,7 @@ export class Cockpit {
     if (sim.stage()) {
       audio.event('staging');
       this.sepT = 5;
-      this.flags.stageDropped = true;
+      if (this.fsm.reached('TLI')) this.flags.stageDropped = true;
       for (const h of this.host.hands()) h.pulse(1, 150);
     }
   }
@@ -213,6 +232,14 @@ export class Cockpit {
     this.moonCaptured = this.reachesMoon = false;
     this.extraMarkers = [];
     this.actions = {};
+    this.moon = null;
+    this.moonPath = null;
+    this.mapNote = '';
+    this.warpStopIn = this.windowIn = Infinity;
+    this.moonT = this.corrDir = this.corrT = this.corrBurn = 0;
+    this.corrOff = null;
+    this.tMin = this.minDist = Infinity;
+    this.lastSimT = sim.time;
     const m = this.model;
     m.sw.forEach((s) => s.set(false, undefined, true));
     for (const g of [m.guardIgnition, m.guardStage]) {
@@ -353,6 +380,7 @@ export class Cockpit {
     // disturbances: gusts scale with dynamic pressure (the rocket's own balance is in the sim's aerodynamics)
     sim.disturb = sim.q > 200 ? gustAccel(sim.q, sim.met, A, this.seed) : 0;
 
+    if (this.goal === 'moon') this.moonStep(dt, sim);
     this.fsm.update(this.snapshot(sim), this.actions, dt);
     this.actions = {};
     this.afterState();
@@ -393,6 +421,8 @@ export class Cockpit {
       // never warp past the burn
       while (warp > 1 && toApo - lead - 8 < warp * 0.6) warp = WARPS[Math.max(0, WARPS.indexOf(warp) - 1)];
     }
+    // never warp past the TLI window or the braking burn
+    while (warp > 1 && this.warpStopIn < warp * 0.8) warp = WARPS[Math.max(0, WARPS.indexOf(warp) - 1)];
     this.warp = this.unseated ? 1 : warp;
 
     // ---- orbit: seat release goes live
@@ -409,6 +439,100 @@ export class Cockpit {
       if (this.goal === 'orbit' && this.fsm.reached('CABIN') && !this.unseated) this.actions.endMission = true;
       // nobody pulled it: the orbit mission ends by itself after a look out of the window
       if (this.goal === 'orbit' && this.orbitT > 60) this.actions.endMission = true;
+    }
+  }
+
+  /** To the Moon: TLI window, path to the Moon, coast resources, mid-course correction, braking, capture. */
+  private moonStep(dt: number, sim: FlightSim): void {
+    const M = CONFIG.flight.moon;
+    const E = CONFIG.flight.earth;
+    const st = this.fsm.state;
+    const [mx, my] = moonPosition(sim.time);
+    this.moon = { x: mx, y: my, r: M.radius };
+    const simDt = sim.time - this.lastSimT;
+    this.lastSimT = sim.time;
+    this.warpStopIn = Infinity;
+    this.moonT -= dt;
+    const refresh = this.moonT <= 0;
+    if (refresh) this.moonT = st === 'TLI' ? 0.3 : 1;
+    if (st === 'ORBIT' || st === 'CABIN' || st === 'EVA') {
+      if (!refresh) {
+        this.warpStopIn = this.windowIn - 30;
+        return;
+      }
+      const r0 = Math.hypot(sim.x, sim.y);
+      const plan = tliPlan(r0, M.distance, M.period, E.mu);
+      const wShip = sim.orbitalSpeed / r0;
+      const wait = waitForWindow(phaseNow(sim.x, sim.y, mx, my), plan.phase, wShip, (2 * Math.PI) / M.period);
+      const lap = (2 * Math.PI) / (wShip - (2 * Math.PI) / M.period);
+      const a = Math.atan2(sim.y, sim.x) + wShip * wait;
+      this.extraMarkers = [{ x: Math.cos(a) * r0, y: Math.sin(a) * r0, label: 'TLI WINDOW', color: '#ffd24a' }];
+      const open = wait < 45 || wait > lap - 25;
+      this.mapNote = open ? `TLI WINDOW OPEN: burn prograde, about ${Math.round(plan.dv)} m/s` : `TLI WINDOW in ${Math.floor(wait / 60)}:${String(Math.floor(wait % 60)).padStart(2, '0')}`;
+      this.moonPath = null;
+      this.windowIn = open ? 0 : wait;
+      this.warpStopIn = this.windowIn - 30;
+      if (st === 'ORBIT' && open) this.director.say('tli');
+      return;
+    }
+    if (st !== 'TLI' && st !== 'TRANSFER') return;
+    if (refresh) {
+      const pred = sim.predictMoon(6);
+      this.minDist = pred.minDist;
+      this.tMin = pred.tMin;
+      this.reachesMoon = pred.minDist < 4e7;
+      this.moonPath = pred.path.flat();
+      this.extraMarkers = this.reachesMoon ? [{ x: pred.moonAt[0], y: pred.moonAt[1], label: 'BRAKE HERE', color: '#ff8a4a' }] : [];
+      this.mapNote = `CLOSEST TO MOON ${Math.round((pred.minDist - M.radius) / 1000).toLocaleString('en-US')} km${st === 'TLI' && this.reachesMoon ? ': cut the engine' : ''}`;
+    }
+    if (st !== 'TRANSFER') {
+      this.transferT0 = sim.time;
+      return;
+    }
+    // ---- coast: supplies and battery count down
+    if (this.resources) {
+      const d = drain(this.supplies, this.battery, simDt, this.resources, this.fs.frame.sunlight);
+      this.supplies = d.supplies;
+      this.battery = d.battery;
+    }
+    if (!sim.vehicle.hasNextStage) this.flags.stageDropped = true;
+    const [m2x, m2y] = moonPosition(sim.time + 1);
+    const ls = lunarState(sim.x, sim.y, sim.vx, sim.vy, mx, my, m2x - mx, m2y - my, M.mu, M.radius);
+    this.moonCaptured = ls.captured;
+    if (sim.moonDistance < M.radius + 500) this.fsm.fail('crashed');
+    const toGo = this.tMin - sim.time;
+    // ---- one mid-course correction, half way
+    const half = sim.time > this.transferT0 + 0.4 * (this.tMin - this.transferT0);
+    if (half && !this.flags.corrected && toGo > 3000) {
+      if (goodFlyby(this.minDist, M.radius)) {
+        this.flags.corrected = true;
+        this.corrDir = 0;
+      } else {
+        this.director.say('correction');
+        this.warpStopIn = 0;
+        this.corrT -= dt;
+        if (this.corrT <= 0) {
+          // which way helps? Try 1 m/s prograde, then put the state back
+          this.corrT = 3;
+          const v = Math.hypot(sim.vx, sim.vy);
+          const ox = sim.vx;
+          const oy = sim.vy;
+          sim.vx += sim.vx / v;
+          sim.vy += sim.vy / v;
+          const pro = sim.predictMoon(6).minDist;
+          sim.vx = ox;
+          sim.vy = oy;
+          const goal = M.radius + 3_000_000;
+          this.corrDir = Math.abs(pro - goal) < Math.abs(this.minDist - goal) ? 1 : -1;
+        }
+      }
+    } else if (this.flags.corrected) this.corrDir = 0;
+    // ---- braking burn at the closest approach
+    if (this.flags.corrected || !half) this.warpStopIn = Math.min(this.warpStopIn, toGo - 240);
+    if (toGo < 420 || ls.captured) {
+      this.corrDir = 0;
+      if (!ls.captured) this.director.say('brake');
+      this.warpStopIn = 0;
     }
   }
 
@@ -541,7 +665,25 @@ export class Cockpit {
     m.lights.hemi.color.setRGB(0.9 + 0.1 * s, 0.93 - 0.45 * s, 1 - 0.75 * s);
     // corridor rings outside the window: gold when on track
     const powered = this.fsm.state === 'ASCENT' && sim.thrust > 0 && sim.alt > 250 && sim.alt < 60_000 && !this.unseated;
-    m.rings.visible = powered;
+    m.rings.visible = powered || this.corrOff !== null;
+    if (!powered && this.corrOff !== null) {
+      const on = Math.abs(this.corrOff) < 8;
+      if (on && sim.thrust > 0) this.corrBurn += _dt;
+      // a short burn through the ring is the correction
+      if (this.corrBurn > 0.6) {
+        this.flags.corrected = true;
+        this.corrBurn = 0;
+      }
+      for (let i = 0; i < 6; i++) {
+        const d = 22;
+        const k = i === 0 ? 2.2 : 0;
+        _m.makeScale(k, k, k).setPosition(0, Math.tan(THREE.MathUtils.degToRad(THREE.MathUtils.clamp(this.corrOff, -60, 60))) * d, -d);
+        m.rings.setMatrixAt(i, _m);
+        m.rings.setColorAt(i, _col.set(on ? 0xffc83a : 0x6fd0ff));
+      }
+      m.rings.instanceMatrix.needsUpdate = true;
+      m.rings.instanceColor!.needsUpdate = true;
+    }
     if (powered) {
       const on = Math.abs(sim.pitchDeg - targetPitch(sim.alt)) <= this.assist.zone;
       const step = Math.max(500, sim.alt * 0.22);
@@ -579,8 +721,8 @@ export class Cockpit {
       state: st, met: sim.met, count: sim.liftedOff ? null : this.countdown.t, hold: this.countdown.holding && !sim.liftedOff,
       alt: sim.alt, speed: sim.alt > 40_000 ? sim.orbitalSpeed : sim.surfaceSpeed, g: sim.gForce, stress: sim.stress / this.assist.stressLimit,
       throttle: sim.throttle, fuel, apoAlt: o.apoAlt, periAlt: o.periAlt, warp: this.warp, supplies: this.supplies, battery: this.battery,
-      path: sim.liftedOff ? predictPath(o, E.mu, E.radius, 120).path : [], shipX: sim.x, shipY: sim.y, earthR: E.radius,
-      moon: this.moon, markers, focus: this.director.current?.gauge ?? '',
+      path: this.moonPath ?? (sim.liftedOff ? predictPath(o, E.mu, E.radius, 120).path : []), shipX: sim.x, shipY: sim.y, earthR: E.radius,
+      moon: this.moon, markers, focus: this.director.current?.gauge ?? '', note: this.goal === 'moon' ? this.mapNote : '',
     });
     // glass display: degrees above the nose in the window (a steeper direction sits higher)
     const flying = sim.liftedOff && !this.fsm.over;
@@ -592,11 +734,22 @@ export class Cockpit {
       }
       if (sim.surfaceSpeed > 15) hud.flightPath = wrapDeg(sim.progradeDeg - sim.pitchDeg);
       if (sim.alt > 30_000) {
-        const proDeg = 90 - THREE.MathUtils.radToDeg(Math.atan2(sim.vy, sim.vx) - sim.theta);
+        // near the Moon the markers show the speed relative to the Moon (that is what the brake burn kills)
+        let vx = sim.vx;
+        let vy = sim.vy;
+        if (st === 'TRANSFER' && sim.moonDistance < 6e7) {
+          const [ax, ay] = moonPosition(sim.time);
+          const [bx, by] = moonPosition(sim.time + 1);
+          vx -= bx - ax;
+          vy -= by - ay;
+        }
+        const proDeg = 90 - THREE.MathUtils.radToDeg(Math.atan2(vy, vx) - sim.theta);
         hud.prograde = wrapDeg(proDeg - sim.pitchDeg);
         hud.retrograde = wrapDeg(hud.prograde + 180);
       }
     }
+    // mid-course correction: one target ring on the prograde / retrograde marker, gold when the nose is on it
+    this.corrOff = this.corrDir === 0 || hud.prograde === null || hud.retrograde === null ? null : this.corrDir > 0 ? hud.prograde : hud.retrograde;
     this.glass.draw(hud);
     this.objectives.set(MISSION_TITLE[this.goal], objectivesFor(this.goal, this.fsm, this.flags));
   }

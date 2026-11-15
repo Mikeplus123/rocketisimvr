@@ -43,6 +43,8 @@ export interface ScreenModel {
   markers: MapMarker[];
   /** Which gauge the Flight Director points at. */
   focus: string;
+  /** One line over the map (TLI WINDOW in ..., CLOSEST TO MOON ...). */
+  note?: string;
 }
 
 function canvasTex(w: number, h: number): { cv: HTMLCanvasElement; g: CanvasRenderingContext2D; tex: THREE.CanvasTexture } {
@@ -176,6 +178,12 @@ export class FlightScreen {
     // ---- orbit map
     this.box(450, 54, 564, 448, 'ORBIT MAP', m.focus === 'map');
     this.map(m, 450, 78, 564, 380);
+    if (m.note) {
+      g.font = `bold 20px ${FONT}`;
+      g.textAlign = 'right';
+      g.fillStyle = '#ffd24a';
+      g.fillText(m.note, 1004, 74);
+    }
     // supplies / battery
     const bar = (x: number, label: string, v: number): void => {
       g.fillStyle = '#6fb6d6';

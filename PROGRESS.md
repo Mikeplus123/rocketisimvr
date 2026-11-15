@@ -153,6 +153,10 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   In ORBIT pull SEAT RELEASE -> float (the CABIN moves by -body.pos, the VR camera is never moved; no body rotation; dust motes); 5 loose Rapier bodies at gravity 0 (food, wobbling water blob, ball, plant, camera) grab / throw / soft bounce / vent drift; airlock: grab SUIT -> DEPRESS lever (3 s hiss, lamp red / amber / green) -> HATCH handle -> out; outside: exterior rails, tether, trigger = gas puff (ring of 12 lights on the left wrist), bolt (3 clockwise wrist twists), photo (camera aimed at Earth + trigger). Back in = hatch shuts; float to the seat for 1 s = strapped in -> COMPLETE with the bonus star (bolt + photo).
   Desktop: WASD + Space / Ctrl float, hold click = take, right click = throw / photo, wheel / Q / E = twist the bolt. Not verified by eye: lever / door orientations, rail standoff directions. `src/zerog/zerog.test.ts` 10 passing.
 
+- [x] **S4 Phase 6 - missions.** `flight2/moon.ts` (3-day TLI plan + phase angle, wait for the window, lunar capture test inside the Moon's sphere of influence, supplies / battery drain), `flight2/objectives.ts` (one list per mission, ticked from the state machine; shown on the cockpit panel and on a new lab mission board above the card stand), `core/progress.ts` (To the Moon unlocks after First Orbit).
+  Cockpit Moon logic (`Cockpit.moonStep`): TLI WINDOW marker + countdown on the map, live "CLOSEST TO MOON" from `sim.predictMoon` while burning, coast with supplies / battery bars, STAGE prompt, one mid-course correction (target ring on the prograde / retrograde marker, direction found by a trial 1 m/s), BRAKE HERE at closest approach with Moon-relative markers, capture -> LUNAR_ORBIT -> COMPLETE; warp 1 / 10 / 100 / 1000 / 5000 never runs past the window or the brake burn. Guided build: two hologram arrows (next part of the suggested rocket, node on the stand) on Easy.
+  `src/flight2/moon.test.ts` 9 passing; whole suite 184 passing; `vite build` clean. NOT flown end to end by a script or by eye this session (no browser allowed).
+
 ## Testing on a Quest (exact steps)
 1. PC: `npm run build`, then `npx vite preview --host --port 4173` and `cloudflared tunnel --url http://localhost:4173`
    (any HTTPS tunnel; or `npm run dev:vr` + `https://<pc-ip>:5173` on the same Wi-Fi and accept the certificate).
@@ -163,25 +167,73 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
    read FPS / errors there if something is wrong.
 5. Without a headset: `node scripts/xr-check.mjs` (add `GPU=1` for the real GPU) or the Immersive Web Emulator extension.
 
-## STOPPED HERE (usage limit) – next: Phase 7
-Phases 7-11 are NOT started. Plan worked out for phase 7 (no code yet): new `flight/deck.ts` replacing the old
-story `flight/cockpit.ts` in `FlightMode` (keep its duck-typed surface: begin / end / update / placeCamera /
-countdownGo / ignited / countdownLeft / renderMonitors); pass `story` host + `story = true` from `game.launch` so
-every flight is a cockpit flight; build the cabin with `crew/vbatch.ts` in seat space (camera forward = capsule +Y,
-up = capsule -X), parent `fs.camera` under `xr.rig` inside the cabin root so VR (`xr.sit`) and desktop share it;
-controls as cabin-local pressables / grabbables driven by `Hand`s (yoke -> `sim.input.pitch`, 3-detent lever ->
-`sim.input.throttle`, 5 switches, guarded ignition -> `sim.ignite()`, STAGE -> `sim.stage()`, BOOST, seat release).
+## Session 4 result (read this first)
+All six phases are in. Nothing was looked at in a browser or headset in session 4 (rule of the session): only
+`npx tsc --noEmit`, `npx vitest run` (184 tests) and `npx vite build`. Expect a tuning pass on a real device.
 
-## Controls so far
-Desktop: WASD move, mouse look, E grab / let go, click = press, hold R + mouse or wheel = twist, Tab = build menu,
-Esc = pause, F3 = FPS. Flight (old external camera, until phase 7): Shift / Ctrl throttle, A / D tilt, Space stage.
-VR: grip = grab, trigger = press, left stick walk / teleport, right stick snap turn, X = build menu.
+NEXT:
+1. Play it once on desktop and once on a Quest; fix what the eye finds (list under Known issues).
+2. Download the files in `docs/ASSETS_TODO.md` (sounds, 4K Earth, star map, Moon map, NASA GLB models).
+3. Re-check the info-card numbers against the NASA pages (`docs/NASA_DATA.md`, session 4 table).
 
-## Known issues
-- Nothing was tested on a headset or in the Immersive Web Emulator; VR code paths are untested. Flight is not VR-ready.
-- The renderer still uses a logarithmic depth buffer (needed by the flight scene); costly on Quest.
-- Lab with a big rocket: ~110-117 draw calls, ~240k triangles (part models are detailed; shelf displays are not decimated).
-- No in-VR main / pause menu (DOM only): pick Easy / Hard on the flat page, then Enter VR.
-- `scripts/check.mjs`, `screenshots.mjs`, `flight-*.mjs` still target the removed hangar API. `npm test` was not re-run
-  (sim code untouched; only catalog entries and `deadEngine` were added).
-- Hard-mode zero-thrust engine variant and the crew interior were only checked by script / one screenshot.
+## Controls
+**VR (Quest 2 / 3)**
+- Lab: left stick walk / teleport, right stick snap turn, grip = grab (near: 10 cm round the hand, far: short ray with a
+  3 deg cone), part follows the hand in 6DoF, let go = drop / throw, second grip on a big part = two-hand carry,
+  bring a part within 5 cm and 25 deg of a node = ghost + magnet, let go = snap; grip an attached part and pull 8 cm =
+  take off; poke buy buttons / launch lever with the controller tip (or ray + trigger); grab the turntable rim / lift lever;
+  X = build menu, Y / watch = settings, B = game menu.
+- Cockpit: flick POWER, FUEL, ARM with a fingertip (left to right), lift the red guard and poke IGNITION, grab the
+  T-handle throttle (left) and the stick (right: forward = lean east / nose down in the window), guard + STAGE when it
+  flashes, WARP lever while coasting, pull SEAT RELEASE in orbit. Aim at a satellite for 0.3 s = info card.
+- Zero-g: grip a rail or a wall and pull, let go to drift; grip things to carry / throw; grab the SUIT, pull DEPRESS,
+  turn HATCH; outside: rails, trigger = gas puff (ring on the left wrist), grip the bolt and twist the wrist clockwise
+  3 times, hold the camera and pull the trigger at Earth; float back in, float to the seat to strap in.
+
+**Desktop**
+- Lab: WASD + mouse, hold left click = carry / drag (click = poke), wheel / Q / E = turn the carried part, right click =
+  throw, Tab = build menu, Esc = pause, F3 = FPS.
+- Cockpit: mouse look, click = poke a switch / button / guard, hold click + drag = throttle, stick, warp, seat release.
+  Keys: 1 2 3 = switches, Space = guard then IGNITION (later guard then STAGE), Shift / Ctrl = throttle, Z / X = full /
+  cut, A / D or arrows = pitch west / east, warp keys as before.
+- Zero-g: WASD + Space / Ctrl = float, hold click = take, right click = throw (or photo with the camera), click the
+  suit, drag the levers, hold click on the bolt + wheel / Q / E.
+
+## Missions
+| Mission | Time | Objectives (tick live on the cockpit panel, shown on the lab mission board) |
+|---|---|---|
+| 1 **First Orbit** (required first) | about 8 min | guided build (arrows) -> roll out -> switches POWER, FUEL, ARM -> guard + IGNITION -> lift off on the diamond -> coast to the top -> orbit (periapsis > 150 km). Bonus star: spacewalk (bolt + photo). |
+| 2 **To the Moon** | about 10 min | orbit -> TLI burn in the window until the path reaches the Moon -> coast (supplies + battery, drop the empty stage, one mid-course correction through the ring) -> BRAKE HERE -> path closed round the Moon = COMPLETE. No landing. |
+| (Space Station Crew, from session 3) | - | orbit with 2 crew for 3 days: flies with the First Orbit objectives. |
+
+Failures end at the lab DEBRIEF BOARD (what / why / fix from your rocket, RETRY / FIX IN LAB / CHOOSE MISSION).
+
+## NASA resources used (details + URLs: `docs/NASA_DATA.md`)
+Earth and Moon Fact Sheets (NSSDCA), U.S. Standard Atmosphere 1976, Life Support BVAD Rev2, Apollo by the Numbers,
+engine sheets (F-1, RS-25, RL10, SLS booster, NSTAR), Blue Marble + Black Marble (SVS 5477 / Earth Observatory),
+Deep Star Maps 2020 (SVS 4851), CGI Moon Kit (SVS 4720), NASA 3D Resources (ISS, Hubble, Orion, Landsat),
+ISS Facts and Figures, Hubble by the Numbers, Landsat 9, Orion / SLS / RS-25 / RL10 fact sheets.
+
+## Assets to download
+`docs/ASSETS_TODO.md`: 26 sound slots + optional Flight Director voice lines (`public/audio`), 4K Earth day / night,
+star map, Moon map (`public/nasa`), 4 GLB models (`public/models`). Everything has a fallback; nothing blocks.
+
+## Known issues (session 4: nothing below was seen running)
+- Stick / marker direction, lever and hatch door orientations, guard hinge, rail standoffs and the cupola well were
+  derived on paper. First thing to check in the cockpit: pushing the stick forward must move the nose toward the
+  bottom of the window (lean east). If it is reversed, flip the sign of `cmd` in `Cockpit.flightStep`.
+- The space scene replaces the old exterior view only while seated in the capsule; the rollout cutscene, the walk and
+  the monitor feed still use the old flight scene (its own Earth). A visible difference between the two is possible.
+- Two full scene renders per frame in the capsule (space + cockpit) plus the old scene for the monitor feed at 10 fps:
+  measure draw calls / frame time on a Quest (F3). Old flight scene updates still run in the background.
+- Lab: parts keep their 1:20 size in the hand; tilt of loose parts is not saved; small parts (fins) use a thin cylinder
+  collider; the snap test uses the part's tilt only for stack nodes (side-mounted parts must also be held upright).
+- Desktop snap needs the part carried to within 5 cm of the node (same rule as VR): walk close to the stand.
+- Moon mission tuning (window width 45 s, flyby band 100 - 8000 km, brake cue 420 s before closest approach, easy-mode
+  prograde hold) is untested in play; lunar orbit is judged with a two-body test inside the Moon's sphere of influence.
+- Zero-g: loose things stay inside the cabin box (they cannot be taken outside except in the hand); the suit has no
+  helmet overlay; desktop has no rail grabbing (thrust keys only).
+- Old files no longer used by the flight but still in the repo: `src/flight/deck.ts` (only `CABIN_LAYER` / `DeckHost`
+  are imported), `src/building/loosePhysics.ts`. `scripts/*.mjs` test scenes target the old APIs.
+- The renderer still uses a logarithmic depth buffer (custom shaders go through `patchLogDepth`).
+- Info-card numbers were not re-checked online in session 4 (see `docs/NASA_DATA.md`).

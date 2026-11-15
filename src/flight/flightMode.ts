@@ -35,7 +35,7 @@ import { CABIN_LAYER, type DeckHost } from './deck';
 import { Cockpit } from '../flight2/cockpit';
 import { SpaceScene } from '../space/spaceScene';
 import { inputLock } from '../core/inputLock';
-import { missionOf } from '../lab/missions';
+import { equipment, missionOf } from '../lab/missions';
 import { store } from '../core/store';
 import type { XRSystem } from '../xr/xr';
 import type { WalkWorld } from '../player/controller';
@@ -294,6 +294,10 @@ export class FlightMode {
     this.cockpit.begin(sim, top?.uid ?? null, Math.max(1, seats), missionOf(store.state).far ? 'moon' : 'orbit', store.state.difficulty === 'hard' ? 'normal' : 'easy');
     // the state machine ends the flight: slow-motion moment, fade, debrief board in the lab
     this.cockpit.onOver = (st) => this.finishSoon(st === 'FAILED' ? 2.6 : 3.2, true);
+    // crew supplies and power of this rocket count down on the way to the Moon
+    const eq = equipment(store.state);
+    const mi = missionOf(store.state);
+    this.cockpit.resources = mi.far ? { crew: mi.crew, supplyDays: eq.supplyDays, powerW: mi.powerW, solarW: eq.solarW, batteryWh: eq.batteryWh } : null;
     this.computeIdeal();
     this.guide = new Autopilot(sim);
     this.corridorOn = this.corridorAll = 0;

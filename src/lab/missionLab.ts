@@ -39,6 +39,12 @@ import { canSnap, magnetBlend, shouldDetach, snapStrength, tiltAngle } from '../
 import { inputLock } from '../core/inputLock';
 import { LIFT_LEVER, STAND } from './labLayout';
 import { Exhibits, EXHIBITS } from './exhibits';
+import { progress } from '../core/progress';
+import { FlightFSM } from '../flight2/fsm';
+import { MISSION_TITLE, objectivesFor, type ObjectiveFlags } from '../flight2/objectives';
+import { ObjectivesScreen } from '../flight2/screens';
+import { REQUIRES, MISSIONS } from './missions';
+import { buildRecipe as recipeTree } from './recipes';
 import { buildRoom, LAB_SPAWN, MOUNT, ROOM, TABLE, type LabRoom, type Slot } from './room';
 import { Panel } from './panel';
 import { buildRecipe } from './recipes';
@@ -196,6 +202,12 @@ export class MissionLab implements WalkWorld {
   private pokes = new PokeLatch();
   /** NASA model pedestals with info cards. */
   readonly exhibits = new Exhibits();
+  /** Mission board: the objectives of the chosen mission, ticked from the flight state machine. */
+  private objBoard = new ObjectivesScreen();
+  /** Guided build: hologram arrows over the next part and over the node it goes on. */
+  private guide = new THREE.InstancedMesh(new THREE.ConeGeometry(0.04, 0.1, 12).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0x7fe9ff, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }), 2);
+  private guidePart: THREE.Vector3 | null = null;
+  private guideNode = new THREE.Vector3();
   private aimKey = new Map<Hand, string>();
   private aimMark = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(1, 1)), new THREE.LineBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.7, depthWrite: false }));
   private held = new Map<Hand, Held>();
@@ -305,6 +317,13 @@ export class MissionLab implements WalkWorld {
     this.colliders.push({ minX: LEVER.x - 0.05, maxX: LEVER.x + 0.05, minZ: LEVER.z - 0.05, maxZ: LEVER.z + 0.05 });
     this.buildPhysics();
     this.scene.add(this.exhibits.group);
+    const ma = this.room.missions;
+    const ob = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.435), new THREE.MeshBasicMaterial({ map: this.objBoard.tex, toneMapped: false }));
+    ob.position.set(ma.x, ma.y + 0.95, ma.z);
+    ob.rotation.y = ma.ry;
+    this.guide.visible = false;
+    this.guide.frustumCulled = false;
+    this.scene.add(ob, this.guide);
     for (const e of EXHIBITS) this.colliders.push({ minX: e.x - 0.25, maxX: e.x + 0.25, minZ: e.z - 0.25, maxZ: e.z + 0.25 });
     this.aimMark.visible = false;
     this.scene.add(this.aimMark);
@@ -418,6 +437,7 @@ export class MissionLab implements WalkWorld {
     l.obj.position.set(slot.x + Math.sin(slot.ry) * 0.17, slot.y + 0.012 + (def.height * S) / 2, slot.z + Math.cos(slot.ry) * 0.17);
     this.materialize(l);
     this.persist(l);
+    this.refreshGuide();
     audio.buy();
     hand.thump();
     bus.emit('credits-changed');
@@ -642,6 +662,8 @@ export class MissionLab implements WalkWorld {
     if (this.wristOpen) this.drawWrist();
     this.boards.refresh(stats);
     this.onRebuild(stats);
+    this.refreshGuide();
+    if (!this.objShown) this.showObjectives();
   }
 
   /** Lock rings, hose ports and hoses (HARD). */
@@ -914,6 +936,13 @@ export class MissionLab implements WalkWorld {
     }
     this.aimMark.visible = false;
     this.exhibits.update(dt, hands, this.h.camera, active);
+    if (this.guide.visible) {
+      const bob = 0.03 * Math.sin(this.clock * 4);
+      const p = this.guidePart;
+      this.guide.setMatrixAt(0, new THREE.Matrix4().makeTranslation(p ? p.x : 0, p ? p.y + 0.22 + bob : -5, p ? p.z : 0));
+      this.guide.setMatrixAt(1, new THREE.Matrix4().makeTranslation(this.guideNode.x, this.guideNode.y + this.lift + bob, this.guideNode.z));
+      this.guide.instanceMatrix.needsUpdate = true;
+    }
     if (!active || inputLock.locked) {
       for (const held of this.held.values()) held.ghosts.forEach((g) => (g.visible = false));
       if (inputLock.locked) {
@@ -1091,7 +1120,14 @@ export class MissionLab implements WalkWorld {
         if (hand.pressDown && hv.id) {
           audio.click();
           hand.thump();
+          if (REQUIRES[hv.id] && !progress.done(REQUIRES[hv.id])) {
+            this.say(hand, `Fly ${MISSIONS.find((m) => m.id === REQUIRES[hv.id!])?.name ?? 'the first mission'} first`);
+            audio.error();
+            return '';
+          }
           this.boards.choose(hv.id);
+          this.showObjectives();
+          this.refreshGuide();
         }
         return this.boards.missionLabel(hv.id);
       case 'paper':
@@ -1571,6 +1607,47 @@ export class MissionLab implements WalkWorld {
       b.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z });
       b.setNextKinematicRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
     }
+  }
+
+  private objShown = false;
+
+  /** Mission board: fresh list for the chosen mission, or the ticks of the flight just flown. */
+  showObjectives(fsm: FlightFSM | null = null, flags: ObjectiveFlags = { switches: false, ignited: false }): void {
+    const goal = missionOf(store.state).far ? 'moon' : 'orbit';
+    this.objShown = true;
+    this.objBoard.set(MISSION_TITLE[goal], objectivesFor(goal, fsm ?? new FlightFSM(goal), flags));
+  }
+
+  /** Guided build (easy): arrow 1 over the next part of the suggested rocket, arrow 2 over the node it goes on. */
+  private refreshGuide(): void {
+    this.guide.visible = false;
+    this.guidePart = null;
+    if (this.hard || store.state.ghostOn === false) return;
+    let tree: RocketTree;
+    try {
+      tree = recipeTree(missionOf(store.state).recipe);
+    } catch {
+      return;
+    }
+    const have = new Map<string, number>();
+    for (const n of Object.values(store.state.rocket.nodes)) have.set(n.defId, (have.get(n.defId) ?? 0) + 1);
+    const need = new Map<string, number>();
+    let next: string | null = null;
+    for (const n of Object.values(tree.nodes)) {
+      const c = (need.get(n.defId) ?? 0) + 1;
+      need.set(n.defId, c);
+      if (c > (have.get(n.defId) ?? 0)) {
+        next = n.defId;
+        break;
+      }
+    }
+    if (!next) return;
+    const loose = [...this.loose.values()].find((l) => l.def.id === next);
+    const ped = this.pedestals.find((p) => p.def.id === next);
+    // the loose part is followed live (same vector object); else the pedestal it is bought from
+    this.guidePart = loose ? loose.obj.position : ped ? new THREE.Vector3(ped.slot.x, ped.slot.y + 0.1, ped.slot.z) : null;
+    this.guideNode.set(STAND.x, STAND.top + this.modelH * S + 0.14, STAND.z);
+    this.guide.visible = true;
   }
 
   /** Rapier step (fixed 60 Hz): held parts are driven by velocity toward the hand, so they still collide. */

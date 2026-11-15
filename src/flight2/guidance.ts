@@ -75,7 +75,7 @@ export function burnLead(dv: number, thrust: number, mass: number): number {
 }
 
 /** Time warp steps for the coast lever (value 0..1 -> factor). */
-export const WARPS = [1, 5, 50, 500, 5000];
+export const WARPS = [1, 10, 100, 1000, 5000];
 export function warpFor(lever: number, maxIndex = WARPS.length - 1): number {
   return WARPS[Math.min(maxIndex, Math.round(Math.max(0, Math.min(1, lever)) * (WARPS.length - 1)))];
 }
