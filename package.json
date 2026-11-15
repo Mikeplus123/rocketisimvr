@@ -16,6 +16,7 @@
     "flight-perf": "node scripts/flight-perf.mjs"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
     "postprocessing": "^6.39.6",
     "three": "^0.187.0"
   },

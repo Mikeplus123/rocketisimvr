@@ -5,6 +5,8 @@
  * thumbstick, buttons 0 trigger, 1 grip, 4 A/X, 5 B/Y) plus select / squeeze events.
  * Reference space 'local-floor': real head height, the player can crouch and lean.
  */
+import { inputLock } from '../core/inputLock';
+import { RAY_LENGTH } from '../interact/aim';
 import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/examples/jsm/webxr/XRControllerModelFactory.js';
 import { settings } from '../core/settings';
@@ -114,7 +116,12 @@ export class XRSystem {
       this.rig.add(grip);
     }
     const laserGeo = new THREE.CylinderGeometry(0.002, 0.002, 1, 6, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -0.5);
-    const laserMat = new THREE.MeshBasicMaterial({ color: 0x7fdcff, transparent: true, opacity: 0.8, depthWrite: false });
+    const laserMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      vertexShader: 'varying float vT; void main(){ vT = -position.z; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'varying float vT; void main(){ gl_FragColor = vec4(0.5, 0.86, 1.0, 0.4 * (1.0 - smoothstep(0.45, 1.0, vT))); }',
+    });
     const mk = (hand: Hand): Side => {
       const ray = new THREE.Group();
       const grip = new THREE.Group();
@@ -406,9 +413,9 @@ export class XRSystem {
       s.hand.connected = seen[h];
       s.ray.visible = s.grip.visible = seen[h];
       if (!seen[h]) s.hand.clear();
-      s.laser.visible = seen[h] && (s.hand.laser > 0 || this.lasersOn);
-      if (s.laser.visible) s.laser.scale.z = s.hand.laser > 0 ? s.hand.laser : 4;
-      this.drawLabel(s, seen[h] ? s.hand.label : '');
+      s.laser.visible = seen[h] && !inputLock.locked;
+      if (s.laser.visible) s.laser.scale.z = s.hand.laser > 0 ? s.hand.laser * 1.15 : this.lasersOn ? RAY_LENGTH : RAY_LENGTH * 0.35;
+      this.drawLabel(s, seen[h] && !inputLock.locked ? s.hand.label : '');
     }
   }
 

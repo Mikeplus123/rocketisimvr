@@ -132,6 +132,11 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   No HUD: corridor rings from the autopilot's gravity turn flown ahead on a copy (`computeIdeal`), gold when within 4 deg; stress glow; fuel tubes; STAGE glow + beep; guidance takes the nose above 45 km, cuts the engines at apoapsis 180 km, coast fast-forwards 4x.
   BOOST HERE now lights half a burn before the top (`Autopilot.insertLead`), the burn holds the horizon (`insertAngle`), BOOST locks on after 2.5 s (press again to stop) and switches off when periapsis > 150 km. `scripts/scenes/flight.mjs`: hold, ignition, 95 % in corridor, orbit 156 x 142 km at T+5:20. Shot E1.
 
+## Session 4 (phases 1-6: interaction, audio, flight rebuild, space, zero-g, missions) - verified by tsc / vitest / vite build only
+- [x] **S4 Phase 1 - interaction core + Rapier.** `phys/physics.ts` (Rapier, fixed 60 Hz), `interact/motion.ts` (5-frame throw average x1.2, velocity drive), `interact/aim.ts` (3 deg cone, 5 deg hysteresis, 10 cm near grab), `interact/controls.ts` (Button / Switch / Lever / Guard / Stick + `ControlSet`, shared lab + cockpit), `building/snapRules.ts` (5 cm + 25 deg, 0.15 s magnet, 8 cm pull-off), `core/axes.ts` (`prepareModel`), `core/inputLock.ts`, `core/layoutTable.ts` + `lab/labLayout.ts` (stand at the near table edge, r 0.28, lift lever in reach).
+  Lab: loose parts = dynamic cylinders (stack, throw, collide), table / shelves / floor fixed, attached parts = colliders of a kinematic assembly body; 6DoF hold with grab offset, two-hand carry for big parts, pull-to-detach, tip pokes on all press buttons, short fading laser, aim outline + tick. Desktop: hold left click = carry / drag, wheel / Q / E turn, right click throw.
+  Not done: parts keep 1:20 size in the hand (old comfort scaling removed for physics); loose part tilt is not saved (upright after reload). `src/interact/interact.test.ts` 20 passing.
+
 ## Testing on a Quest (exact steps)
 1. PC: `npm run build`, then `npx vite preview --host --port 4173` and `cloudflared tunnel --url http://localhost:4173`
    (any HTTPS tunnel; or `npm run dev:vr` + `https://<pc-ip>:5173` on the same Wi-Fi and accept the certificate).

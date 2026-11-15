@@ -6,7 +6,7 @@
 
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'sprint'
-  | 'interact' | 'detach' | 'symmetry' | 'primary'
+  | 'interact' | 'detach' | 'symmetry' | 'primary' | 'secondary'
   | 'fps' | 'close' | 'flashlight' | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'drop'
   // flight
   | 'throttleUp' | 'throttleDown' | 'throttleFull' | 'throttleCut' | 'pitchWest' | 'pitchEast'
@@ -98,9 +98,15 @@ export class Input {
         this.down.add('primary');
         this.pressed.add('primary');
       }
+      if (e.button === 2) {
+        this.down.add('secondary');
+        this.pressed.add('secondary');
+      }
     });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.down.delete('primary');
+      if (e.button === 2) this.down.delete('secondary');
     });
     window.addEventListener(
       'wheel',

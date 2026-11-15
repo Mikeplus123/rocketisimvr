@@ -1,7 +1,7 @@
 /**
  * Input-agnostic hands. Gameplay only sees `Hand`: a pointing ray, a grip pose and the
  * events grab / release / press / twist. Desktop = one hand driven by the camera
- * (E grab / release, click press, hold R + mouse or wheel = twist); VR = two controllers.
+ * (hold left click = carry / drag, click = poke, wheel / Q / E = turn, right click = throw); VR = two controllers.
  */
 import * as THREE from 'three';
 import type { Input } from '../core/input';
@@ -36,6 +36,12 @@ export class Hand {
   holding = false;
   /** Gameplay wants the thumbstick for twisting (no snap turn / walking on this hand). */
   captureStick = false;
+  /** Desktop: right click while carrying = throw. */
+  throwDown = false;
+  /** Desktop: a dragged control wants the mouse (no camera look); deltas arrive in dragX / dragY (px). */
+  captureLook = false;
+  dragX = 0;
+  dragY = 0;
   /** Label shown at the hand (VR) or under the centre dot (desktop). */
   label = '';
   /** Distance to draw the laser to (0 = hidden). */
@@ -122,15 +128,23 @@ export function updateDesktopHand(hand: Hand, camera: THREE.Camera, input: Input
     hand.clear();
     return;
   }
-  // E toggles: grab when empty, release when holding
-  const e = input.wasPressed('interact');
-  hand.grabDown = e && !hand.holding;
-  hand.grabUp = e && hand.holding;
+  // hold left click = carry / drag; a click is also a poke. Right click = throw.
   const click = input.isDown('primary');
   hand.pressDown = input.wasPressed('primary');
   hand.pressUp = hand.press && !click;
+  hand.grabDown = hand.pressDown;
+  hand.grabUp = hand.pressUp;
   hand.press = click;
+  hand.throwDown = input.wasPressed('secondary');
+  hand.dragX = hand.dragY = 0;
+  if (hand.captureLook && click) {
+    const d = input.consumeLook();
+    hand.dragX = d.x;
+    hand.dragY = d.y;
+  }
   hand.menuDown = input.wasPressed('close');
   hand.twist = input.consumeWheel() * (Math.PI / 12);
+  // Q / E turn the carried thing
+  if (hand.holding) hand.twist += ((input.isDown('interact') ? 1 : 0) - (input.isDown('symmetry') ? 1 : 0)) * 0.04;
   if (input.isDown('detach')) hand.twist += input.consumeLook().x * 0.012;
 }
