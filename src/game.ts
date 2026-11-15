@@ -500,7 +500,10 @@ export class Game {
       if (fsm.failure === 'supplies') this.reportExtra.suppliesOut = true;
       if (fsm.failure === 'power') this.reportExtra.batteryOut = true;
       if (fsm.state === 'COMPLETE' && fsm.goal === 'moon') this.reportExtra.goalReached = true;
-      if (fsm.state === 'COMPLETE' && fsm.goal === 'orbit') this.reportExtra.bonus = fsm.evaDone;
+      if (fsm.state === 'COMPLETE' && fsm.goal === 'orbit') {
+        const fl = this.flightMode!.cockpit!.flags;
+        this.reportExtra.bonus = fsm.evaDone && !!fl.bolt && !!fl.photo;
+      }
     }
     this.render.second = null;
     this.render.secondCamera = null;

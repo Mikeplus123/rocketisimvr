@@ -10,6 +10,8 @@ import type { LayoutItem } from '../core/layoutTable';
 import { Button, ControlSet, Guard, Lever, Stick, Switch } from '../interact/controls';
 import { COCKPIT_LAYOUT, cockpitItem } from './cockpitLayout';
 import { FONT } from './screens';
+import { AXIS_Y, CUPOLA, cupolaFrame, wallPoints } from './hull';
+import { AFT, HATCH } from '../zerog/cabinLayout';
 
 // ---- palette (the only 6 materials of the capsule interior; tints come from vertex colours)
 export const C = {
@@ -148,14 +150,7 @@ function inside(g: THREE.BufferGeometry): THREE.BufferGeometry {
 
 const rbox = (w: number, h: number, d: number, r = Math.min(w, h, d) * 0.22): THREE.BufferGeometry => new RoundedBoxGeometry(w, h, d, 2, r);
 
-/** Capsule wall profile (radius, station along the axis): wide at the back, narrowing to the nose. */
-const WALL: Array<[number, number]> = [[1.12, -1.0], [1.22, -0.62], [1.2, -0.2], [1.05, 0.2], [0.83, 0.55], [0.6, 0.82]];
-const AXIS_Y = -0.15;
 export const CONSOLE_R = 0.78;
-
-function wallPoints(): THREE.Vector2[] {
-  return new THREE.SplineCurve(WALL.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(14);
-}
 
 export interface CockpitModel {
   group: THREE.Group;
@@ -265,7 +260,36 @@ export function buildCockpit(): CockpitModel {
   // ------------------------------------------------------------ shell: lathe wall, padded panel seams
   const pts = wallPoints();
   const toCabin = mul(T(0, AXIS_Y, 0), RX(-Math.PI / 2)); // lathe axis (+Y) -> the nose (-Z)
-  b.add(P.panel, inside(new THREE.LatheGeometry(pts, 48)), toCabin, C.white);
+  // the wall is three lathes: the middle band leaves a gap for the cupola
+  const { i0, i1, phi, half } = CUPOLA;
+  b.add(P.panel, inside(new THREE.LatheGeometry(pts.slice(0, i0 + 1), 48)), toCabin, C.white);
+  b.add(P.panel, inside(new THREE.LatheGeometry(pts.slice(i0, i1 + 1), 44, phi + half, Math.PI * 2 - half * 2)), toCabin, C.white);
+  b.add(P.panel, inside(new THREE.LatheGeometry(pts.slice(i1), 48)), toCabin, C.white);
+  // outer skin (seen on a spacewalk) and the aft deck with the hatch tunnel
+  b.add(P.panel, new THREE.LatheGeometry(pts.map((p) => new THREE.Vector2(p.x + 0.05, p.y)), 48), toCabin, C.pad);
+  const deck = new THREE.Shape();
+  deck.absarc(0, 0, pts[0].x + 0.06, 0, Math.PI * 2, false);
+  deck.holes.push(new THREE.Path().absarc(HATCH.x, HATCH.y - AXIS_Y, HATCH.r, 0, Math.PI * 2, true));
+  b.add(P.console, new THREE.ShapeGeometry(deck, 32), T(0, AXIS_Y, AFT + 0.07), C.darker);
+  b.add(P.metal, inside(new THREE.CylinderGeometry(HATCH.r, HATCH.r, 0.08, 28, 1, true)), mul(T(HATCH.x, HATCH.y, AFT + 0.035), RX(Math.PI / 2)), C.steel);
+  // cupola: a recessed well in the wall with a round window (Earth below)
+  const cup = cupolaFrame();
+  const cz = cup.normal.clone();
+  const cx = new THREE.Vector3(0, 0, 1);
+  const cupM = new THREE.Matrix4().makeBasis(cx, new THREE.Vector3().crossVectors(cz, cx), cz).setPosition(cup.pos);
+  const well = new THREE.Shape();
+  roundedRect(cup.along + 0.12, cup.across + 0.12, 0.05, well);
+  well.holes.push(new THREE.Path().absarc(0, 0, 0.21, 0, Math.PI * 2, true));
+  b.add(P.panel, new THREE.ExtrudeGeometry(well, { depth: 0.02, bevelEnabled: false, curveSegments: 20 }), mul(cupM, T(0, 0, -0.14)), C.pad);
+  for (const s of [-1, 1]) {
+    b.add(P.panel, rbox(cup.along + 0.12, 0.03, 0.2, 0.01), mul(cupM, T(0, s * (cup.across / 2 + 0.03), -0.04)), C.pad);
+    b.add(P.panel, rbox(0.03, cup.across + 0.12, 0.2, 0.01), mul(cupM, T(s * (cup.along / 2 + 0.03), 0, -0.04)), C.pad);
+  }
+  b.add(P.metal, new THREE.TorusGeometry(0.215, 0.016, 8, 32), mul(cupM, T(0, 0, -0.118)), C.steel);
+  const cupGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.012, 32), P.glass);
+  place(cupGlass, mul(cupM, T(0, 0, -0.128), RX(Math.PI / 2)));
+  cupGlass.renderOrder = 999;
+  group.add(cupGlass);
   // seams: rings at four stations + twelve along the wall
   for (const i of [2, 5, 8, 11]) {
     b.add(P.console, new THREE.TorusGeometry(pts[i].x - 0.006, 0.007, 6, 48), mul(toCabin, T(0, pts[i].y, 0), RX(Math.PI / 2)), C.dark);
@@ -275,7 +299,11 @@ export function buildCockpit(): CockpitModel {
     b.add(P.console, inside(new THREE.LatheGeometry(rib, 1, (k / 12) * Math.PI * 2 + 0.13, 0.014)), toCabin, C.dark);
   }
   // aft bulkhead behind the seats
-  b.add(P.panel, new THREE.CircleGeometry(WALL[0][0], 48), mul(T(0, AXIS_Y, -WALL[0][1]), new THREE.Matrix4().makeRotationY(Math.PI)), C.pad);
+  const aft = new THREE.Shape();
+  aft.absarc(0, 0, pts[0].x, 0, Math.PI * 2, false);
+  // the plate is turned to face the cabin (x mirrored), so the hatch hole is drawn mirrored
+  aft.holes.push(new THREE.Path().absarc(-HATCH.x, HATCH.y - AXIS_Y, HATCH.r, 0, Math.PI * 2, true));
+  b.add(P.panel, new THREE.ShapeGeometry(aft, 32), mul(T(0, AXIS_Y, AFT), new THREE.Matrix4().makeRotationY(Math.PI)), C.pad);
 
   // ------------------------------------------------------------ window: bulkhead with the opening, bezel, thick glass
   const win = L('window');

@@ -28,6 +28,7 @@ import { InfoCard } from '../space/infoCard';
 import { NASA_OBJECTS } from '../space/nasaObjects';
 import { Dwell } from '../space/spaceMath';
 import { AIM_CONE } from '../interact/aim';
+import { ZeroG } from '../zerog/zerog';
 import { FlightScreen, GlassDisplay, ObjectivesScreen, StripScreen, type HudModel, type MapMarker } from './screens';
 
 const _m = new THREE.Matrix4();
@@ -76,6 +77,8 @@ export class Cockpit {
 
   /** Pass 1 scene (set by FlightMode): aim at a satellite for 0.3 s to get its card. */
   space: SpaceScene | null = null;
+  /** Zero-g cabin + spacewalk (takes over after SEAT RELEASE). */
+  readonly zerog: ZeroG;
   private card = new InfoCard(0.3);
   private dwell = new Dwell();
   private mount = new THREE.Group();
@@ -109,6 +112,13 @@ export class Cockpit {
     this.root.add(this.model.group, this.model.rings, this.card.mesh);
     this.scene.add(this.root);
     this.feeds = new CameraFeeds(fs);
+    this.zerog = new ZeroG(this.model, this.scene);
+    this.onSeatRelease = () => {
+      this.zerog.enter();
+      this.unseated = true;
+      this.model.controls.releaseAll();
+      return true;
+    };
     this.glass = new GlassDisplay(this.model.hudDist, this.model.hudHalfH);
     const mat = (m: THREE.Mesh): THREE.MeshBasicMaterial => m.material as THREE.MeshBasicMaterial;
     mat(this.model.screen).map = this.screen.tex;
@@ -237,6 +247,7 @@ export class Cockpit {
     }
     this.feeds.select(3);
     (m.monitor.material as THREE.MeshBasicMaterial).color.set(0xffffff);
+    this.zerog.reset();
     this.fsm.start();
     this.director.say('power');
     audio.event('countdown_start');
@@ -382,7 +393,7 @@ export class Cockpit {
       // never warp past the burn
       while (warp > 1 && toApo - lead - 8 < warp * 0.6) warp = WARPS[Math.max(0, WARPS.indexOf(warp) - 1)];
     }
-    this.warp = warp;
+    this.warp = this.unseated ? 1 : warp;
 
     // ---- orbit: seat release goes live
     if (st === 'ORBIT') {
@@ -394,6 +405,8 @@ export class Cockpit {
         else if (this.goal === 'orbit') this.actions.endMission = true;
       }
       this.seatWas = pulled;
+      // back from the cabin / spacewalk and strapped in: the orbit mission is done
+      if (this.goal === 'orbit' && this.fsm.reached('CABIN') && !this.unseated) this.actions.endMission = true;
       // nobody pulled it: the orbit mission ends by itself after a look out of the window
       if (this.goal === 'orbit' && this.orbitT > 60) this.actions.endMission = true;
     }
@@ -423,6 +436,24 @@ export class Cockpit {
       this.pitch = THREE.MathUtils.clamp(this.pitch - look.y * 0.0022, -1.0, 0.9);
     }
     this.model.controls.update(dt, hands, live);
+    if (this.unseated) {
+      // floating: the cabin, the airlock and the spacewalk own the hands
+      const z = this.zerog;
+      z.update(dt, hands, input, look, controls && !inputLock.locked, { root: this.root, camera: this.fs.camera, vr: xr.presenting, alt: sim.alt, earthRadius: CONFIG.flight.earth.radius });
+      for (const ev of z.events) {
+        if (ev === 'hatchOpen') this.act({ hatchOpen: true });
+        else if (ev === 'hatchClosed') this.act({ hatchClosed: true });
+        else {
+          this.act({ backInSeat: true });
+          this.unseated = false;
+          this.yaw = this.pitch = 0;
+        }
+      }
+      z.events.length = 0;
+      this.flags.bolt = z.bolt.done;
+      this.flags.photo = z.photo;
+      if (!xr.presenting) this.host.prompt(hands[0]?.label || z.hint);
+    }
     this.keyPitch = 0;
     if (live && !xr.presenting) this.keys(dt, input);
     if (!xr.presenting && !this.unseated) this.host.prompt(live ? hands[0]?.label ?? '' : '');
@@ -595,6 +626,15 @@ export class Cockpit {
     // shake = the cabin moves round the player: max 3 mm in VR, more on desktop
     const amp = Math.min(1, shake) * (vr ? 0.003 : 0.012);
     this.model.group.position.set(Math.sin(time * 67) * amp, Math.sin(time * 53 + 1) * amp, Math.sin(time * 41) * amp * 0.5);
+    if (this.unseated) {
+      // floating: the cabin moves round the player (the VR camera is never moved by code)
+      const p = this.zerog.body.pos;
+      this.model.group.position.set(-p[0], -p[1], -p[2]);
+      if (!vr) {
+        cam.position.set(0, 0, 0);
+        cam.quaternion.setFromEuler(_e.set(this.zerog.pitch, this.zerog.yaw, 0, 'YXZ'));
+      }
+    }
     if (vr) {
       this.buzzT -= 1;
       if (shake > 0.15 && this.buzzT <= 0) {
