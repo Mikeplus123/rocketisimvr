@@ -98,6 +98,15 @@ export class Deck {
   coast = false;
   stageGlow = false;
   boostHere = false;
+  /** BOOST does nothing (the path is closed / nothing to burn for). */
+  boostBlocked = false;
+  /** BOOST held for 2.5 s locks on; pressing it again stops it. */
+  boostLatch = false;
+  private boostRaw = false;
+  private boostHoldT = 0;
+  private latchOff = false;
+  /** Crew brace 0..1 (engine start, high g). */
+  brace = 0;
   private sim: FlightSim | null = null;
   private fs: FlightScene;
   private ctls: Ctl[] = [];
@@ -419,6 +428,8 @@ export class Deck {
     this.sw = [false, false, false, false, false];
     this.guardOpen = this.ignited = this.boosting = this.coast = this.holding = false;
     this.stageGlow = this.boostHere = false;
+    this.boostBlocked = this.boostLatch = this.boostRaw = this.latchOff = false;
+    this.boostHoldT = this.brace = 0;
     this.detent = 2;
     this.leverAng = -0.5;
     this.steer = 0;
@@ -645,10 +656,29 @@ export class Deck {
     // ---- into the sim
     // gentler wheel in thick air, where a hard turn breaks the rocket
     sim.input.pitch = this.steer * (sim.q > 4000 ? 0.5 : 1);
-    const burn = this.ignited && (!this.coast || this.boosting);
+    // BOOST: hold it; after 2.5 s it locks on (press again to stop) so nobody has to hold a button for minutes
+    const raw = this.boosting;
+    if (raw && !this.boostRaw && this.boostLatch) {
+      this.boostLatch = false;
+      this.latchOff = true;
+      audio.click();
+    }
+    if (!raw) this.latchOff = false;
+    this.boostHoldT = raw && !this.latchOff && this.coast && !this.boostBlocked ? this.boostHoldT + dt : 0;
+    if (this.boostHoldT > 2.5 && !this.boostLatch) {
+      this.boostLatch = true;
+      audio.click();
+      this.say('BOOST is locked on. Press it again to stop.');
+    }
+    if (this.boostBlocked) this.boostLatch = false;
+    this.boostRaw = raw;
+    const boosting = !this.boostBlocked && ((raw && !this.latchOff) || this.boostLatch);
+    const burn = this.ignited && (!this.coast || boosting);
     sim.input.throttle = burn ? (this.coast ? 1 : this.throttle) : 0;
-    this.boostWas = this.boosting;
+    this.boostWas = boosting;
     this.boosting = false;
+    const braceWant = this.ignited && (!sim.liftedOff || sim.gForce > 2.2) ? 1 : 0;
+    this.brace += (braceWant - this.brace) * Math.min(1, dt * 3);
 
     this.nextSwitch = sim.phase === 'prelaunch' ? this.sw.indexOf(false) : -1;
     this.animate(dt, flying);
@@ -784,7 +814,7 @@ export class Deck {
   /** Animations, lamps, displays. */
   private animate(dt: number, flying: boolean): void {
     const sim = this.sim!;
-    for (const f of this.figures) f.update(this.time);
+    for (const f of this.figures) f.update(this.time, this.brace);
     this.yoke.rotation.z = -this.steer * 0.7;
     this.lever.rotation.x = this.leverAng;
     this.guardK += ((this.guardOpen ? 1 : 0) - this.guardK) * Math.min(1, dt * 12);
@@ -826,7 +856,8 @@ export class Deck {
     if (this.noteT > 0 && (this.noteT -= dt) <= 0) this.notes.mesh.visible = false;
     // camera: tower -> engine close-up -> tail camera down the body -> separation camera at staging
     this.sepT = Math.max(0, this.sepT - dt);
-    const feed = this.sepT > 0 ? 2 : !sim.liftedOff || sim.alt < 150 ? 3 : sim.alt < 6000 ? 1 : 0;
+    // tower -> chase -> tail camera down the body -> separation camera at staging
+    const feed = this.sepT > 0 ? 2 : !sim.liftedOff || sim.alt < 150 ? 3 : sim.alt < 12_000 ? 5 : 0;
     if (feed !== this.feeds.selected) this.feeds.select(feed);
     // fuel tubes
     const col = new THREE.Color();

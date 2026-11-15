@@ -37,7 +37,8 @@ export function addSeat(b: VBatch): void {
 
 export interface Figure {
   group: THREE.Group;
-  update(time: number): void;
+  /** @param brace 0..1: head back in the headrest, arms in (engine start, high g). */
+  update(time: number, brace?: number): void;
 }
 
 /** A seated astronaut. Origin = the seat's origin (floor under the seat), facing -z. */
@@ -84,14 +85,15 @@ export function makeAstronaut(seed = 0, mat: THREE.Material = litMaterial()): Fi
   const phase = seed * 2.4;
   return {
     group,
-    update(time: number): void {
+    update(time: number, brace = 0): void {
       const t = time + phase;
-      head.rotation.y = Math.sin(t * 0.37) * 0.45 + Math.sin(t * 0.11) * 0.2;
-      head.rotation.x = Math.sin(t * 0.23) * 0.08;
-      // reach out for ~2 s every ~11 s
-      const k = Math.max(0, Math.sin(t * 0.57)) ** 6;
-      arm.rotation.x = -0.25 - k * 0.75 + Math.sin(t * 1.7) * 0.015;
-      arm.rotation.z = -k * 0.15;
+      const free = 1 - brace;
+      head.rotation.y = (Math.sin(t * 0.37) * 0.45 + Math.sin(t * 0.11) * 0.2) * free;
+      head.rotation.x = Math.sin(t * 0.23) * 0.08 * free + brace * 0.12 + brace * Math.sin(t * 31) * 0.01;
+      // reach out for ~2 s every ~11 s (never while braced)
+      const k = Math.max(0, Math.sin(t * 0.57)) ** 6 * free;
+      arm.rotation.x = -0.25 - k * 0.75 + Math.sin(t * 1.7) * 0.015 + brace * 0.3;
+      arm.rotation.z = -k * 0.15 + brace * 0.18;
     },
   };
 }

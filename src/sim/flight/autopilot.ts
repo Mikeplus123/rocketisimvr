@@ -98,6 +98,18 @@ export class Autopilot {
     }
   }
 
+  /** Seconds before the top of the arc at which the orbit burn has to start: half the burn, so it is centred on the top. */
+  insertLead(): number {
+    const need = Math.max(0, Math.sqrt(CONFIG.flight.earth.mu / this.sim.orbit.ra) - this.speedAtApo());
+    const acc = this.fullThrustAccel();
+    return (acc > 0 ? need / acc : 0) * 0.5 + 2;
+  }
+
+  /** Attitude for the orbit burn: along the horizon, nose a little up while the rocket is falling. */
+  insertAngle(): number {
+    return this.sim.theta + Math.PI / 2 - clamp(-this.sim.vVert / 120, -0.2, 0.5);
+  }
+
   private speedAtApo(): number {
     const o = this.sim.orbit;
     return o.bound ? Math.abs(o.h) / o.ra : this.sim.orbitalSpeed;

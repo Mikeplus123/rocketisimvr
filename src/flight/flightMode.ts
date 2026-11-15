@@ -97,6 +97,9 @@ export class FlightMode {
   private t = 0;
   private holdT = 0;
   private ideal: Array<[number, number]> = [];
+  private guide: Autopilot | null = null;
+  /** Tests: lowest time warp of a cockpit flight. */
+  debugWarp = 1;
   private beepT = 0;
   private corridorOn = 0;
   private corridorAll = 0;
@@ -270,6 +273,7 @@ export class FlightMode {
     const top = crew.find((p) => p.def.crew!.seats > 0) ?? crew[0];
     this.cockpit.begin(sim, top?.uid ?? null, Math.max(1, seats));
     this.computeIdeal();
+    this.guide = new Autopilot(sim);
     this.corridorOn = this.corridorAll = 0;
     this.hud.setVisible(false);
   }
@@ -639,8 +643,20 @@ export class FlightMode {
       this.say('Engines off. Coast up to the top of the arc.', 'good');
       c.note(CARDS.apoapsis ?? CARDS.orbit);
     }
-    c.boostHere = c.coast && !sim.inOrbit && sim.alt > E.spaceAlt * 0.8 && (sim.orbit.timeToApo < 35 || sim.vVert < 0);
-    if (c.boostHere) this.sayOnce('boost', 'Top of the arc: hold BOOST until the path closes into a ring.', 'good');
+    // the orbit burn must be centred on the top of the arc: a weak engine has to start minutes early
+    const lead = this.guide ? this.guide.insertLead() : 30;
+    c.boostHere = c.coast && !sim.inOrbit && sim.altCom > E.spaceAlt && (sim.orbit.timeToApo < lead + 4 || sim.vVert < 0);
+    if (c.boostHere) this.sayOnce('boost', 'BOOST now! Hold it until the path closes into a ring.', 'good');
+    if (c.coast && !sim.inOrbit) {
+      // burning: along the horizon, nose a little up while falling; coasting: nose along the path
+      sim.input.targetAng = c.boostHeld && this.guide ? this.guide.insertAngle() : null;
+      if (!c.boostHere && sim.orbit.timeToApo < lead + 25) this.sayOnce('ready', 'Coming up on the top of the arc. Hand on BOOST.');
+    } else if (c.coast) sim.input.targetAng = null;
+    // the path is closed with a little margin: BOOST switches itself off
+    if (c.coast && sim.inOrbit && sim.orbit.periAlt > E.orbitPeriapsis + 10_000) c.boostBlocked = true;
+    // fast-forward the quiet coast up to the burn
+    const quiet = c.coast && !c.boostHeld && !sim.inOrbit && sim.orbit.timeToApo > lead + 30 && sim.q < 20;
+    c.warp = Math.max(this.debugWarp, quiet ? 4 : 1);
     if (c.coast && c.boostHeld && !v.canStillThrust()) this.sayOnce('dry', v.hasNextStage ? 'This engine is done. Press STAGE, then BOOST again.' : 'No fuel left to boost.', 'warn');
     // corridor rings in the window
     // above the thick air the flight computer keeps the nose on the path; the player watches the globe

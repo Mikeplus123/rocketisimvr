@@ -13,7 +13,7 @@ import { makeCanvas } from '../parts/textures';
 import type { FlightSim } from '../sim/flight/flightSim';
 import type { FlightScene } from './flightScene';
 
-export const FEEDS = ['TAIL', 'ENGINE', 'INTERSTAGE', 'PAD', 'FORWARD'] as const;
+export const FEEDS = ['TAIL', 'ENGINE', 'INTERSTAGE', 'PAD', 'FORWARD', 'CHASE'] as const;
 // Quest budget: one small target, 10 pictures a second
 const W = 256;
 const H = 192;
@@ -77,7 +77,7 @@ export class CameraFeeds {
   /** TAIL -> ... -> FORWARD -> QUAD -> TAIL. */
   next(): void {
     if (this.quad) this.select(0);
-    else if (this.selected === FEEDS.length - 1) {
+    else if (this.selected >= 4) {
       this.quad = true;
       this.ovT = 0;
     } else this.select(this.selected + 1);
@@ -132,6 +132,12 @@ export class CameraFeeds {
         fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan((Math.max(8, fs.rocketLength) * 1.25) / d)), 2, 62);
         break;
       }
+      case 'CHASE':
+        // a tracking camera off to the side and below, the whole rocket in view
+        fs.bodyPoint(-(core + 34), v.minY - 26, 30, cam.position);
+        fs.bodyPoint(0, (v.minY + v.maxY) / 2, 0, _t);
+        fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan((Math.max(8, fs.rocketLength) * 0.8) / 55)), 20, 60);
+        break;
       default:
         fs.bodyPoint(0, v.maxY + 0.25, 0, cam.position);
         fs.bodyPoint(0, v.maxY + 40, 0, _t);
