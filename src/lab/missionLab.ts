@@ -1172,7 +1172,7 @@ export class MissionLab implements WalkWorld {
     });
     hand.holding = true;
     l.rest = false;
-    audio.pickup();
+    audio.play('part_grab', { at: l.obj.position });
     hand.tick();
   }
 
@@ -1394,8 +1394,7 @@ export class MissionLab implements WalkWorld {
     this.removeLoose(held.loose);
     this.held.delete(hand);
     hand.holding = false;
-    audio.click();
-    audio.clunk(0.5);
+    audio.play('snap_click', { at: hand.pos });
     hand.pulse(1, 140);
     this.rebuild();
     this.snapFx(uids);
@@ -1449,6 +1448,7 @@ export class MissionLab implements WalkWorld {
       b.setGravityScale(1, true);
       b.setLinvel({ x: v.lin[0], y: v.lin[1], z: v.lin[2] }, true);
       b.setAngvel({ x: v.ang[0], y: v.ang[1], z: v.ang[2] }, true);
+      if (Math.hypot(v.lin[0], v.lin[1], v.lin[2]) > 1.5) audio.play('throw_whoosh', { at: l.obj.position });
     }
     if (sound) audio.release(0.2);
   }
@@ -1594,7 +1594,7 @@ export class MissionLab implements WalkWorld {
       }
       const sp = PhysWorld.speed(b);
       // sudden stop = impact (velocity scaled)
-      if (l.speed - sp > 0.7) audio.drop(Math.min(1, (l.speed - sp) / 5));
+      if (l.speed - sp > 0.7) audio.play('part_impact', { at: l.obj.position, volume: Math.min(1, (l.speed - sp) / 5) });
       l.speed = sp;
       const asleep = b.isSleeping();
       if (asleep && !l.rest) this.persist(l);

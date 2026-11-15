@@ -15,7 +15,7 @@ export class RenderSystem {
   readonly camera: THREE.PerspectiveCamera;
   /** What is being drawn right now (the hangar by default, the flight scene in flight). */
   private viewScene: THREE.Scene = this.scene;
-  private viewCamera!: THREE.PerspectiveCamera;
+  viewCamera!: THREE.PerspectiveCamera;
   private composer: EffectComposer | null = null;
   private quality: Quality = 'medium';
   private qualityListeners: Array<(q: Quality) => void> = [];

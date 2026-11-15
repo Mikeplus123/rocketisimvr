@@ -174,6 +174,7 @@ export class Game {
   // ---------------------------------------------------------------- VR
   /** Menu "Enter VR": starts (or continues / resumes) the game inside the headset. */
   async enterVR(): Promise<void> {
+    audio.ensure();
     await this.xr.enter(); // must start inside the click; the in-world menu opens when the session is up
   }
 
@@ -591,6 +592,7 @@ export class Game {
       }
     }
     if (this.showFps) this.fpsOverlay(rawDt);
+    audio.follow(this.render.viewCamera);
     if (draw) this.render.render(dt);
     this.input.endFrame();
   }

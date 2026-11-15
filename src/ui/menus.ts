@@ -177,6 +177,10 @@ export class Menus {
       c.append(sm);
       c.append(this.slider('Head bob intensity', 0, 1, 0.01, settings.headBob, (v) => updateSettings({ headBob: v }), (v) => `${Math.round(v * 100)}%`));
       c.append(this.slider('Volume', 0, 1, 0.01, settings.volume, (v) => updateSettings({ volume: v }), (v) => `${Math.round(v * 100)}%`));
+      c.append(this.slider('Effects', 0, 1, 0.01, settings.sfxVolume, (v) => updateSettings({ sfxVolume: v }), (v) => `${Math.round(v * 100)}%`));
+      c.append(this.slider('Voice', 0, 1, 0.01, settings.voiceVolume, (v) => updateSettings({ voiceVolume: v }), (v) => `${Math.round(v * 100)}%`));
+      c.append(this.slider('Ambient', 0, 1, 0.01, settings.ambientVolume, (v) => updateSettings({ ambientVolume: v }), (v) => `${Math.round(v * 100)}%`));
+      c.append(this.slider('Music', 0, 1, 0.01, settings.musicVolume, (v) => updateSettings({ musicVolume: v }), (v) => `${Math.round(v * 100)}%`));
       const lc = el('div', 'field', '<label><span>Learning cards in flight</span></label>');
       const lcSeg = el('div', 'seg');
       for (const on of [true, false]) {

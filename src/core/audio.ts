@@ -2,11 +2,24 @@
  * All sound is generated with the Web Audio API - no audio files.
  * The context is created lazily on the first user gesture.
  */
+import type { Camera } from 'three';
+import type { PlayOpts } from '../audio/engine';
+import type { SoundId } from '../audio/registry';
 import { CONFIG } from '../config';
 import { settings } from './settings';
 import { bus } from './events';
 
 export class AudioSystem {
+  // ---- file-based engine (src/audio), wired by installAudio(); no-ops until then
+  onReady: () => void = () => {};
+  play: (id: SoundId, o?: PlayOpts) => void = () => {};
+  stop: (id: SoundId, fade?: number) => void = () => {};
+  event: (name: string, o?: PlayOpts) => void = () => {};
+  /** Live flight sound: throttle 0..1, air density / sea level, dynamic pressure / limit. */
+  setFlight: (throttle: number, density: number, q: number) => void = () => {};
+  hasFile: (id: SoundId) => boolean = () => false;
+  /** Put the listener on this camera (every frame; works in VR). */
+  follow: (camera: Camera) => void = () => {};
   ctx: AudioContext | null = null;
   master: GainNode | null = null;
   noise: AudioBuffer | null = null;
@@ -31,6 +44,7 @@ export class AudioSystem {
         this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const data = this.noise.getChannelData(0);
         for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        this.onReady();
       }
       if (this.ctx.state === 'suspended') void this.ctx.resume();
     } catch {

@@ -2,12 +2,14 @@ import './ui/styles.css';
 import './ui/flight.css';
 import { Game } from './game';
 import { initPhysics } from './phys/physics';
+import { installAudio } from './audio';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ui = document.getElementById('ui') as HTMLElement;
 
 void initPhysics().then(() => {
   try {
+    installAudio();
     new Game(canvas, ui);
   } catch (err) {
     console.error(err);

@@ -9,6 +9,11 @@ export interface Settings {
   mouseSmoothing: boolean;
   /** 0 .. 1 */
   volume: number;
+  /** Bus volumes 0 .. 1 (under the master volume). */
+  sfxVolume: number;
+  voiceVolume: number;
+  ambientVolume: number;
+  musicVolume: number;
   /** First-time learning cards in flight. */
   learningCards: boolean;
   /** Head bob / camera tilt intensity 0..1 (motion sickness). */
@@ -31,6 +36,10 @@ const DEFAULTS: Settings = {
   sensitivity: 1,
   mouseSmoothing: true,
   volume: CONFIG.audio.masterVolume,
+  sfxVolume: 1,
+  voiceVolume: 1,
+  ambientVolume: 0.8,
+  musicVolume: 0.7,
   learningCards: true,
   headBob: 1,
   xrScale: 0.8,

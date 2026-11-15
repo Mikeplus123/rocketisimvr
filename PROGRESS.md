@@ -137,6 +137,10 @@ Story mode ("Last Light") is archived: branch `archive/story-mode`, tag `story-m
   Lab: loose parts = dynamic cylinders (stack, throw, collide), table / shelves / floor fixed, attached parts = colliders of a kinematic assembly body; 6DoF hold with grab offset, two-hand carry for big parts, pull-to-detach, tip pokes on all press buttons, short fading laser, aim outline + tick. Desktop: hold left click = carry / drag, wheel / Q / E turn, right click throw.
   Not done: parts keep 1:20 size in the hand (old comfort scaling removed for physics); loose part tilt is not saved (upright after reload). `src/interact/interact.test.ts` 20 passing.
 
+- [x] **S4 Phase 2 - audio engine.** `src/audio/`: `registry.ts` (every sound ID: file, bus, mode oneshot / loop / fit, volume, positional, pitchRandom, maxInstances, syncPoint; `EVENTS` table), `dsp.ts` (silence trim, 0.3 s equal-power crossfade loop, fit plan, sync-point scheduling, engine lowpass / pitch), `engine.ts` (buses sfx / voice / ambient / music under master, 24 voices, voice ducks the engine chain, HRTF panners, THREE.AudioListener following the view camera), `index.ts` (`installAudio`).
+  Game code calls `audio.play(id)` / `audio.event(name)` / `audio.setFlight(throttle, density, q)`; unlock on first click / key / Enter VR; 4 new bus sliders in Settings (saved).
+  No sound files yet: every slot falls back to the old synth sound or silence; list + sources in `docs/ASSETS_TODO.md`. `src/audio/dsp.test.ts` 10 passing.
+
 ## Testing on a Quest (exact steps)
 1. PC: `npm run build`, then `npx vite preview --host --port 4173` and `cloudflared tunnel --url http://localhost:4173`
    (any HTTPS tunnel; or `npm run dev:vr` + `https://<pc-ip>:5173` on the same Wi-Fi and accept the certificate).
