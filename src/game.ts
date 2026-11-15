@@ -29,6 +29,10 @@ import { Hud } from './ui/hud';
 import { Menus } from './ui/menus';
 import { LAB_SPAWN, MissionLab } from './lab/missionLab';
 import { TABLE } from './lab/room';
+import { DEBRIEF_POSE } from './lab/debrief';
+import { equipment, missionOf } from './lab/missions';
+import { diagnose, type FailureContext, type FlightReport } from './sim/flight/failure';
+import type { FlightSim } from './sim/flight/flightSim';
 import { XRSystem } from './xr/xr';
 import { DebugPanel, VRMenu, type MenuAction } from './xr/vrMenu';
 import { crewModules, Interior } from './crew/interior';
@@ -322,6 +326,15 @@ export class Game {
         },
         prompt: (text) => this.hud.setPrompt(text ? { text, tone: 'hover' } : { text: '', tone: 'none' }),
         inside: () => this.enterInterior(),
+        retry: () => this.launch(true),
+        moveTo: (x, z, yaw) => {
+          this.player.setPose(x, z, yaw);
+          if (this.xr.presenting) {
+            this.xr.fade(1, 0);
+            this.xr.place(x, 0, z, yaw);
+            this.xr.fade(0, 0.5);
+          }
+        },
       });
     }
     return this.lab;
@@ -429,7 +442,8 @@ export class Game {
           say: (text) => this.radio(text),
           onEvent: () => {},
           ambience: () => {},
-          fade: (k, secs) => this.xr.fade(k, secs),
+          fade: (k, secs, white) => this.xr.fade(k, secs, white),
+          report: (sim, corridor) => this.flightReport(sim, corridor),
         },
       });
     }
@@ -464,9 +478,45 @@ export class Game {
     this.hud.setMiniVisible(false);
     this.hud.setFlight(true);
     this.hud.setPrompt({ text: '', tone: 'none' });
+    this.flown = { stats, fell: ft.fellList, dry: ft.dryList };
+    lab.showDebrief(null);
     this.flight.start(ft.tree, stats, skipRollout, true);
     return true;
   }
+
+  private flown: { stats: RocketStats; fell: Array<{ uid: string; name: string }>; dry: Array<{ uid: string; name: string }> } | null = null;
+  /** Extra facts for the next debrief, set by the mission in flight. */
+  reportExtra: Partial<FailureContext> = {};
+
+  /** Flight over: white-out, back in the lab standing in front of the DEBRIEF BOARD. */
+  private flightReport(sim: FlightSim, corridor: number): void {
+    const lab = this.ensureLab();
+    const m = missionOf(store.state);
+    const report = diagnose(sim, {
+      hangar: this.flown?.stats ?? this.stats,
+      getDef,
+      parts: PART_LIST,
+      fell: this.flown?.fell,
+      dry: this.flown?.dry,
+      mission: { name: m.name, crew: m.crew, days: m.days },
+      equipment: equipment(store.state),
+      corridor,
+      ...this.reportExtra,
+    });
+    this.reportExtra = {};
+    this.lastReport = report;
+    const samples = sim.telemetry.map((t): [number, number, number] => [t.t, t.downrange, t.alt]);
+    this.flightMode?.exit();
+    lab.showDebrief(report, samples);
+    this.player.setPose(DEBRIEF_POSE.x, DEBRIEF_POSE.z, DEBRIEF_POSE.yaw);
+    if (this.xr.presenting) this.xr.place(DEBRIEF_POSE.x, 0, DEBRIEF_POSE.z, DEBRIEF_POSE.yaw);
+    this.xr.fade(1, 0, true);
+    this.xr.fade(0, 1.4, true);
+    if (report.ok) audio.scan();
+    else audio.error();
+  }
+
+  lastReport: FlightReport | null = null;
 
   private leaveFlight(): void {
     this.mode = 'playing';

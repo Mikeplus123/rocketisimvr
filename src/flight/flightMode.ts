@@ -65,8 +65,10 @@ export interface FlightHost {
     onEvent(ev: FlightEvent, sim: FlightSim): void;
     /** Outdoor wind 0..1 while boarding (0 = sealed in the capsule). */
     ambience(wind: number): void;
-    /** Screen fade to black (k = 1) over `secs`. */
-    fade(k: number, secs: number): void;
+    /** Screen fade to black (k = 1) over `secs`; `white` = the debrief fade. */
+    fade(k: number, secs: number, white?: boolean): void;
+    /** The flight is over: debrief in the lab (in-world board). */
+    report?(sim: FlightSim, corridor: number): void;
   };
 }
 
@@ -98,6 +100,14 @@ export class FlightMode {
   private holdT = 0;
   private ideal: Array<[number, number]> = [];
   private guide: Autopilot | null = null;
+  /** Cockpit flight: the debrief happens on the board in the lab. */
+  private boardFlight = false;
+  private slow = false;
+  private whiteOut = false;
+  private givenUp = false;
+  private orbitT = 0;
+  /** Missions switch this off and end the flight themselves. */
+  autoEnd = true;
   /** Tests: lowest time warp of a cockpit flight. */
   debugWarp = 1;
   private beepT = 0;
@@ -172,6 +182,9 @@ export class FlightMode {
     this.tree = cloneTree(tree);
     this.stats = stats;
     this.storyFlight = story && !!this.host.story;
+    this.boardFlight = this.storyFlight;
+    this.slow = this.whiteOut = this.givenUp = false;
+    this.orbitT = 0;
     this.storyMode = this.storyFlight;
     setSunNight(this.storyFlight);
     this.fs.setNight(this.storyFlight ? 1 : 0);
@@ -438,7 +451,13 @@ export class FlightMode {
     } else if (this.state === 'ending') {
       if (!paused) {
         this.endTimer -= dt;
-        simDt = dt;
+        // cockpit flights: a short slow-motion moment, then white
+        simDt = dt * (this.slow ? 0.3 : 1);
+        if (this.slow && this.cockpit && this.storyFlight) sim.advance(dt * 0.3, 1);
+        if (this.slow && !this.whiteOut && this.endTimer < 0.9) {
+          this.whiteOut = true;
+          this.host.story?.fade(1, 0.8, true);
+        }
         if (this.endTimer <= 0) this.showDebrief();
       }
     }
@@ -654,6 +673,17 @@ export class FlightMode {
     } else if (c.coast) sim.input.targetAng = null;
     // the path is closed with a little margin: BOOST switches itself off
     if (c.coast && sim.inOrbit && sim.orbit.periAlt > E.orbitPeriapsis + 10_000) c.boostBlocked = true;
+    // no way to orbit any more: do not make the player wait for the ground
+    if (this.state === 'flying' && !this.givenUp && !sim.inOrbit && sim.vVert < 0 && sim.stats.maxAlt > 80_000 && sim.alt < 70_000) {
+      this.givenUp = true;
+      this.say('We are falling back into the air. This flight is over.', 'bad');
+      this.finishSoon(2.6, true);
+    }
+    // orbit: a moment to enjoy it, then home for the debrief (missions decide for themselves)
+    if (this.autoEnd && c.boostBlocked && sim.inOrbit && this.state === 'flying') {
+      this.orbitT += dt;
+      if (this.orbitT > 14) this.finishSoon(2.2, true);
+    }
     // fast-forward the quiet coast up to the burn
     const quiet = c.coast && !c.boostHeld && !sim.inOrbit && sim.orbit.timeToApo > lead + 30 && sim.q < 20;
     c.warp = Math.max(this.debugWarp, quiet ? 4 : 1);
@@ -1032,19 +1062,22 @@ export class FlightMode {
         this.finishSoon(1.6);
         break;
       case 'ended':
-        this.showDebrief();
+        if (this.boardFlight && this.state === 'flying') this.finishSoon(1.8, true);
+        else this.showDebrief();
         break;
       default:
         break;
     }
   }
 
-  private finishSoon(delay: number): void {
+  /** @param stay keep the view in the cabin (nothing blew up) */
+  private finishSoon(delay: number, stay = false): void {
     if (this.state !== 'flying') return;
     this.state = 'ending';
-    this.endTimer = delay;
+    this.endTimer = this.boardFlight ? Math.min(delay, 2.6) : delay;
+    this.slow = this.boardFlight;
     this.map.setVisible(false);
-    if (this.storyFlight && this.cockpit) {
+    if (this.storyFlight && this.cockpit && !stay) {
       // the cabin is gone: watch from outside
       this.cockpit.end();
       this.storyFlight = false;
@@ -1064,6 +1097,10 @@ export class FlightMode {
     this.hud.setVisible(false);
     if (this.cockpit && this.storyFlight) this.cockpit.end();
     audio.flightUpdate(0, 0, 0, 0, 0);
+    if (this.boardFlight && this.host.story?.report) {
+      this.host.story.report(sim, this.report.corridor);
+      return;
+    }
     this.host.input.exitLock();
     this.debrief.show(analyzeFlight(sim, this.stats), sim.telemetry, sim.events, this.host.isSandbox());
   }

@@ -37,6 +37,8 @@ import { buildRecipe } from './recipes';
 import { Shop } from './shop';
 import { Boards, type Paper } from './boards';
 import { missionOf } from './missions';
+import { DEBRIEF, DEBRIEF_BUTTONS, DebriefBoard, FlightReplay } from './debrief';
+import type { FlightReport } from '../sim/flight/failure';
 
 /** Model scale on the table. */
 export const LAB_SCALE = 1 / 20;
@@ -78,6 +80,10 @@ export interface LabHooks {
   prompt(text: string): void;
   /** Step inside the crew modules (preview). */
   inside(): void;
+  /** Debrief board: fly again (straight to the countdown). */
+  retry(): void;
+  /** Put the player somewhere in the lab (debrief buttons). */
+  moveTo(x: number, z: number, yaw: number): void;
 }
 
 interface Loose {
@@ -152,6 +158,12 @@ export class MissionLab implements WalkWorld {
   private minY = 0;
   private modelH = 0;
   private sugY = TABLE.top;
+  /** Flight debrief board, hologram replay over the table, red glow on the responsible part. */
+  readonly debrief = new DebriefBoard();
+  readonly replay = new FlightReplay();
+  private redMark = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 24, 1, true), new THREE.MeshBasicMaterial({ color: 0xff2414, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false }));
+  redUid: string | null = null;
+  private clock = 0;
   private modelParts = new THREE.Group();
   private full = new THREE.Group();
   private mergedGeos: THREE.BufferGeometry[] = [];
@@ -263,6 +275,29 @@ export class MissionLab implements WalkWorld {
     this.leverHandle.position.set(LEVER.x - 0.1, LEVER.y0, LEVER.z);
     this.scene.add(this.rim, post, this.leverHandle);
     this.colliders.push({ minX: LEVER.x - 0.05, maxX: LEVER.x + 0.05, minZ: LEVER.z - 0.05, maxZ: LEVER.z + 0.05 });
+    // flight debrief: board with three buttons, replay over the table, red glow on the model
+    this.scene.add(this.debrief.group, this.replay.group);
+    this.redMark.visible = false;
+    this.redMark.renderOrder = 6;
+    this.model.add(this.redMark);
+    this.colliders.push({ minX: DEBRIEF.x - 0.75, maxX: DEBRIEF.x + 0.75, minZ: DEBRIEF.z - 0.5, maxZ: DEBRIEF.z + 0.5 });
+    const m = room.missions;
+    const how: Record<string, string> = { retry: 'RETRY FLIGHT - press: fly this rocket again', fix: 'FIX IN LAB - press: go to the build table', mission: 'CHOOSE MISSION - press: go to the mission cards' };
+    for (const id of DEBRIEF_BUTTONS) {
+      this.presses.push({
+        pos: this.debrief.buttons[id],
+        r: 0.1,
+        label: () => how[id],
+        press: (hand) => {
+          audio.click();
+          hand.thump();
+          this.debrief.press(id);
+          if (id === 'retry') h.retry();
+          else if (id === 'fix') h.moveTo(TABLE.x, TABLE.z + 1.4, 0);
+          else h.moveTo(m.x + Math.sin(m.ry) * 0.95, m.z + Math.cos(m.ry) * 0.95, m.ry);
+        },
+      });
+    }
     // hologram particle burst for a snap (one draw call, reused)
     const bg = new THREE.BufferGeometry();
     bg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(64 * 3), 3));
@@ -478,6 +513,26 @@ export class MissionLab implements WalkWorld {
     this.placeModel();
   }
 
+  /** After a flight: the verdict on the board, the path over the table, the responsible part glowing red. */
+  showDebrief(report: FlightReport | null, samples: Array<[number, number, number]> = []): void {
+    this.debrief.show(report);
+    if (report) this.replay.show(samples, report.failT);
+    else this.replay.hide();
+    this.redUid = report?.partUid ?? null;
+    this.placeRed();
+  }
+
+  private placeRed(): void {
+    const uid = this.redUid;
+    const pl = uid ? this.layout[uid] : null;
+    const node = uid ? store.state.rocket.nodes[uid] : null;
+    this.redMark.visible = !!pl && !!node;
+    if (!pl || !node) return;
+    const def = getDef(node.defId);
+    this.redMark.position.set(pl.x, pl.y, pl.z);
+    this.redMark.scale.set(Math.max(0.4, def.radius) * 1.25, def.height * 1.08, Math.max(0.4, def.radius) * 1.25);
+  }
+
   /** Lowest lift: the top of the model stays 0.3 m above the table. */
   private get liftMin(): number {
     return Math.min(0, 0.3 - this.modelH * S);
@@ -536,6 +591,7 @@ export class MissionLab implements WalkWorld {
     this.minY = minY;
     this.modelH = isEmpty(tree) ? 0 : bounds.maxY - bounds.minY;
     this.placeModel();
+    this.placeRed();
     this.full.position.set(MOUNT.x, MOUNT.top - minY, MOUNT.z);
     this.room.key.shadow.needsUpdate = true;
     this.h.renderer.shadowMap.needsUpdate = true;
@@ -621,25 +677,31 @@ export class MissionLab implements WalkWorld {
   }
 
   /** The tree that actually flies: HARD drops unlocked parts and starves hose-less engines. */
-  flightTree(): { tree: RocketTree; fell: number; dry: number } {
+  flightTree(): { tree: RocketTree; fell: number; dry: number; fellList: Array<{ uid: string; name: string }>; dryList: Array<{ uid: string; name: string }> } {
     const s = store.state;
     const tree = cloneTree(s.rocket);
     let fell = 0;
     let dry = 0;
+    const fellList: Array<{ uid: string; name: string }> = [];
+    const dryList: Array<{ uid: string; name: string }> = [];
     if (this.hard) {
       for (const uid of Object.keys(s.rocket.nodes)) {
-        if (uid !== tree.rootUid && tree.nodes[uid] && s.items[uid]?.locked === false) fell += removeSubtree(tree, uid).length;
+        if (uid !== tree.rootUid && tree.nodes[uid] && s.items[uid]?.locked === false) {
+          fellList.push({ uid, name: getDef(tree.nodes[uid].defId).name });
+          fell += removeSubtree(tree, uid).length;
+        }
       }
       for (const n of Object.values(tree.nodes)) {
         const e = getDef(n.defId).engine;
         const tank = s.hoses?.[n.uid];
         if (e && e.fuelType !== 'solid' && (!tank || !tree.nodes[tank])) {
+          dryList.push({ uid: n.uid, name: getDef(n.defId).name });
           n.defId = deadEngine(n.defId);
           dry++;
         }
       }
     }
-    return { tree, fell, dry };
+    return { tree, fell, dry, fellList, dryList };
   }
 
   /** HARD problems for the checklist: [unlocked parts, liquid engines without a hose]. */
@@ -779,6 +841,10 @@ export class MissionLab implements WalkWorld {
   update(dt: number, active: boolean, hands: Hand[]): void {
     this.physics(dt);
     this.shop.update(dt);
+    this.clock += dt;
+    this.debrief.update(dt, this.clock);
+    this.replay.update(dt);
+    if (this.redMark.visible) (this.redMark.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.3 * Math.sin(this.clock * 6);
     if (this.burstT < 0.55) {
       this.burstT += dt;
       const pos = this.burst.geometry.getAttribute('position') as THREE.BufferAttribute;

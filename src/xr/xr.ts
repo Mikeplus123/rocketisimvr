@@ -76,7 +76,7 @@ export class XRSystem {
   private recenterAt: { x: number; z: number } | null = null;
   private sides: Record<'left' | 'right', Side>;
   private overlay: THREE.Mesh;
-  private ou: { uFade: { value: number }; uVig: { value: number } };
+  private ou: { uFade: { value: number }; uVig: { value: number }; uCol: { value: THREE.Color } };
   private fadeTarget = 0;
   private fadeRate = 4;
   private turnArmed = true;
@@ -145,7 +145,7 @@ export class XRSystem {
     this.sides.left.grip.add(this.watch);
 
     // comfort vignette + fade: one quad glued to the head
-    const u = (this.ou = { uFade: { value: 0 }, uVig: { value: 0 } });
+    const u = (this.ou = { uFade: { value: 0 }, uVig: { value: 0 }, uCol: { value: new THREE.Color(0, 0, 0) } });
     this.overlay = new THREE.Mesh(
       new THREE.PlaneGeometry(2, 2),
       new THREE.ShaderMaterial({
@@ -154,7 +154,7 @@ export class XRSystem {
         depthTest: false,
         depthWrite: false,
         vertexShader: 'varying vec2 vUv; void main(){ vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: 'uniform float uFade; uniform float uVig; varying vec2 vUv; void main(){ float r = length(vUv); float a = max(uFade, uVig * smoothstep(0.14, 0.34, r)); gl_FragColor = vec4(0.0, 0.0, 0.0, a); }',
+        fragmentShader: 'uniform float uFade; uniform float uVig; uniform vec3 uCol; varying vec2 vUv; void main(){ float r = length(vUv); float vg = uVig * smoothstep(0.14, 0.34, r); gl_FragColor = vec4(uCol * step(vg, uFade), max(uFade, vg)); }',
       }),
     );
     this.overlay.position.z = -0.2;
@@ -268,8 +268,9 @@ export class XRSystem {
     return !!this.seat;
   }
 
-  /** Fade the view to black (k = 1) or back (k = 0). */
-  fade(k: number, seconds = 0.3): void {
+  /** Fade the view to black (or white) (k = 1) or back (k = 0). */
+  fade(k: number, seconds = 0.3, white = false): void {
+    this.ou.uCol.value.setScalar(white ? 1 : 0);
     this.fadeTarget = k;
     this.fadeRate = seconds > 0 ? 1 / seconds : 1e6;
     if (seconds <= 0) this.ou.uFade.value = k;
