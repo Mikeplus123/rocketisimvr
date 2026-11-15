@@ -194,6 +194,9 @@ export class FlightSim {
   progradeAllowed = false;
   /** Story: STABILITY ASSIST. Off = no automatic hold, the rocket drifts unless steered. */
   private assist = true;
+  /** Cockpit: extra angular acceleration from wind gusts (rad/s^2) and a multiplier on the stress limit (easy mode). */
+  disturb = 0;
+  stressLimit = 1;
 
   setAssist(on: boolean): void {
     this.assist = on;
@@ -727,7 +730,7 @@ export class FlightSim {
       this.placeOnPad();
     } else {
       if (!this.onGround) {
-        this.angVel += ((torque + ctrl) / v.inertia) * dt;
+        this.angVel += ((torque + ctrl) / v.inertia + this.disturb) * dt;
         this.ang = wrap(this.ang + this.angVel * dt);
       }
       this.integrate(dt, accX, accY);
@@ -842,7 +845,7 @@ export class FlightSim {
     this.stressTurn = (q * Math.min(aoa, Math.PI / 2)) / L.qAlpha;
     this.stress = Math.max(this.stressQ, this.stressTurn);
     if (this.phase !== 'flight' || this.onGround) return;
-    if (this.stress >= 1) this.overStress += dt * Math.min(4, this.stress);
+    if (this.stress >= this.stressLimit) this.overStress += dt * Math.min(4, this.stress);
     else this.overStress = Math.max(0, this.overStress - dt);
     if (this.overStress > 0.25) {
       if (this.vVert < -50 && this.stats.maxAlt > 40_000) {

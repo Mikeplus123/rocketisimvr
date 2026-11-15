@@ -31,7 +31,11 @@ import { Boarding } from './boarding';
 import { GROUND_DROP, SUN_INERTIAL, setSunNight } from './frame';
 import { MapView } from './mapView';
 import { HANGAR_DISTANCE } from './padSite';
-import { CABIN_LAYER, Deck, type DeckHost } from './deck';
+import { CABIN_LAYER, type DeckHost } from './deck';
+import { Cockpit } from '../flight2/cockpit';
+import { inputLock } from '../core/inputLock';
+import { missionOf } from '../lab/missions';
+import { store } from '../core/store';
 import type { XRSystem } from '../xr/xr';
 import type { WalkWorld } from '../player/controller';
 import { storyAudio } from '../core/storyAudio';
@@ -135,7 +139,7 @@ export class FlightMode {
   private said = new Set<string>();
   private paused = false;
   /** Story: the player flies from the cockpit (no autopilot, no HUD). */
-  cockpit: Deck | null = null;
+  cockpit: Cockpit | null = null;
   private storyFlight = false;
   private storyMode = false;
   boarding: Boarding | null = null;
@@ -280,11 +284,13 @@ export class FlightMode {
   /** Story: the player is in the seat; the cabin is built into the capsule. */
   private enterCockpit(): void {
     const sim = this.sim!;
-    this.cockpit ??= new Deck(this.fs, this.host.story!.cockpit);
+    this.cockpit ??= new Cockpit(this.fs, this.host.story!.cockpit);
     const crew = sim.vehicle.list.filter((p) => p.def.crew);
     const seats = crew.reduce((n, p) => n + p.def.crew!.seats, 0);
     const top = crew.find((p) => p.def.crew!.seats > 0) ?? crew[0];
-    this.cockpit.begin(sim, top?.uid ?? null, Math.max(1, seats));
+    this.cockpit.begin(sim, top?.uid ?? null, Math.max(1, seats), missionOf(store.state).far ? 'moon' : 'orbit', store.state.difficulty === 'hard' ? 'normal' : 'easy');
+    // the state machine ends the flight: slow-motion moment, fade, debrief board in the lab
+    this.cockpit.onOver = (st) => this.finishSoon(st === 'FAILED' ? 2.6 : 3.2, true);
     this.computeIdeal();
     this.guide = new Autopilot(sim);
     this.corridorOn = this.corridorAll = 0;
@@ -391,7 +397,9 @@ export class FlightMode {
    */
   update(dt: number, paused: boolean, controls: boolean): void {
     const sim = this.sim;
+    inputLock.set('cutscene', !!sim && (this.state === 'rollout' || this.state === 'ending'));
     if (!sim || this.state === 'idle') return;
+    void [this.guide, this.givenUp, this.orbitT, this.beepT, this.holdSaid];
     const input = this.host.input;
     const fs = this.fs;
     if (!paused) this.visualTime += dt;
@@ -552,43 +560,14 @@ export class FlightMode {
   private storyCountdown(dt: number, sim: FlightSim, controls: boolean): void {
     const c = this.cockpit!;
     void controls;
-    const before = Math.ceil(this.count);
-    // real launch rule: not ready at T-10 = automatic hold
-    const hold = !c.countdownGo && this.count <= 10;
-    if (hold && !c.holding) {
-      this.say('Holding at T minus ten. Finish the switches.', 'warn');
-      audio.warning();
-    } else if (!hold && c.holding && this.count > 0) this.say('Systems are go. Resuming the count.', 'good');
-    c.holding = hold || (this.count <= 0 && !c.ignited);
-    if (!hold) this.count = Math.max(0, this.count - dt);
-    if (c.ignited && this.count > 3) this.count = 3;
-    const n = Math.ceil(this.count);
-    if (n < before) {
-      if (n <= 10 && n > 0) audio.countTick();
-      if (n === 45) this.say('T minus 45. Main power, then fuel pumps.');
-      if (n === 30) this.say('T minus 30. Guidance and comms next.');
-      if (n === 20) this.say('T minus 20. Arm the engines.');
-      if (n === 10 && c.countdownGo) this.say('Go for launch. Flip the guard, press IGNITION.', 'good');
-      if (n === 5) this.say('Five. Water on the pad.');
-    }
-    c.countdownLeft = this.count;
+    // T-60, switches in order, HOLD at T-10, guard + IGNITION, throttle up: all in the cockpit
+    const go = c.countdownStep(dt, sim);
+    this.count = c.countdownLeft;
     if (c.ignited) this.igniteT += dt;
-    sim.advance(dt, 1);
-    if (this.count <= 0) {
-      if (!c.ignited) {
-        if (!this.holdSaid) {
-          this.holdSaid = true;
-          this.say('Holding at zero. Flip the guard and press IGNITION.', 'warn');
-        }
-        return;
-      }
-      if (this.igniteT > 2.2) {
-        sim.release();
-        this.state = 'flying';
-        audio.countTick(true);
-        this.shakeKick = 1;
-        this.say('Lift-off! Follow the rings with the wheel.', 'good');
-      }
+    if (go) {
+      sim.release();
+      this.state = 'flying';
+      this.shakeKick = 1;
     }
   }
 
@@ -627,84 +606,17 @@ export class FlightMode {
   /** Everything the cabin shows instead of a HUD: corridor, stress glow, fuel tubes, stage / boost lights. */
   private deckFlight(dt: number, sim: FlightSim): void {
     const c = this.cockpit!;
-    const v = sim.vehicle;
-    const E = CONFIG.flight.earth;
-    // stress: the cabin glows orange, then red (Max-Q): easing the lever down lowers it
-    c.stress += (THREE.MathUtils.clamp((sim.stress - 0.45) / 0.5, 0, 1) - c.stress) * Math.min(1, dt * 4);
-    if (sim.stress > 0.7) {
-      this.sayOnce('ease', 'Max-Q! The air is pushing hard. Ease the thrust lever back.', 'warn');
-      if (!this.said.has('card:maxq')) {
-        this.said.add('card:maxq');
-        c.note(CARDS.maxq);
-      }
-    }
-    // fuel per stage
-    const fracs: number[] = [];
-    for (const g of v.groups) {
-      let f = 0;
-      for (const t of g.tanks) if (v.parts[t].attached) f += v.parts[t].fuel;
-      if (g.capacity > 0 && g.tanks.some((t) => v.parts[t].attached)) fracs.push(f / g.capacity);
-    }
-    c.setFuel(fracs);
-    if (c.stageGlow) {
-      this.beepT -= dt;
-      if (this.beepT <= 0) {
-        this.beepT = 1.3;
-        audio.warning();
-      }
-      if (!v.hasNextStage) c.stageGlow = false;
-    }
-    // guidance cuts the engines once the arc is high enough; BOOST at the top closes the orbit
-    if (!c.coast && !sim.inOrbit && sim.alt > 70_000 && sim.orbit.apoAlt >= 180_000) {
-      c.coast = true;
-      sim.progradeAllowed = true;
-      sim.input.sas = 'prograde';
-      this.say('Engines off. Coast up to the top of the arc.', 'good');
-      c.note(CARDS.apoapsis ?? CARDS.orbit);
-    }
-    // the orbit burn must be centred on the top of the arc: a weak engine has to start minutes early
-    const lead = this.guide ? this.guide.insertLead() : 30;
-    c.boostHere = c.coast && !sim.inOrbit && sim.altCom > E.spaceAlt && (sim.orbit.timeToApo < lead + 4 || sim.vVert < 0);
-    if (c.boostHere) this.sayOnce('boost', 'BOOST now! Hold it until the path closes into a ring.', 'good');
-    if (c.coast && !sim.inOrbit) {
-      // burning: along the horizon, nose a little up while falling; coasting: nose along the path
-      sim.input.targetAng = c.boostHeld && this.guide ? this.guide.insertAngle() : null;
-      if (!c.boostHere && sim.orbit.timeToApo < lead + 25) this.sayOnce('ready', 'Coming up on the top of the arc. Hand on BOOST.');
-    } else if (c.coast) sim.input.targetAng = null;
-    // the path is closed with a little margin: BOOST switches itself off
-    if (c.coast && sim.inOrbit && sim.orbit.periAlt > E.orbitPeriapsis + 10_000) c.boostBlocked = true;
-    // no way to orbit any more: do not make the player wait for the ground
-    if (this.state === 'flying' && !this.givenUp && !sim.inOrbit && sim.vVert < 0 && sim.stats.maxAlt > 80_000 && sim.alt < 70_000) {
-      this.givenUp = true;
-      this.say('We are falling back into the air. This flight is over.', 'bad');
-      this.finishSoon(2.6, true);
-    }
-    // orbit: a moment to enjoy it, then home for the debrief (missions decide for themselves)
-    if (this.autoEnd && c.boostBlocked && sim.inOrbit && this.state === 'flying') {
-      this.orbitT += dt;
-      if (this.orbitT > 14) this.finishSoon(2.2, true);
-    }
-    // fast-forward the quiet coast up to the burn
-    const quiet = c.coast && !c.boostHeld && !sim.inOrbit && sim.orbit.timeToApo > lead + 30 && sim.q < 20;
-    c.warp = Math.max(this.debugWarp, quiet ? 4 : 1);
-    if (c.coast && c.boostHeld && !v.canStillThrust()) this.sayOnce('dry', v.hasNextStage ? 'This engine is done. Press STAGE, then BOOST again.' : 'No fuel left to boost.', 'warn');
-    // corridor rings in the window
-    // above the thick air the flight computer keeps the nose on the path; the player watches the globe
-    if (sim.alt > 45_000 && sim.input.sas !== 'prograde' && c.sw[2]) {
-      sim.progradeAllowed = true;
-      sim.input.sas = 'prograde';
-      this.sayOnce('guided', 'Guidance has the nose now. Watch the globe: STAGE when it glows.', 'good');
-    }
-    const powered = !c.coast && sim.alt > 250 && sim.alt < 45_000 && sim.thrust > 0;
-    if (powered) {
-      const step = Math.max(500, sim.alt * 0.22);
-      const errs: number[] = [];
-      for (let i = 0; i < 6; i++) errs.push(sim.pitchDeg - this.idealPitch(sim.alt + (i + 1) * step));
-      c.setCorridor(errs);
+    c.flightStep(dt, sim);
+    // share of the powered climb flown on the target (debrief stars)
+    if (c.fsm.state === 'ASCENT' && sim.thrust > 0 && sim.alt > 250 && sim.alt < 60_000) {
       this.corridorAll += dt;
-      if (Math.abs(sim.pitchDeg - this.idealPitch(sim.alt)) < 5) this.corridorOn += dt;
-    } else c.setCorridor(null);
-    this.host.xr.extraVignette = THREE.MathUtils.clamp((sim.gForce - 2.6) / 3.5, 0, 0.55);
+      if (Math.abs(sim.pitchDeg - this.idealPitch(sim.alt)) < 6) this.corridorOn += dt;
+    }
+  }
+
+  /** Pass 2 (cockpit) scene while the player is in the capsule. */
+  get secondScene(): THREE.Scene | null {
+    return this.cockpit && this.cockpitActive ? this.cockpit.scene : null;
   }
 
   /** Share of the powered ascent flown inside the corridor (0..1) and whether orbit was reached. */

@@ -180,7 +180,7 @@ export class Lever extends Control {
     super(id, label);
     this.value = o.value ?? 0;
     this.aimR = 0.03;
-    this.place();
+    this.refresh();
   }
   override get draggable(): boolean {
     return true;
@@ -194,7 +194,8 @@ export class Lever extends Control {
     const c = this.o.mode === 'slide' ? l.y : Math.atan2(l.z, l.y);
     return clamp((c - this.o.a) / (this.o.b - this.o.a), 0, 1);
   }
-  private place(): void {
+  /** Put the handle and the moving part where `value` says. */
+  refresh(): void {
     const c = this.coord();
     if (this.o.mode === 'slide') this.handle.set(0, c, 0.03);
     else this.handle.set(0, Math.cos(c) * (this.o.length ?? 0.08), Math.sin(c) * (this.o.length ?? 0.08));
@@ -219,7 +220,7 @@ export class Lever extends Control {
         }
       }
     }
-    this.place();
+    this.refresh();
     if (!silent) this.onChange(v, hand);
   }
   poke(): void {}
@@ -253,7 +254,8 @@ export class Guard extends Lever {
   onOpen: (open: boolean) => void = () => {};
   private was = false;
   constructor(id: string, label: string, length = 0.05) {
-    super(id, label, { mode: 'arc', a: Math.PI / 2, b: -Math.PI / 5, length });
+    // closed = lying flat over the button below the hinge; open = flipped up
+    super(id, label, { mode: 'arc', a: Math.PI * 0.95, b: 0.15, length });
     this.aimR = 0.035;
   }
   get open(): boolean {

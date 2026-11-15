@@ -174,8 +174,22 @@ export class RenderSystem {
     return this.composer !== null;
   }
 
+  /** Pass 2 (cockpit / cabin): drawn over the view scene after clearing depth, same camera, no post-processing. */
+  second: THREE.Scene | null = null;
+
   render(dt: number): void {
     this.renderer.info.reset();
+    if (this.second) {
+      const tm = this.renderer.toneMapping;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.render(this.viewScene, this.viewCamera);
+      this.renderer.autoClear = false;
+      this.renderer.clearDepth();
+      this.renderer.render(this.second, this.viewCamera);
+      this.renderer.autoClear = true;
+      this.renderer.toneMapping = tm;
+      return;
+    }
     const ov = this.overlayOn && !!this.overlay;
     for (const p of this.overlayPasses) p.enabled = ov;
     if (this.composer) this.composer.render(dt);

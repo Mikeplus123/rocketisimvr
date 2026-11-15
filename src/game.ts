@@ -2,6 +2,7 @@
  * Game orchestrator: menu -> Mission Lab (build) -> flight. Story mode lives on the
  * branch `archive/story-mode` (tag `story-mode-final`).
  */
+import { inputLock } from './core/inputLock';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CONFIG, type Difficulty } from './config';
@@ -493,6 +494,15 @@ export class Game {
   private flightReport(sim: FlightSim, corridor: number): void {
     const lab = this.ensureLab();
     const m = missionOf(store.state);
+    // verdict of the flight state machine (supplies, power, Moon, bonus star)
+    const fsm = this.flightMode?.cockpit?.fsm;
+    if (fsm) {
+      if (fsm.failure === 'supplies') this.reportExtra.suppliesOut = true;
+      if (fsm.failure === 'power') this.reportExtra.batteryOut = true;
+      if (fsm.state === 'COMPLETE' && fsm.goal === 'moon') this.reportExtra.goalReached = true;
+      if (fsm.state === 'COMPLETE' && fsm.goal === 'orbit') this.reportExtra.bonus = fsm.evaDone;
+    }
+    this.render.second = null;
     const report = diagnose(sim, {
       hangar: this.flown?.stats ?? this.stats,
       getDef,
@@ -547,6 +557,9 @@ export class Game {
         this.flightMode?.hud.setFps(null);
       }
     }
+    // cutscenes and fades: no lasers, hover labels or interaction
+    inputLock.set('fade', this.xr.faded > 0.5);
+    if (!this.inFlight) inputLock.unlock('cutscene');
     let draw = true;
     if (this.inFlight) {
       const f = this.flightMode!;
@@ -555,6 +568,7 @@ export class Game {
       this.xr.update(dt, this.input, f.walkWorld, active);
       f.update(dt, paused, active);
       if (f.cockpit && f.cockpitActive) f.cockpit.renderMonitors(this.render.renderer, dt);
+      this.render.second = f.active ? f.secondScene : null;
       this.vrUi(dt, f.fs.scene, f.fs.camera);
       if (f.active) {
         this.render.setView(f.fs.scene, f.fs.camera);

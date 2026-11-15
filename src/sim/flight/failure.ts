@@ -271,11 +271,11 @@ export function diagnose(sim: FlightSim, c: FailureContext): FlightReport {
   for (const x of sim.telemetry) top = Math.max(top, x.orbitalSpeed);
   const vOrbit = Math.sqrt(CONFIG.flight.earth.mu / (CONFIG.flight.earth.radius + 185_000));
   if (s.fuelOut || fuelLeft < 50) {
-    const straightUp = s.maxAlt > 120_000 && top < 0.45 * vOrbit;
+    const straightUp = s.maxAlt > 120_000 && top < 0.45 * vOrbit && s.gravityLoss > 1500;
     const tank = tankFix(c, need);
     const stage = h.stages.length;
     let fix: string;
-    if (straightUp) fix = `You flew too steeply: gravity ate ${Math.round(s.gravityLoss)} m/s. Keep the nose in the rings so the rocket leans over to flat by 70 km.`;
+    if (straightUp) fix = `You flew too steeply: gravity ate ${Math.round(s.gravityLoss)} m/s. Keep the nose in the rings so the rocket leans over to flat by 70 km.` + (tank ? ` Or: stage ${stage} needs about ${round50(need)} m/s more: ${tank.text}.` : '');
     else if (tank) fix = `Stage ${stage} needs about ${round50(need)} m/s more: ${tank.text}.`;
     else fix = `The rocket is about ${round50(need)} m/s short. Add a stage: a small engine and tank above a separator.`;
     if (!straightUp && (c.corridor ?? 1) < 0.6) fix += ` Staying in the rings (you managed ${Math.round((c.corridor ?? 0) * 100)} %) saves fuel too.`;

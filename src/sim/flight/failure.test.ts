@@ -76,7 +76,8 @@ describe('flight debrief verdicts', () => {
     expect(sim.inOrbit).toBe(false);
     const r = diagnose(sim, ctx(tree, { corridor: 0.9 }));
     expect(r.kind).toBe('suborbital');
-    expect(r.fix).toMatch(/needs about \d+ m\/s more: add (one|two|three) /);
+    // a tank when 1-3 tanks are enough, else a whole new stage: always with the missing speed
+    expect(r.fix).toMatch(/needs about \d+ m\/s more: add (one|two|three) |about \d+ m\/s short\. Add a stage/);
     expect(r.nasa).toContain('Shepard');
   });
 
