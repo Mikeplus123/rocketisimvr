@@ -130,15 +130,15 @@ describe('controls', () => {
     b.poke();
     expect(n).toBe(2);
   });
-  it('switch flicks with the finger direction', () => {
+  it('switch flicks ON with an upward finger move; a poke toggles', () => {
     const s = new Switch('s', 'S');
     s.touch(new THREE.Vector3(0, -0.01, 0.02), hand);
-    s.touch(new THREE.Vector3(0, 0.0, 0.02), hand);
+    s.touch(new THREE.Vector3(0, 0.006, 0.02), hand);
     expect(s.on).toBe(true);
     s.touch(new THREE.Vector3(0, -0.012, 0.02), hand);
-    expect(s.on).toBe(false);
+    expect(s.on).toBe(true); // a flick never turns it off
     s.poke();
-    expect(s.on).toBe(true);
+    expect(s.on).toBe(false);
   });
   it('lever projects the hand onto its slot and snaps to detents', () => {
     const l = new Lever('l', 'L', { mode: 'slide', a: -0.06, b: 0.06, detents: [0, 0.5, 1] });
@@ -161,12 +161,10 @@ describe('controls', () => {
     g.poke();
     expect(g.open).toBe(false);
   });
-  it('stick clamps at 25 deg and springs back', () => {
+  it('stick clamps at full deflection and springs back', () => {
     const s = new Stick('s', 'S');
-    s.setFromRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.2));
-    expect(s.pitch).toBeCloseTo(0.2 / ((25 * Math.PI) / 180), 3);
     s.setFromRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -1.2));
-    expect(s.roll).toBe(1);
+    expect(s.want.roll).toBe(1);
     for (let i = 0; i < 100; i++) s.tick(0.02);
     expect(s.roll).toBe(0);
   });

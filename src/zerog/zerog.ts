@@ -27,7 +27,7 @@ const RX = (a: number): THREE.Matrix4 => new THREE.Matrix4().makeRotationX(a);
 const arr = (v: THREE.Vector3): V3 => [v.x, v.y, v.z];
 
 interface Prop {
-  id: 'food' | 'water' | 'ball' | 'plant' | 'camera';
+  id: 'food' | 'water' | 'plant' | 'camera';
   mesh: THREE.Object3D;
   body: Body;
   r: number;
@@ -190,7 +190,6 @@ export class ZeroG {
     };
     mk('food', Batch.single(P.metal, [[new THREE.CapsuleGeometry(0.03, 0.08, 3, 10), new THREE.Matrix4().makeScale(1.4, 1, 0.35), C.steel]]), [0.35, 0.2, 0.3], 0.07, [0.045, 0.07, 0.015]);
     mk('water', Batch.single(P.glow, [[new THREE.SphereGeometry(0.045, 18, 12), null, 0x3aa0ff]]), [-0.3, 0.1, 0.45], 0.045);
-    mk('ball', Batch.single(P.rubber, [[new THREE.SphereGeometry(0.05, 18, 12), null, C.red]]), [0.4, -0.2, 0.5], 0.05);
     mk('plant', Batch.single(P.panel, [
       [new THREE.CylinderGeometry(0.035, 0.028, 0.05, 12), null, C.white],
       [new THREE.ConeGeometry(0.03, 0.09, 6), T(0.015, 0.07, 0), 0x3f9a3a],

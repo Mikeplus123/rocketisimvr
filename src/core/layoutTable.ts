@@ -88,3 +88,13 @@ export function checkLayout(items: LayoutItem[], eye: V3 = [0, 0, 0], reachMin =
   }
   return bad;
 }
+
+/** A point given in an item's local frame (Euler XYZ, then its position), in the table's frame. */
+export function itemPoint(it: Pick<LayoutItem, 'pos' | 'rot'>, local: V3): V3 {
+  const [X, Y, Z] = axes(it.rot);
+  return [
+    it.pos[0] + X[0] * local[0] + Y[0] * local[1] + Z[0] * local[2],
+    it.pos[1] + X[1] * local[0] + Y[1] * local[1] + Z[1] * local[2],
+    it.pos[2] + X[2] * local[0] + Y[2] * local[1] + Z[2] * local[2],
+  ];
+}

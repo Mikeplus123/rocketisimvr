@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { makeCanvas } from '../parts/textures';
 import type { FlightSim } from '../sim/flight/flightSim';
 import type { FlightScene } from './flightScene';
+import { applyFeedPose, feedPose, FEED_FOV, type FeedPose, type FeedShot } from './feedPose';
 
 export const FEEDS = ['TAIL', 'ENGINE', 'INTERSTAGE', 'PAD', 'FORWARD', 'CHASE'] as const;
 // Quest budget: one small target, 10 pictures a second
@@ -20,6 +21,7 @@ const H = 192;
 const FPS = 10;
 const _t = new THREE.Vector3();
 const _u = new THREE.Vector3();
+const _p = new THREE.Vector3();
 
 function met(sim: FlightSim): string {
   if (!sim.liftedOff) return 'T-  HOLD';
@@ -29,7 +31,9 @@ function met(sim: FlightSim): string {
 }
 
 export class CameraFeeds {
-  readonly cams = FEEDS.map(() => new THREE.PerspectiveCamera(75, W / H, 0.25, 5e7));
+  /** Standalone cameras: never parented to the player rig or the XR camera. */
+  readonly cams = FEEDS.map(() => new THREE.PerspectiveCamera(FEED_FOV, W / H, 0.25, 5e7));
+  private pose: FeedPose = { pos: new THREE.Vector3(), target: new THREE.Vector3(), up: new THREE.Vector3() };
   /** Feed name, mission clock and "no signal" drawn over the picture. */
   readonly overlay: THREE.CanvasTexture;
   selected = 0;
@@ -83,73 +87,40 @@ export class CameraFeeds {
     } else this.select(this.selected + 1);
   }
 
-  /** Puts feed camera `i` on its mount for this frame. @returns false when it has no picture */
+  /**
+   * Puts feed camera `i` on its mount for this frame, from the rocket's pose (never from the
+   * player rig or the XR camera). Every shot looks at the rocket, fixed FOV 50.
+   * @returns false when it has no picture
+   */
   place(i: number, sim: FlightSim): boolean {
     const fs = this.fs;
     const v = sim.vehicle;
     const cam = this.cams[i];
+    const name = FEEDS[i];
+    fs.body.updateWorldMatrix(true, false);
+    if (name === 'FORWARD') {
+      // out of the nose (dev / desktop cycle only, the monitor never picks it)
+      _u.set(-1, 0, 0).transformDirection(fs.body.matrixWorld);
+      fs.bodyPoint(0, v.maxY + 0.25, 0, _p);
+      fs.bodyPoint(0, v.maxY + 40, 0, _t);
+      applyFeedPose(cam, { pos: _p, target: _t, up: _u }, W / H, fs.camera.far);
+      return true;
+    }
     const cap = v.list.find((p) => p.def.id === 'capsule' && p.attached);
-    const capY = cap ? cap.y : fs.mountY;
-    const capR = cap ? cap.def.radius : fs.mountR;
-    const capH = cap ? cap.def.height : 1;
-    const core = Math.max(0.6, Math.sqrt(v.refArea / Math.PI) || 1);
-    // "up" in the picture = the side of the rocket that faces space after the pitch-over
-    _u.set(-1, 0, 0).transformDirection(fs.body.matrixWorld);
-    let fov = 75;
-    switch (FEEDS[i]) {
-      case 'TAIL':
-        fs.bodyPoint(-(capR + 0.5), capY - capH / 2 - 0.5, 0, cam.position);
-        fs.bodyPoint(-capR * 0.3, v.minY - 30, 0, _t);
-        fov = 80;
-        break;
-      case 'ENGINE':
-        fs.bodyPoint(-(core + 2.4), v.minY + 3.4, 1.7, cam.position);
-        fs.bodyPoint(0, v.minY - 2.5, 0, _t);
-        fov = 68;
-        break;
-      case 'INTERSTAGE': {
-        let sy: number | null = null;
-        let sr = core;
-        for (const p of v.list) {
-          if (p.attached && p.def.structure?.separator && (sy === null || p.y < sy)) {
-            sy = p.y;
-            sr = p.def.radius;
-          }
-        }
-        const y = sy ?? v.minY + 1.5;
-        fs.bodyPoint(-(sr + 1.0), y + 3.8, 0.8, cam.position);
-        fs.bodyPoint(0, y - 3.5, 0, _t);
-        fov = 72;
-        break;
-      }
-      case 'PAD': {
-        const site = fs.site;
-        if (!site || !site.group.visible || fs.frame.padPos.length() > 15_000) return false;
-        site.group.localToWorld(cam.position.set(40, 2.5, 46));
-        fs.root.getWorldPosition(_t);
-        _u.set(0, 1, 0).transformDirection(site.group.matrixWorld);
-        const d = cam.position.distanceTo(_t);
-        fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan((Math.max(8, fs.rocketLength) * 1.25) / d)), 2, 62);
-        break;
-      }
-      case 'CHASE':
-        // a tracking camera off to the side and below, the whole rocket in view
-        fs.bodyPoint(-(core + 34), v.minY - 26, 30, cam.position);
-        fs.bodyPoint(0, (v.minY + v.maxY) / 2, 0, _t);
-        fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan((Math.max(8, fs.rocketLength) * 0.8) / 55)), 20, 60);
-        break;
-      default:
-        fs.bodyPoint(0, v.maxY + 0.25, 0, cam.position);
-        fs.bodyPoint(0, v.maxY + 40, 0, _t);
-        fov = 86;
+    let sepY: number | null = null;
+    for (const p of v.list) if (p.attached && p.def.structure?.separator && (sepY === null || p.y < sepY)) sepY = p.y;
+    let padCam: THREE.Vector3 | null = null;
+    if (name === 'PAD') {
+      const site = fs.site;
+      if (!site || !site.group.visible || fs.frame.padPos.length() > 15_000) return false;
+      padCam = site.group.localToWorld(_p.set(40, 2.5, 46));
     }
-    cam.up.copy(_u);
-    cam.lookAt(_t);
-    if (cam.fov !== fov || cam.far !== fs.camera.far) {
-      cam.fov = fov;
-      cam.far = fs.camera.far;
-      cam.updateProjectionMatrix();
-    }
+    const shot: FeedShot = name === 'INTERSTAGE' ? 'SEPARATION' : name;
+    const pose = feedPose(shot, {
+      body: fs.body.matrixWorld, minY: v.minY, maxY: v.maxY, radius: Math.max(0.6, v.maxR || 1), sepY,
+      mountY: cap ? cap.y - cap.def.height / 2 : undefined,
+    }, padCam, this.pose);
+    applyFeedPose(cam, pose, W / H, fs.camera.far);
     return true;
   }
 

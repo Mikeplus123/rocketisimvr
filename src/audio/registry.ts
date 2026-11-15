@@ -24,7 +24,7 @@ const s = (file: string, bus: Bus, mode: SoundDef['mode'], volume: number, extra
 
 /** Flight Director lines (one voice file each, optional). */
 export const FD_LINES = [
-  'power', 'fuel', 'arm', 'hold', 'ignition', 'liftoff', 'throttle_up', 'maxq', 'throttle_back', 'stage', 'coast', 'prograde',
+  'controls', 'power', 'fuel', 'arm', 'hold', 'ignition', 'liftoff', 'throttle_up', 'maxq', 'throttle_back', 'stage', 'coast', 'prograde',
   'circularize', 'orbit', 'seat_release', 'tli', 'transfer', 'correction', 'brake', 'lunar_orbit', 'complete', 'failed',
 ] as const;
 export type FdLine = (typeof FD_LINES)[number];

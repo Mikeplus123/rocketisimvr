@@ -107,6 +107,8 @@ export class Cockpit {
   private overSent = false;
   private seatWas = false;
   private assist: Assist = ASSIST.easy;
+  /** Seconds the "grab the stick or use the thumbsticks" line stays up before POWER is asked for. */
+  private introT = 0;
   // ---- Moon mission
   /** Crew supplies / power of this rocket (mission layer); null = not counted. */
   resources: Resources | null = null;
@@ -276,7 +278,9 @@ export class Cockpit {
     (m.monitor.material as THREE.MeshBasicMaterial).color.set(0xffffff);
     this.zerog.reset();
     this.fsm.start();
-    this.director.say('power');
+    // VR: say once how to fly (stick or thumbsticks), then ask for POWER
+    this.introT = xr.presenting ? 4 : 0;
+    this.director.say(this.introT > 0 ? 'controls' : 'power');
     audio.event('countdown_start');
     this.draw();
   }
@@ -310,6 +314,10 @@ export class Cockpit {
   /** One countdown frame; true = release the clamps now. */
   countdownStep(dt: number, sim: FlightSim): boolean {
     const cd = this.countdown;
+    if (this.introT > 0) {
+      this.introT -= dt;
+      if (this.introT <= 0 && this.director.key === 'controls') this.director.say(cd.next === 0 ? 'power' : cd.next === 1 ? 'fuel' : cd.next === 2 ? 'arm' : 'ignition');
+    }
     const crossed = cd.step(dt, this.ignited);
     this.flags.switches = cd.go;
     if (crossed > 0 && cd.t <= 10 && cd.t > 0 && !audio.hasFile('countdown_t10')) audio.countTick();
@@ -353,7 +361,7 @@ export class Cockpit {
     if (s === this.lastState) return;
     this.lastState = s;
     const line = STATE_LINE[s];
-    if (line) this.director.say(line);
+    if (line && !(line === 'power' && this.introT > 0)) this.director.say(line);
     if (s === 'COAST') this.coast = true;
     if (s === 'COMPLETE') audio.event('complete');
     if (s === 'FAILED') audio.event('failed');
@@ -559,6 +567,7 @@ export class Cockpit {
       this.yaw = THREE.MathUtils.clamp(this.yaw - look.x * 0.0022, -1.3, 1.3);
       this.pitch = THREE.MathUtils.clamp(this.pitch - look.y * 0.0022, -1.0, 0.9);
     }
+    if (live && xr.presenting) this.thumbsticks(dt, hands);
     this.model.controls.update(dt, hands, live);
     if (this.unseated) {
       // floating: the cabin, the airlock and the spacewalk own the hands
@@ -624,6 +633,19 @@ export class Cockpit {
     }
   }
 
+  /** Seated fallback, always on: left thumbstick up / down = throttle, right thumbstick = steering. */
+  private thumbsticks(dt: number, hands: readonly { id: string; connected: boolean; stickX: number; stickY: number }[]): void {
+    const m = this.model;
+    const dz = (v: number): number => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85);
+    const L = hands.find((h) => h.id === 'left' && h.connected);
+    const R = hands.find((h) => h.id === 'right' && h.connected);
+    // stick up (negative Y on a gamepad) = more throttle; the lever stays where it is left
+    const up = L ? -dz(L.stickY) : 0;
+    if (up && !m.throttle.heldBy) m.throttle.setValue(m.throttle.value + up * dt * 0.6);
+    // right stick moves the control stick itself (forward = pitch +), only while no hand holds it
+    if (R && !m.stick.heldBy) m.stick.pad(-dz(R.stickY), dz(R.stickX));
+  }
+
   /** Desktop keyboard shortcuts for the same controls. */
   private keys(dt: number, input: Input): void {
     const m = this.model;
@@ -652,7 +674,17 @@ export class Cockpit {
     const blink = Math.sin(this.time * 9) > 0;
     // switch lamps: on = green, next = pulsing amber
     for (let i = 0; i < 3; i++) m.lamps.setColorAt(i, _col.set(cd.on[i] ? 0x35ff7a : i === cd.next && blink ? 0xffb020 : 0x20262c));
-    m.sw.forEach((s, i) => (s.hot = i === cd.next));
+    m.sw.forEach((s, i) => {
+      s.hot = i === cd.next;
+      // only the pulsing "next" switch takes touch-flicks; the others need a trigger press
+      s.flickable = s.hot;
+      const a = m.arrows[i];
+      a.visible = s.hot && !this.unseated;
+      if (a.visible) {
+        a.position.y = 0.062 + Math.sin(this.time * 6) * 0.006;
+        a.scale.setScalar(1 + 0.2 * Math.max(0, Math.sin(this.time * 9)));
+      }
+    });
     m.lamps.setColorAt(3, _col.set(this.fsm.seatReleaseActive ? (blink ? 0x35ff7a : 0x1c8f45) : 0x20262c));
     m.seat.enabled = this.fsm.seatReleaseActive;
     m.lamps.instanceColor!.needsUpdate = true;

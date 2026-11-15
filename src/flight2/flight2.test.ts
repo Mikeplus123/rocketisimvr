@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { checkLayout } from '../core/layoutTable';
-import { COCKPIT_LAYOUT } from './cockpitLayout';
+import { checkLayout, REACH_MAX, REACH_MIN } from '../core/layoutTable';
+import { COCKPIT_LAYOUT, cockpitHitZones, cockpitZoneSpecs } from './cockpitLayout';
+import { zoneOverlaps, zoneReach } from '../interact/zones';
 import { Countdown, FlightFSM, isOrbit, type Snapshot } from './fsm';
 import { ASSIST, burnLead, circularizeDv, gustAccel, markerOffset, onTarget, qNeedle, targetPitch, warpFor } from './guidance';
 import { Director, LINES, STATE_LINE } from './director';
@@ -15,6 +16,25 @@ const snap = (o: Partial<Snapshot> = {}): Snapshot => ({
 describe('cockpit layout table', () => {
   it('passes: no overlaps, reach, labels face the eye, text height', () => {
     expect(checkLayout(COCKPIT_LAYOUT)).toEqual([]);
+  });
+  it('hit zones: every one reachable 0.30-0.75 m from the seated eye, no two overlap, as big as free space allows', () => {
+    const specs = cockpitZoneSpecs();
+    const r = cockpitHitZones();
+    // every hand control has a zone (a button shares its guard's)
+    const ids = specs.map((s) => s.id).sort();
+    expect(ids).toEqual(['guard_ignition', 'guard_stage', 'seat', 'stick', 'sw_arm', 'sw_fuel', 'sw_power', 'throttle', 'warp']);
+    for (const s of specs) {
+      const { near, far } = zoneReach(s, r.get(s.id)!);
+      expect(near, `${s.id} too close`).toBeGreaterThanOrEqual(REACH_MIN);
+      expect(far, `${s.id} too far`).toBeLessThanOrEqual(REACH_MAX);
+      // capped only by its neighbours: never bigger than it wants
+      expect(r.get(s.id)!).toBeLessThanOrEqual(s.want + 1e-12);
+    }
+    expect(zoneOverlaps(specs, r)).toEqual([]);
+    // still easy to hit (switches sit 6 cm apart, so the cap wins over the 6 cm minimum): ~5 cm, pairs ~8 cm, grabs >= 10 cm across
+    for (const id of ['sw_power', 'sw_fuel', 'sw_arm']) expect(r.get(id)!).toBeGreaterThanOrEqual(0.024);
+    for (const id of ['guard_ignition', 'guard_stage']) expect(r.get(id)!).toBeGreaterThanOrEqual(0.04);
+    for (const id of ['throttle', 'warp', 'stick', 'seat']) expect(r.get(id)!).toBeGreaterThanOrEqual(0.05);
   });
   it('has every required control', () => {
     const ids = COCKPIT_LAYOUT.map((i) => i.id);

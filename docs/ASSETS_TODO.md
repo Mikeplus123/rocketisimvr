@@ -38,7 +38,7 @@ general effects https://freesound.org (CC0 filter) and https://pixabay.com/sound
 | gas_puff.ogg | oneshot | short gas thruster puff |
 | mission_complete.ogg | oneshot, music | short success fanfare |
 | failure.ogg | oneshot, music | short low failure sting |
-| fd_line_<key>.ogg | oneshot, voice | optional Flight Director voice lines; keys: power, fuel, arm, hold, ignition, liftoff, throttle_up, maxq, throttle_back, stage, coast, prograde, circularize, orbit, seat_release, tli, transfer, correction, brake, lunar_orbit, complete, failed (the text of each line is in `src/flight2/director.ts`) |
+| fd_line_<key>.ogg | oneshot, voice | optional Flight Director voice lines; keys: controls, power, fuel, arm, hold, ignition, liftoff, throttle_up, maxq, throttle_back, stage, coast, prograde, circularize, orbit, seat_release, tli, transfer, correction, brake, lunar_orbit, complete, failed (the text of each line is in `src/flight2/director.ts`) |
 
 ## Textures - `public/nasa/` (JPEG, equirectangular 2:1)
 Already there: `earth_day_2k.jpg`, `earth_night_2k.jpg`. Missing files fall back as noted.

@@ -13,6 +13,7 @@ export interface Line {
 }
 
 export const LINES: Record<FdLine, Line> = {
+  controls: { text: 'Grab the stick or use the thumbsticks: left = throttle, right = steering.', gauge: 'stick', tone: 'info' },
   power: { text: 'POWER on: the cabin and computers need electricity first.', gauge: 'switches', tone: 'info' },
   fuel: { text: 'FUEL on: the pumps must fill the engine lines before ignition.', gauge: 'switches', tone: 'info' },
   arm: { text: 'ARM on: this unlocks the engines so IGNITION can fire.', gauge: 'switches', tone: 'info' },

@@ -8,7 +8,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { LayoutItem } from '../core/layoutTable';
 import { Button, ControlSet, Guard, Lever, Stick, Switch } from '../interact/controls';
-import { COCKPIT_LAYOUT, cockpitItem } from './cockpitLayout';
+import { BUTTON_TOP, COCKPIT_LAYOUT, cockpitHitZones, cockpitItem, SEAT_TRAVEL, STICK_GRIP_H, THROTTLE_TRAVEL, WARP_TRAVEL } from './cockpitLayout';
 import { FONT } from './screens';
 import { AXIS_Y, CUPOLA, cupolaFrame, wallPoints } from './hull';
 import { AFT, HATCH } from '../zerog/cabinLayout';
@@ -165,6 +165,8 @@ export interface CockpitModel {
   warp: Lever;
   stick: Stick;
   seat: Lever;
+  /** Arrow above each switch: shown (bobbing) over the next one to use. */
+  arrows: THREE.Object3D[];
   /** Lamps: 0-2 switches, 3 seat release. */
   lamps: THREE.InstancedMesh;
   capIgnition: THREE.MeshBasicMaterial;
@@ -256,6 +258,20 @@ export function buildCockpit(): CockpitModel {
   const labels: LabelSpec[] = [];
   const controls = new ControlSet();
   const L = cockpitItem;
+  // hover highlight: a thin glowing ring round the control (shown by the ControlSet)
+  const hoverMat = new THREE.MeshBasicMaterial({ color: 0x7fe6ff, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending });
+  const ring = (r: number, parent: THREE.Object3D, at: THREE.Vector3, flat = false): THREE.Mesh => {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0018, 6, 32), hoverMat);
+    m.position.copy(at);
+    if (flat) m.rotation.x = Math.PI / 2;
+    m.visible = false;
+    m.renderOrder = 997;
+    parent.add(m);
+    return m;
+  };
+  const arrowGeo = new THREE.ConeGeometry(0.009, 0.02, 12).rotateX(Math.PI);
+  const arrowMat = new THREE.MeshBasicMaterial({ color: 0xffb020, toneMapped: false });
+  const arrows: THREE.Object3D[] = [];
 
   // ------------------------------------------------------------ shell: lathe wall, padded panel seams
   const pts = wallPoints();
@@ -370,6 +386,12 @@ export function buildCockpit(): CockpitModel {
     pivot.rotation.x = 0.45;
     s.root.add(pivot);
     s.moving = pivot;
+    s.hoverMesh = ring(0.02, s.root, new THREE.Vector3(0, 0, 0.006));
+    const arrow = new THREE.Mesh(arrowGeo, arrowMat);
+    arrow.position.set(0, 0.062, 0.012);
+    arrow.visible = false;
+    s.root.add(arrow);
+    arrows.push(arrow);
     group.add(s.root);
     sw.push(s);
     lamps.setMatrixAt(i, mul(f, T(0, 0.029, 0.002)));
@@ -381,7 +403,7 @@ export function buildCockpit(): CockpitModel {
     const f = frameOf(it);
     housing(it, 0.008);
     b.add(P.console, bezel(0.033, 0.033, 0.005, 0.006, 0.004, 0.0015), f, C.darker);
-    const btn = controls.add(new Button(id, it.label!, 0.015, 0.012));
+    const btn = controls.add(new Button(id, it.label!, 0.015, BUTTON_TOP));
     place(btn.root, f);
     const cap = new THREE.MeshBasicMaterial({ color, toneMapped: false });
     const capMesh = new THREE.Mesh(rbox(0.03, 0.03, 0.012, 0.003), cap);
@@ -404,6 +426,9 @@ export function buildCockpit(): CockpitModel {
     guard.moving = cover;
     guard.refresh();
     group.add(guard.root);
+    // guard + button: one target (lift, then press)
+    guard.setCover(btn);
+    guard.hoverMesh = ring(0.03, btn.root, new THREE.Vector3(0, 0, 0.004));
     btn.enabled = false;
     return { btn, guard, cap };
   };
@@ -419,8 +444,9 @@ export function buildCockpit(): CockpitModel {
     return f;
   };
   const thrIt = L('throttle');
-  const throttle = controls.add(new Lever('throttle', thrIt.label!, { mode: 'slide', a: -0.055, b: 0.055 }));
-  place(throttle.root, track(thrIt, 0.055));
+  // full travel with ~12 cm of hand movement, small deadzone; it stays where it is let go
+  const throttle = controls.add(new Lever('throttle', thrIt.label!, { mode: 'slide', a: -THROTTLE_TRAVEL, b: THROTTLE_TRAVEL, span: 0.12, deadzone: 0.004 }));
+  place(throttle.root, track(thrIt, THROTTLE_TRAVEL));
   const tHandle = new THREE.Group();
   tHandle.add(Batch.single(P.rubber, [
     [new THREE.CylinderGeometry(0.004, 0.004, 0.034, 8), mul(T(0, 0, 0.017), RX(Math.PI / 2)), C.steel],
@@ -428,12 +454,13 @@ export function buildCockpit(): CockpitModel {
   ]));
   throttle.root.add(tHandle);
   throttle.moving = tHandle;
+  throttle.hoverMesh = ring(0.026, tHandle, new THREE.Vector3(0, 0, 0.036));
   throttle.refresh();
   group.add(throttle.root);
 
   const warpIt = L('warp');
-  const warp = controls.add(new Lever('warp', warpIt.label!, { mode: 'slide', a: -0.04, b: 0.04, detents: [0, 0.25, 0.5, 0.75, 1] }));
-  place(warp.root, track(warpIt, 0.04));
+  const warp = controls.add(new Lever('warp', warpIt.label!, { mode: 'slide', a: -WARP_TRAVEL, b: WARP_TRAVEL, detents: [0, 0.25, 0.5, 0.75, 1], span: 0.1, deadzone: 0.004 }));
+  place(warp.root, track(warpIt, WARP_TRAVEL));
   const wHandle = new THREE.Group();
   wHandle.add(Batch.single(P.rubber, [
     [new THREE.CylinderGeometry(0.003, 0.003, 0.028, 8), mul(T(0, 0, 0.014), RX(Math.PI / 2)), C.steel],
@@ -441,13 +468,14 @@ export function buildCockpit(): CockpitModel {
   ]));
   warp.root.add(wHandle);
   warp.moving = wHandle;
+  warp.hoverMesh = ring(0.02, wHandle, new THREE.Vector3(0, 0, 0.032));
   warp.refresh();
   group.add(warp.root);
 
   // ------------------------------------------------------------ stick: rubber boot, shaft, contoured grip
   const stIt = L('stick');
   const baseY = -stIt.size[1] / 2;
-  const stick = controls.add(new Stick('stick', 'STICK', 0.11));
+  const stick = controls.add(new Stick('stick', 'STICK', STICK_GRIP_H));
   stick.root.position.set(stIt.pos[0], stIt.pos[1] + baseY, stIt.pos[2]);
   const boot = [[0.034, 0], [0.03, 0.006], [0.033, 0.012], [0.024, 0.018], [0.027, 0.024], [0.017, 0.03], [0.019, 0.036], [0.009, 0.044]].map(([r, y]) => new THREE.Vector2(r, y));
   b.add(P.rubber, new THREE.LatheGeometry(boot, 20), T(stIt.pos[0], stIt.pos[1] + baseY, stIt.pos[2]), C.rubber);
@@ -460,13 +488,14 @@ export function buildCockpit(): CockpitModel {
   ]));
   stick.root.add(sPivot);
   stick.moving = sPivot;
+  stick.hoverMesh = ring(0.028, sPivot, new THREE.Vector3(0, STICK_GRIP_H, 0), true);
   group.add(stick.root);
 
   // ------------------------------------------------------------ seat release: striped pull handle
   const seatIt = L('seat');
   const sf = frameOf(seatIt);
   housing(seatIt, 0.006);
-  const seat = controls.add(new Lever('seat', seatIt.label!, { mode: 'slide', a: 0, b: -0.03, springTo: 0 }));
+  const seat = controls.add(new Lever('seat', seatIt.label!, { mode: 'slide', a: 0, b: -SEAT_TRAVEL, springTo: 0, span: 0.05, deadzone: 0.003 }));
   place(seat.root, sf);
   const bar: Array<[THREE.BufferGeometry, THREE.Matrix4 | null, number]> = [];
   for (let k = 0; k < 6; k++) bar.push([new THREE.CylinderGeometry(0.0075, 0.0075, 0.0152, 10), mul(T((k - 2.5) * 0.015, 0, 0.03), RZ(Math.PI / 2)), k % 2 ? C.rubber : C.yellow]);
@@ -475,8 +504,11 @@ export function buildCockpit(): CockpitModel {
   pull.add(Batch.single(P.rubber, bar));
   seat.root.add(pull);
   seat.moving = pull;
+  seat.hoverMesh = ring(0.05, pull, new THREE.Vector3(0, 0, 0.03));
   seat.refresh();
   group.add(seat.root);
+  // hit zones: big, but only into free space (never overlapping)
+  controls.setZones(cockpitHitZones());
   lamps.setMatrixAt(3, mul(sf, T(0, 0.028, 0.002), new THREE.Matrix4().makeScale(4, 1, 1)));
   for (let i = 0; i < 4; i++) lamps.setColorAt(i, _c.set(0x20262c));
   lamps.instanceMatrix.needsUpdate = true;
@@ -535,7 +567,7 @@ export function buildCockpit(): CockpitModel {
 
   const eyeToGlass = Math.hypot(win.pos[0], win.pos[1], win.pos[2]);
   return {
-    group, palette: P, controls, sw, ignition: ig.btn, stage: st.btn, guardIgnition: ig.guard, guardStage: st.guard,
+    group, palette: P, controls, sw, arrows, ignition: ig.btn, stage: st.btn, guardIgnition: ig.guard, guardStage: st.guard,
     throttle, warp, stick, seat, lamps, capIgnition: ig.cap, capStage: st.cap, monitor, objectives, screen, strip, hud, rings,
     lights: { hemi, key }, hudDist: eyeToGlass, hudHalfH: hudH / 2,
   };

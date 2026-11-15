@@ -319,15 +319,25 @@ export class FlightScene {
    * camera feeds). The Earth / sky shader is set up per camera, so it is
    * pointed at the feed camera for this pass and back at the main camera after.
    * Call before the main render.
+   *
+   * XR: while `renderer.xr.enabled` is true three.js swaps in the XR head camera for any
+   * render, so the feed would show whatever the head looks at. It is switched off for this
+   * pass and both it and the render target are put back exactly.
    */
   renderFeed(renderer: THREE.WebGLRenderer, cam: THREE.PerspectiveCamera, target: THREE.WebGLRenderTarget): void {
     cam.updateMatrixWorld(true);
     this.earth.update(cam, this.frame, this.skyTime, target.height);
     const prev = renderer.getRenderTarget();
-    renderer.setRenderTarget(target);
-    renderer.clear();
-    renderer.render(this.scene, cam);
-    renderer.setRenderTarget(prev);
+    const xrWas = renderer.xr.enabled;
+    renderer.xr.enabled = false;
+    try {
+      renderer.setRenderTarget(target);
+      renderer.clear();
+      renderer.render(this.scene, cam);
+    } finally {
+      renderer.setRenderTarget(prev);
+      renderer.xr.enabled = xrWas;
+    }
     this.camera.updateMatrixWorld(true);
     this.earth.update(this.camera, this.frame, this.skyTime, this.skyH);
   }

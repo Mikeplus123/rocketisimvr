@@ -4,7 +4,8 @@
  * `cockpit.ts` builds everything from this table; `flight2.test.ts` checks it
  * (no overlaps, reach 0.30-0.75 m, labels face the eye, text >= 1.2 cm).
  */
-import type { LayoutItem, V3 } from '../core/layoutTable';
+import { itemPoint, type LayoutItem, type V3 } from '../core/layoutTable';
+import { capZones, GRAB_R, wantTouch, type ZoneSpec } from '../interact/zones';
 
 /** Euler XYZ that turns local +Z toward the eye. */
 export function faceEye(p: V3): V3 {
@@ -50,3 +51,45 @@ export const cockpitItem = (id: string): LayoutItem => {
   if (!f) throw new Error(`cockpit layout: no item ${id}`);
   return f;
 };
+
+// ---- control geometry shared by the model (cockpitModel.ts) and the hit-zone table below
+/** Switch: the bat tip sits 2 cm out of the panel; visual half-size of the bat. */
+export const SWITCH_HANDLE: V3 = [0, 0, 0.02];
+export const SWITCH_HALF = 0.015;
+/** Guarded button cap face height and the guard's visual half-size. */
+export const BUTTON_TOP = 0.012;
+export const GUARD_HALF = 0.03;
+/** Slide travel (m, each way from the centre) and handle height of the levers. */
+export const THROTTLE_TRAVEL = 0.055;
+export const WARP_TRAVEL = 0.04;
+export const SEAT_TRAVEL = 0.03;
+export const LEVER_HANDLE_Z = 0.03;
+/** Stick grip height above its base, and how far the grip wanders when tilted 25 deg. */
+export const STICK_GRIP_H = 0.11;
+export const STICK_WANDER = STICK_GRIP_H * Math.sin((25 * Math.PI) / 180);
+
+/** Zone specs (eye frame) of every hand control: touch zones for switches / guards, grab zones for levers / stick. */
+export function cockpitZoneSpecs(): ZoneSpec[] {
+  const L = cockpitItem;
+  const pt = (id: string, local: V3): V3 => itemPoint(L(id), local);
+  const point = (id: string, local: V3, want: number, zid = id): ZoneSpec => {
+    const p = pt(id, local);
+    return { id: zid, a: p, b: p, want };
+  };
+  const slide = (id: string, a: number, b: number): ZoneSpec => ({ id, a: pt(id, [0, a, LEVER_HANDLE_Z]), b: pt(id, [0, b, LEVER_HANDLE_Z]), want: GRAB_R });
+  const st = L('stick');
+  const grip: V3 = [st.pos[0], st.pos[1] - st.size[1] / 2 + STICK_GRIP_H, st.pos[2]];
+  return [
+    ...['sw_power', 'sw_fuel', 'sw_arm'].map((id) => point(id, SWITCH_HANDLE, wantTouch(SWITCH_HALF))),
+    // a guard and its button are one target: lift, then press
+    point('ignition', [0, 0, BUTTON_TOP], wantTouch(GUARD_HALF), 'guard_ignition'),
+    point('stage', [0, 0, BUTTON_TOP], wantTouch(GUARD_HALF), 'guard_stage'),
+    slide('throttle', -THROTTLE_TRAVEL, THROTTLE_TRAVEL),
+    slide('warp', -WARP_TRAVEL, WARP_TRAVEL),
+    { id: 'stick', a: grip, b: grip, want: GRAB_R, extent: STICK_WANDER },
+    slide('seat', 0, -SEAT_TRAVEL),
+  ];
+}
+
+/** Final hit-zone radius per control id (no two zones overlap). */
+export const cockpitHitZones = (): Map<string, number> => capZones(cockpitZoneSpecs());
