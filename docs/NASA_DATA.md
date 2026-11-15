@@ -70,3 +70,31 @@ One or two sentences of NASA history per part. Sources by topic:
 - **Budgets and prices**: invented.
 - **Orbit target** (periapsis above 140 km) and the 70 km "space" call-out: game rules. (NASA awards astronaut
   wings at 50 miles = 80 km; the Karman line is 100 km.)
+
+## Session 4: space scene, NASA objects and info cards (`src/space/`)
+
+Card values are in `src/space/nasaObjects.ts`. **They were typed in from the fact sheets below without a live
+re-check in this session (no network use allowed): verify each line against its URL before the submission.**
+A value the sheet does not give is left off the card (`null`), never invented.
+
+| Object | Card values | NASA source |
+|---|---|---|
+| International Space Station | orbit about 400 km; 109 m (356 ft) solar array wingspan; mass 419,725 kg (925,335 lb); first module November 20, 1998; a lap about every 90 minutes, 16 orbits a day | https://www.nasa.gov/international-space-station/space-station-facts-and-figures/ |
+| Hubble Space Telescope | orbit about 540 km; 13.2 m (43.5 ft) long, 2.4 m mirror; about 12,200 kg (27,000 lb); launched April 24, 1990 | https://science.nasa.gov/mission/hubble/overview/hubble-by-the-numbers/ |
+| Landsat 9 | orbit 705 km; launched September 27, 2021; with Landsat 8 images all land every 8 days (size / mass not on the card) | https://science.nasa.gov/mission/landsat-9/ |
+| Orion | crew module 5 m (16.5 ft) wide; 4 crew, 21 days; EFT-1 December 5, 2014, Artemis I November 16, 2022 | https://www.nasa.gov/humans-in-space/orion-spacecraft/orion-fact-sheets/ |
+| SLS Block 1 | 98 m (322 ft) tall; 5.75 million lb at lift-off; 8.8 million lb thrust (15 % more than Saturn V); first launch November 16, 2022 | https://www.nasa.gov/humans-in-space/space-launch-system/sls-fact-sheets/ |
+| RS-25 | 512,300 lb vacuum thrust; four on the SLS core stage; first flight April 12, 1981 (STS-1) | https://www.nasa.gov/wp-content/uploads/2025/04/sls-4963-sls-rs-25-engine-fact-sheet-508.pdf |
+| RL10 | 24,750 lb thrust, liquid hydrogen; first flight November 27, 1963 | https://www.nasa.gov/wp-content/uploads/2023/09/rl10-fact-sheet-02082022-final.pdf |
+
+| NASA resource | Use | URL |
+|---|---|---|
+| Blue Marble / Black Marble (already listed above) | Earth day and night side in the new space scene (`src/space/spaceScene.ts`) | https://svs.gsfc.nasa.gov/5477/ |
+| Deep Star Maps 2020 (NASA SVS) | star sphere (`public/nasa/starmap_*.jpg`, optional) | https://svs.gsfc.nasa.gov/4851/ |
+| CGI Moon Kit (NASA SVS) | Moon colour map (`public/nasa/moon_2k.jpg`, optional) | https://svs.gsfc.nasa.gov/4720/ |
+| NASA 3D Resources | ISS, Hubble, Orion, Landsat 9 models (`public/models/*.glb`, optional; procedural stand-ins otherwise) | https://science.nasa.gov/3d-resources/ |
+| Earth / Moon Fact Sheets (already listed) | orbit speed and period of the satellites (from Earth GM), Moon radius, distance and GM | see top table |
+
+**Not NASA data (game values):** satellite start phases, all satellites placed in the game's flight plane (real
+inclinations: ISS 51.6 deg, Hubble 28.5 deg, Landsat 9 98.2 deg), sky colour fade (exponential, 8.5 km scale height),
+the stand-in model shapes, the launch-site coordinates used to turn the globe (28.573 N, 80.649 W: LC-39).

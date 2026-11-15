@@ -176,6 +176,8 @@ export class RenderSystem {
 
   /** Pass 2 (cockpit / cabin): drawn over the view scene after clearing depth, same camera, no post-processing. */
   second: THREE.Scene | null = null;
+  /** Camera of pass 2 when pass 1 (the space scene) has its own. */
+  secondCamera: THREE.PerspectiveCamera | null = null;
 
   render(dt: number): void {
     this.renderer.info.reset();
@@ -185,7 +187,12 @@ export class RenderSystem {
       this.renderer.render(this.viewScene, this.viewCamera);
       this.renderer.autoClear = false;
       this.renderer.clearDepth();
-      this.renderer.render(this.second, this.viewCamera);
+      const cam2 = this.secondCamera ?? this.viewCamera;
+      if (!this.renderer.xr.isPresenting && cam2.aspect !== this.viewCamera.aspect) {
+        cam2.aspect = this.viewCamera.aspect;
+        cam2.updateProjectionMatrix();
+      }
+      this.renderer.render(this.second, cam2);
       this.renderer.autoClear = true;
       this.renderer.toneMapping = tm;
       return;

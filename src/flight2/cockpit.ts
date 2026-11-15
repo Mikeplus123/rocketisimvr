@@ -23,6 +23,11 @@ import { Director, STATE_LINE } from './director';
 import { Countdown, FlightFSM, SPACE_ALT, type Actions, type FlightState, type MissionGoal, type Snapshot } from './fsm';
 import { ASSIST, Q_GREEN, gustAccel, targetPitch, warpFor, WARPS, type Assist, type Difficulty } from './guidance';
 import { MISSION_TITLE, objectivesFor, type ObjectiveFlags } from './objectives';
+import type { SpaceScene } from '../space/spaceScene';
+import { InfoCard } from '../space/infoCard';
+import { NASA_OBJECTS } from '../space/nasaObjects';
+import { Dwell } from '../space/spaceMath';
+import { AIM_CONE } from '../interact/aim';
 import { FlightScreen, GlassDisplay, ObjectivesScreen, StripScreen, type HudModel, type MapMarker } from './screens';
 
 const _m = new THREE.Matrix4();
@@ -69,6 +74,10 @@ export class Cockpit {
   /** The player is out of the seat (zero-g cabin / EVA own the camera and the hands). */
   unseated = false;
 
+  /** Pass 1 scene (set by FlightMode): aim at a satellite for 0.3 s to get its card. */
+  space: SpaceScene | null = null;
+  private card = new InfoCard(0.3);
+  private dwell = new Dwell();
   private mount = new THREE.Group();
   private sim: FlightSim | null = null;
   private guide: Autopilot | null = null;
@@ -97,7 +106,7 @@ export class Cockpit {
   constructor(private fs: FlightScene, private host: DeckHost) {
     this.model = buildCockpit();
     this.root.matrixAutoUpdate = false;
-    this.root.add(this.model.group, this.model.rings);
+    this.root.add(this.model.group, this.model.rings, this.card.mesh);
     this.scene.add(this.root);
     this.feeds = new CameraFeeds(fs);
     this.glass = new GlassDisplay(this.model.hudDist, this.model.hudHalfH);
@@ -321,9 +330,9 @@ export class Cockpit {
     const A = this.assist;
     const m = this.model;
     const state = this.fsm.state;
-    // ---- controls -> sim. Stick back = nose toward the top of the window = lean east.
+    // ---- controls -> sim. The seat's up is the capsule's west side: stick forward = nose down in the window = lean east.
     sim.input.throttle = m.throttle.value;
-    const cmd = THREE.MathUtils.clamp(-m.stick.pitch + this.keyPitch, -1, 1);
+    const cmd = THREE.MathUtils.clamp(m.stick.pitch + this.keyPitch, -1, 1);
     sim.input.pitch = Math.abs(cmd) > 0.04 ? cmd : 0;
     sim.input.targetAng = null;
     // easy: the flight computer holds prograde while coasting with the stick centred
@@ -418,6 +427,7 @@ export class Cockpit {
     if (live && !xr.presenting) this.keys(dt, input);
     if (!xr.presenting && !this.unseated) this.host.prompt(live ? hands[0]?.label ?? '' : '');
     this.director.update(dt);
+    this.infoCards(dt, live);
     this.sepT = Math.max(0, this.sepT - dt);
     const feed = this.sepT > 0 ? 2 : !sim.liftedOff || sim.alt < 150 ? 3 : sim.alt < 12_000 ? 5 : 0;
     if (feed !== this.feeds.selected) this.feeds.select(feed);
@@ -426,6 +436,36 @@ export class Cockpit {
     if (this.drawT >= 0.1) {
       this.drawT = 0;
       this.draw();
+    }
+  }
+
+  /** NASA object under the aim (mouse dot or VR ray) for 0.3 s: its card appears by the window, in the cabin. */
+  private infoCards(dt: number, live: boolean): void {
+    let aimed: string | null = null;
+    let from: THREE.Vector3 | null = null;
+    if (live && this.space) {
+      for (const h of this.host.hands()) {
+        if (!h.connected || h.holding) continue;
+        const id = this.space.pick(_a.copy(h.dir).applyMatrix3(this.fs.frame.toInertial), h.xr ? AIM_CONE : 0.012);
+        if (id) {
+          aimed = id;
+          from = h.dir;
+        }
+      }
+    }
+    const was = this.card.mesh.visible;
+    const show = this.dwell.update(aimed, dt);
+    if (!show) {
+      this.card.hide();
+      return;
+    }
+    this.card.show(NASA_OBJECTS[show]);
+    if (!was && from) {
+      // placed once, 0.55 m along the aim, in the capsule frame (not head-locked)
+      this.fs.camera.getWorldPosition(_b);
+      _c.copy(_b).addScaledVector(from, 0.55);
+      this.card.mesh.position.copy(this.root.worldToLocal(_c));
+      this.card.mesh.lookAt(this.root.worldToLocal(_b));
     }
   }
 
@@ -475,7 +515,7 @@ export class Cockpit {
       const on = Math.abs(sim.pitchDeg - targetPitch(sim.alt)) <= this.assist.zone;
       const step = Math.max(500, sim.alt * 0.22);
       for (let i = 0; i < 6; i++) {
-        const off = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(sim.pitchDeg - targetPitch(sim.alt + (i + 1) * step), -40, 40));
+        const off = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(targetPitch(sim.alt + (i + 1) * step) - sim.pitchDeg, -40, 40));
         const d = 14 + i * 10;
         _m.makeScale(1.8 + i * 0.3, 1.8 + i * 0.3, 1.8 + i * 0.3).setPosition(0, Math.tan(off) * d, -d);
         m.rings.setMatrixAt(i, _m);
@@ -511,18 +551,18 @@ export class Cockpit {
       path: sim.liftedOff ? predictPath(o, E.mu, E.radius, 120).path : [], shipX: sim.x, shipY: sim.y, earthR: E.radius,
       moon: this.moon, markers, focus: this.director.current?.gauge ?? '',
     });
-    // glass display: degrees above the nose in the window
+    // glass display: degrees above the nose in the window (a steeper direction sits higher)
     const flying = sim.liftedOff && !this.fsm.over;
     const hud: HudModel = { flightPath: null, target: null, prograde: null, retrograde: null, onTrack: false, zone: this.assist.zone };
     if (flying) {
       if (st === 'ASCENT' && sim.alt < 75_000) {
-        hud.target = sim.pitchDeg - targetPitch(sim.alt);
+        hud.target = targetPitch(sim.alt) - sim.pitchDeg;
         hud.onTrack = Math.abs(hud.target) <= this.assist.zone;
       }
-      if (sim.surfaceSpeed > 15) hud.flightPath = wrapDeg(sim.pitchDeg - sim.progradeDeg);
+      if (sim.surfaceSpeed > 15) hud.flightPath = wrapDeg(sim.progradeDeg - sim.pitchDeg);
       if (sim.alt > 30_000) {
         const proDeg = 90 - THREE.MathUtils.radToDeg(Math.atan2(sim.vy, sim.vx) - sim.theta);
-        hud.prograde = wrapDeg(sim.pitchDeg - proDeg);
+        hud.prograde = wrapDeg(proDeg - sim.pitchDeg);
         hud.retrograde = wrapDeg(hud.prograde + 180);
       }
     }

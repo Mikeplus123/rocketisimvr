@@ -33,6 +33,7 @@ import { MapView } from './mapView';
 import { HANGAR_DISTANCE } from './padSite';
 import { CABIN_LAYER, type DeckHost } from './deck';
 import { Cockpit } from '../flight2/cockpit';
+import { SpaceScene } from '../space/spaceScene';
 import { inputLock } from '../core/inputLock';
 import { missionOf } from '../lab/missions';
 import { store } from '../core/store';
@@ -140,6 +141,8 @@ export class FlightMode {
   private paused = false;
   /** Story: the player flies from the cockpit (no autopilot, no HUD). */
   cockpit: Cockpit | null = null;
+  /** Pass 1 while in the capsule: Earth, Moon, stars, satellites in km, ship at the origin. */
+  space: SpaceScene | null = null;
   private storyFlight = false;
   private storyMode = false;
   boarding: Boarding | null = null;
@@ -503,6 +506,9 @@ export class FlightMode {
       const rumble = this.shake(sim, dt, paused) * (this.state === 'flying' ? 1 : 0.35 + 0.65 * Math.min(1, this.igniteT / 2));
       if (this.debugShot) this.placeShot();
       else this.cockpit.placeCamera(fs.camera, rumble, this.visualTime);
+      this.space ??= new SpaceScene();
+      this.space.update(sim, fs.frame, fs.camera);
+      this.cockpit.space = this.space;
       // the cabin is on layer 1: hidden for outside views
       fs.camera.layers.mask = this.debugShot ? 1 : 1 | (1 << CABIN_LAYER);
     } else {

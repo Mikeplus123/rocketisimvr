@@ -38,6 +38,7 @@ import { PokeLatch } from '../interact/controls';
 import { canSnap, magnetBlend, shouldDetach, snapStrength, tiltAngle } from '../building/snapRules';
 import { inputLock } from '../core/inputLock';
 import { LIFT_LEVER, STAND } from './labLayout';
+import { Exhibits, EXHIBITS } from './exhibits';
 import { buildRoom, LAB_SPAWN, MOUNT, ROOM, TABLE, type LabRoom, type Slot } from './room';
 import { Panel } from './panel';
 import { buildRecipe } from './recipes';
@@ -193,6 +194,8 @@ export class MissionLab implements WalkWorld {
   private assembly: Body | null = null;
   private pulling = new Map<Hand, { uid: string; start: THREE.Vector3 }>();
   private pokes = new PokeLatch();
+  /** NASA model pedestals with info cards. */
+  readonly exhibits = new Exhibits();
   private aimKey = new Map<Hand, string>();
   private aimMark = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(1, 1)), new THREE.LineBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.7, depthWrite: false }));
   private held = new Map<Hand, Held>();
@@ -301,6 +304,8 @@ export class MissionLab implements WalkWorld {
     this.scene.add(this.rim, post, this.leverHandle);
     this.colliders.push({ minX: LEVER.x - 0.05, maxX: LEVER.x + 0.05, minZ: LEVER.z - 0.05, maxZ: LEVER.z + 0.05 });
     this.buildPhysics();
+    this.scene.add(this.exhibits.group);
+    for (const e of EXHIBITS) this.colliders.push({ minX: e.x - 0.25, maxX: e.x + 0.25, minZ: e.z - 0.25, maxZ: e.z + 0.25 });
     this.aimMark.visible = false;
     this.scene.add(this.aimMark);
     // flight debrief: board with three buttons, replay over the table, red glow on the model
@@ -908,6 +913,7 @@ export class MissionLab implements WalkWorld {
       this.buttons.instanceColor!.needsUpdate = true;
     }
     this.aimMark.visible = false;
+    this.exhibits.update(dt, hands, this.h.camera, active);
     if (!active || inputLock.locked) {
       for (const held of this.held.values()) held.ghosts.forEach((g) => (g.visible = false));
       if (inputLock.locked) {
@@ -1537,6 +1543,7 @@ export class MissionLab implements WalkWorld {
     const r = this.room.refund;
     w.fixedCylinder(r.x, 0.04, r.z, 0.04, 0.78);
     w.fixedBox(LEVER.x, LEVER.y1 / 2, LEVER.z, 0.035, LEVER.y1 / 2, 0.035);
+    for (const e of EXHIBITS) w.fixedCylinder(e.x, 0.5, e.z, 0.5, 0.26);
   }
 
   /** Attached parts = colliders of the rocket's assembly body (kinematic: it turns and lifts with the stand). */

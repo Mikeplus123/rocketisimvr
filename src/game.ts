@@ -503,6 +503,7 @@ export class Game {
       if (fsm.state === 'COMPLETE' && fsm.goal === 'orbit') this.reportExtra.bonus = fsm.evaDone;
     }
     this.render.second = null;
+    this.render.secondCamera = null;
     const report = diagnose(sim, {
       hangar: this.flown?.stats ?? this.stats,
       getDef,
@@ -569,9 +570,12 @@ export class Game {
       f.update(dt, paused, active);
       if (f.cockpit && f.cockpitActive) f.cockpit.renderMonitors(this.render.renderer, dt);
       this.render.second = f.active ? f.secondScene : null;
+      this.render.secondCamera = this.render.second ? f.fs.camera : null;
       this.vrUi(dt, f.fs.scene, f.fs.camera);
       if (f.active) {
-        this.render.setView(f.fs.scene, f.fs.camera);
+        // in the capsule: pass 1 = the space scene (km, floating origin), pass 2 = the cockpit
+        if (this.render.second && f.space) this.render.setView(f.space.scene, f.space.camera);
+        else this.render.setView(f.fs.scene, f.fs.camera);
         draw = f.view !== 'map';
       }
     } else {
