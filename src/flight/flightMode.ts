@@ -19,7 +19,7 @@ import { cloneTree } from '../building/rocketTree';
 import { getDef } from '../parts/catalog';
 import { analyzeFlight } from '../sim/flight/analysis';
 import { SEA_LEVEL_DENSITY } from '../sim/flight/atmosphere';
-import { Autopilot } from '../sim/flight/autopilot';
+import { Autopilot, flyToOrbit } from '../sim/flight/autopilot';
 import { FlightSim, type FlightEvent } from '../sim/flight/flightSim';
 import type { RocketStats } from '../sim/stats';
 import { CARDS, CardMemory, describeEvent } from './callouts';
@@ -96,6 +96,10 @@ export class FlightMode {
   private stats: RocketStats | null = null;
   private t = 0;
   private holdT = 0;
+  private ideal: Array<[number, number]> = [];
+  private beepT = 0;
+  private corridorOn = 0;
+  private corridorAll = 0;
   private floodsOn = 0;
   private count = COUNT_FROM;
   private lastTick = COUNT_FROM + 1;
@@ -265,6 +269,8 @@ export class FlightMode {
     const seats = crew.reduce((n, p) => n + p.def.crew!.seats, 0);
     const top = crew.find((p) => p.def.crew!.seats > 0) ?? crew[0];
     this.cockpit.begin(sim, top?.uid ?? null, Math.max(1, seats));
+    this.computeIdeal();
+    this.corridorOn = this.corridorAll = 0;
     this.hud.setVisible(false);
   }
 
@@ -338,7 +344,8 @@ export class FlightMode {
     );
     if (this.storyFlight) {
       this.hud.setVisible(false);
-      this.count = COUNT_FROM;
+      this.count = 60;
+      this.say('T minus 60. Switches on, left to right.');
       return;
     }
     this.say(`T-${this.count} - go for launch`);
@@ -413,6 +420,7 @@ export class FlightMode {
           const before = sim.time;
           this.warpUsed = sim.advance(dt, this.cinematic !== null ? 1 : this.cockpit.warp);
           simDt = sim.time - before;
+          this.deckFlight(dt, sim);
         } else {
           if (controls) this.readControls(dt, sim, true);
           else sim.input.pitch = 0;
@@ -521,23 +529,33 @@ export class FlightMode {
   private storyCountdown(dt: number, sim: FlightSim, controls: boolean): void {
     const c = this.cockpit!;
     void controls;
-    if (c.countdownGo) {
-      const before = Math.ceil(this.count);
-      this.count = Math.max(0, this.count - dt);
-      const n = Math.ceil(this.count);
-      if (n < before && n > 0) audio.countTick();
-      if (n < before && n === 9) this.host.story!.say('T minus ten and counting. The access arm is swinging clear.', 'info');
-      if (n < before && n === 5) this.host.story!.say('Five. Deluge water on the pad.', 'info');
-      if (n < before && n === 3 && !c.ignited) this.host.story!.say('T-3. Ignition.', 'info');
+    const before = Math.ceil(this.count);
+    // real launch rule: not ready at T-10 = automatic hold
+    const hold = !c.countdownGo && this.count <= 10;
+    if (hold && !c.holding) {
+      this.say('Holding at T minus ten. Finish the switches.', 'warn');
+      audio.warning();
+    } else if (!hold && c.holding && this.count > 0) this.say('Systems are go. Resuming the count.', 'good');
+    c.holding = hold || (this.count <= 0 && !c.ignited);
+    if (!hold) this.count = Math.max(0, this.count - dt);
+    if (c.ignited && this.count > 3) this.count = 3;
+    const n = Math.ceil(this.count);
+    if (n < before) {
+      if (n <= 10 && n > 0) audio.countTick();
+      if (n === 45) this.say('T minus 45. Main power, then fuel pumps.');
+      if (n === 30) this.say('T minus 30. Guidance and comms next.');
+      if (n === 20) this.say('T minus 20. Arm the engines.');
+      if (n === 10 && c.countdownGo) this.say('Go for launch. Flip the guard, press IGNITION.', 'good');
+      if (n === 5) this.say('Five. Water on the pad.');
     }
     c.countdownLeft = this.count;
     if (c.ignited) this.igniteT += dt;
     sim.advance(dt, 1);
-    if (this.count <= 0 && c.countdownGo) {
+    if (this.count <= 0) {
       if (!c.ignited) {
         if (!this.holdSaid) {
           this.holdSaid = true;
-          this.host.story!.say('We are at zero and holding. Ignition, now.', 'warn');
+          this.say('Holding at zero. Flip the guard and press IGNITION.', 'warn');
         }
         return;
       }
@@ -546,8 +564,106 @@ export class FlightMode {
         this.state = 'flying';
         audio.countTick(true);
         this.shakeKick = 1;
+        this.say('Lift-off! Follow the rings with the wheel.', 'good');
       }
     }
+  }
+
+  // ------------------------------------------------------------ cockpit flight
+  /** Ideal ascent for THIS rocket: the gravity-turn autopilot flown ahead of time on a copy. Pitch (deg) by altitude. */
+  private computeIdeal(): void {
+    this.ideal = [];
+    try {
+      const ghost = new FlightSim(cloneTree(this.tree!), getDef);
+      flyToOrbit(ghost, 700);
+      let top = -1;
+      for (const t of ghost.telemetry) {
+        if (t.alt > top + 150) {
+          top = t.alt;
+          this.ideal.push([t.alt, t.pitch]);
+        }
+      }
+    } catch (err) {
+      console.warn('ideal ascent failed', err);
+    }
+    if (this.ideal.length < 4) this.ideal = [[0, 90], [1500, 88], [12000, 60], [40000, 30], [90000, 8], [180000, 0]];
+  }
+
+  private idealPitch(alt: number): number {
+    const p = this.ideal;
+    if (alt <= p[0][0]) return p[0][1];
+    for (let i = 1; i < p.length; i++) {
+      if (alt <= p[i][0]) {
+        const k = (alt - p[i - 1][0]) / Math.max(1, p[i][0] - p[i - 1][0]);
+        return p[i - 1][1] + (p[i][1] - p[i - 1][1]) * k;
+      }
+    }
+    return p[p.length - 1][1];
+  }
+
+  /** Everything the cabin shows instead of a HUD: corridor, stress glow, fuel tubes, stage / boost lights. */
+  private deckFlight(dt: number, sim: FlightSim): void {
+    const c = this.cockpit!;
+    const v = sim.vehicle;
+    const E = CONFIG.flight.earth;
+    // stress: the cabin glows orange, then red (Max-Q): easing the lever down lowers it
+    c.stress += (THREE.MathUtils.clamp((sim.stress - 0.45) / 0.5, 0, 1) - c.stress) * Math.min(1, dt * 4);
+    if (sim.stress > 0.7) {
+      this.sayOnce('ease', 'Max-Q! The air is pushing hard. Ease the thrust lever back.', 'warn');
+      if (!this.said.has('card:maxq')) {
+        this.said.add('card:maxq');
+        c.note(CARDS.maxq);
+      }
+    }
+    // fuel per stage
+    const fracs: number[] = [];
+    for (const g of v.groups) {
+      let f = 0;
+      for (const t of g.tanks) if (v.parts[t].attached) f += v.parts[t].fuel;
+      if (g.capacity > 0 && g.tanks.some((t) => v.parts[t].attached)) fracs.push(f / g.capacity);
+    }
+    c.setFuel(fracs);
+    if (c.stageGlow) {
+      this.beepT -= dt;
+      if (this.beepT <= 0) {
+        this.beepT = 1.3;
+        audio.warning();
+      }
+      if (!v.hasNextStage) c.stageGlow = false;
+    }
+    // guidance cuts the engines once the arc is high enough; BOOST at the top closes the orbit
+    if (!c.coast && !sim.inOrbit && sim.alt > 70_000 && sim.orbit.apoAlt >= 180_000) {
+      c.coast = true;
+      sim.progradeAllowed = true;
+      sim.input.sas = 'prograde';
+      this.say('Engines off. Coast up to the top of the arc.', 'good');
+      c.note(CARDS.apoapsis ?? CARDS.orbit);
+    }
+    c.boostHere = c.coast && !sim.inOrbit && sim.alt > E.spaceAlt * 0.8 && (sim.orbit.timeToApo < 35 || sim.vVert < 0);
+    if (c.boostHere) this.sayOnce('boost', 'Top of the arc: hold BOOST until the path closes into a ring.', 'good');
+    if (c.coast && c.boostHeld && !v.canStillThrust()) this.sayOnce('dry', v.hasNextStage ? 'This engine is done. Press STAGE, then BOOST again.' : 'No fuel left to boost.', 'warn');
+    // corridor rings in the window
+    // above the thick air the flight computer keeps the nose on the path; the player watches the globe
+    if (sim.alt > 45_000 && sim.input.sas !== 'prograde' && c.sw[2]) {
+      sim.progradeAllowed = true;
+      sim.input.sas = 'prograde';
+      this.sayOnce('guided', 'Guidance has the nose now. Watch the globe: STAGE when it glows.', 'good');
+    }
+    const powered = !c.coast && sim.alt > 250 && sim.alt < 45_000 && sim.thrust > 0;
+    if (powered) {
+      const step = Math.max(500, sim.alt * 0.22);
+      const errs: number[] = [];
+      for (let i = 0; i < 6; i++) errs.push(sim.pitchDeg - this.idealPitch(sim.alt + (i + 1) * step));
+      c.setCorridor(errs);
+      this.corridorAll += dt;
+      if (Math.abs(sim.pitchDeg - this.idealPitch(sim.alt)) < 5) this.corridorOn += dt;
+    } else c.setCorridor(null);
+    this.host.xr.extraVignette = THREE.MathUtils.clamp((sim.gForce - 2.6) / 3.5, 0, 0.55);
+  }
+
+  /** Share of the powered ascent flown inside the corridor (0..1) and whether orbit was reached. */
+  get report(): { corridor: number; orbit: boolean } {
+    return { corridor: this.corridorAll > 5 ? this.corridorOn / this.corridorAll : 0, orbit: !!this.sim?.inOrbit };
   }
 
   // -------------------------------------------------------------- rollout
@@ -702,7 +818,7 @@ export class FlightMode {
     if (!site) return;
     const counting = this.state === 'countdown' && (!this.storyFlight || !!this.cockpit?.countdownGo);
     let crew = 0;
-    if (counting) crew = this.storyFlight ? smooth((COUNT_FROM - this.count) / 4) : smooth((8 - this.count) / 3);
+    if (counting) crew = this.storyFlight ? smooth((12 - this.count) / 4) : smooth((8 - this.count) / 3);
     else if (this.state !== 'rollout' && this.state !== 'boarding' && this.state !== 'countdown') crew = 1;
     const gone = this.state === 'flying' || this.state === 'ending' || this.state === 'debrief';
     if (this.state === 'flying') this.relT += dt;
@@ -857,8 +973,19 @@ export class FlightMode {
 
   private onEvent(sim: FlightSim, ev: FlightEvent): void {
     const d = describeEvent(ev, sim);
-    if (this.storyFlight) this.host.story?.onEvent(ev, sim);
-    else {
+    if (this.storyFlight) {
+      this.host.story?.onEvent(ev, sim);
+      const c = this.cockpit;
+      for (const co of d.callouts) this.say(co.text, co.tone);
+      if (c && d.card && CARDS[d.card] && this.cards.take(d.card)) c.note(CARDS[d.card]);
+      if (c && (ev.type === 'fuel-out' || ev.type === 'booster-out' || ev.type === 'meco') && sim.vehicle.hasNextStage) c.stageGlow = true;
+      if (c && ev.type === 'stage-sep') c.sepT = 5;
+      if (c && ev.type === 'orbit') {
+        c.coast = true;
+        c.note(CARDS.orbit);
+        this.say('Orbit! You are falling around the Earth. Pull SEAT RELEASE to float.', 'good');
+      }
+    } else {
       for (const c of d.callouts) this.say(c.text, c.tone);
       if (d.card && settings.learningCards && CARDS[d.card] && this.cards.take(d.card)) this.hud.showCard(CARDS[d.card]);
     }

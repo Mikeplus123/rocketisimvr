@@ -501,6 +501,7 @@ export class Game {
       const active = !paused && this.live && !this.vrMenu.open;
       this.xr.update(dt, this.input, f.walkWorld, active);
       f.update(dt, paused, active);
+      if (f.cockpit && f.cockpitActive) f.cockpit.renderMonitors(this.render.renderer, dt);
       this.vrUi(dt, f.fs.scene, f.fs.camera);
       if (f.active) {
         this.render.setView(f.fs.scene, f.fs.camera);

@@ -14,9 +14,10 @@ import type { FlightSim } from '../sim/flight/flightSim';
 import type { FlightScene } from './flightScene';
 
 export const FEEDS = ['TAIL', 'ENGINE', 'INTERSTAGE', 'PAD', 'FORWARD'] as const;
-const W = 512;
-const H = 384;
-const FPS = 14;
+// Quest budget: one small target, 10 pictures a second
+const W = 256;
+const H = 192;
+const FPS = 10;
 const _t = new THREE.Vector3();
 const _u = new THREE.Vector3();
 

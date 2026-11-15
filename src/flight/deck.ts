@@ -24,6 +24,10 @@ import type { FlightSim } from '../sim/flight/flightSim';
 import type { Hand } from '../xr/hands';
 import type { XRSystem } from '../xr/xr';
 import type { FlightScene } from './flightScene';
+import { CameraFeeds } from './feeds';
+import { screenMaterial, type ScreenMat } from './screens';
+import { wrapText } from '../lab/panel';
+import type { Card } from './callouts';
 
 export interface DeckHost {
   xr: XRSystem;
@@ -136,6 +140,17 @@ export class Deck {
   /** Phase E hooks: the switch that should be flipped next (pulses), -1 = none. */
   nextSwitch = -1;
   onSwitch: (i: number, on: boolean) => void = () => {};
+  readonly feeds: CameraFeeds;
+  private monitor: THREE.Mesh;
+  private screen: ScreenMat;
+  private tubes: THREE.InstancedMesh;
+  private tubeFrames: THREE.Matrix4[] = [];
+  private fuel: number[] = [];
+  private rings: THREE.InstancedMesh;
+  private nose: THREE.Mesh;
+  private corridor: number[] | null = null;
+  private notes: Panel;
+  private noteT = 0;
 
   get countdownGo(): boolean {
     return this.sw.every(Boolean);
@@ -266,6 +281,43 @@ export class Deck {
     this.globe.mesh.applyMatrix4(frame(46, 0.87, R_CON, -0.55));
     lit.add(new THREE.BoxGeometry(0.3, 0.3, 0.012), DARK, 0, 0, -0.008).applyLast(frame(46, 0.87, R_CON, -0.55));
     for (const p of [this.clock, this.subs, this.globe]) this.root.add(this.layer(p.mesh));
+    // external camera monitor, left of centre
+    this.feeds = new CameraFeeds(fs);
+    this.screen = screenMaterial(this.feeds.overlay);
+    const fM = frame(-30, 0.9, R_CON, -0.55);
+    this.monitor = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.225), this.screen.mat);
+    this.monitor.applyMatrix4(fM);
+    lit.add(new THREE.BoxGeometry(0.33, 0.255, 0.012), DARK, 0, 0, -0.008).applyLast(fM);
+    labels.push({ text: 'CAMERA', m: fM, w: 0.1, x: 0, y: -0.14, size: 40 });
+    this.root.add(this.layer(this.monitor));
+    // fuel tubes on the right wall, one per stage
+    this.tubes = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.018, 0.018, 1, 10).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ toneMapped: false }), 4);
+    this.tubes.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(12), 3);
+    const fT = frame(74, 0.98, R_CON + 0.12, -0.25);
+    lit.add(new THREE.BoxGeometry(0.3, 0.34, 0.012), DARK, 0, 0, -0.01).applyLast(fT);
+    for (let i = 0; i < 4; i++) {
+      lit.add(new THREE.CylinderGeometry(0.024, 0.024, 0.27, 10, 1, true), 0x4a5560, -0.105 + i * 0.07, 0.01, 0.012).applyLast(fT);
+      this.tubeFrames.push(fT.clone().multiply(new THREE.Matrix4().makeTranslation(-0.105 + i * 0.07, -0.12, 0.012)));
+    }
+    labels.push({ text: 'FUEL', m: fT, w: 0.1, x: 0, y: -0.2, size: 44 });
+    this.root.add(this.layer(this.tubes));
+    // flight corridor rings + the nose marker, drawn over the window
+    const ringMat = new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false });
+    this.rings = new THREE.InstancedMesh(new THREE.TorusGeometry(1, 0.035, 6, 40), ringMat, 6);
+    this.rings.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(18), 3);
+    this.rings.renderOrder = 6;
+    this.rings.count = 0;
+    this.nose = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.13, 4), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, depthTest: false, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
+    this.nose.position.set(0, EYE.y, EYE.z - 8);
+    this.nose.rotation.z = Math.PI / 4;
+    this.nose.renderOrder = 7;
+    this.nose.visible = false;
+    this.root.add(this.layer(this.rings), this.layer(this.nose));
+    // learning note card, above the switches
+    this.notes = new Panel(0.4, 0.26, 640, 416);
+    this.notes.mesh.applyMatrix4(frame(-62, 1.22, R_CON + 0.3, -0.12));
+    this.notes.mesh.visible = false;
+    this.root.add(this.layer(this.notes.mesh));
 
     const cabin = this.layer(lit.mesh(this.cabinMat));
     const glowMesh = this.layer(glow.mesh(this.glowMat));
@@ -412,6 +464,14 @@ export class Deck {
       cam.fov = 72;
       cam.updateProjectionMatrix();
     }
+    this.fuel = [];
+    this.corridor = null;
+    this.notes.mesh.visible = false;
+    this.feeds.select(3);
+    const u = this.screen.u;
+    u.uFeed.value = 1;
+    u.uOn.value = 1;
+    u.uOverlay.value = this.feeds.overlay;
     this.say('Strap in. Switches on, left to right.');
     this.refreshControls(1);
   }
@@ -583,16 +643,68 @@ export class Deck {
     }
 
     // ---- into the sim
-    sim.input.pitch = this.steer;
+    // gentler wheel in thick air, where a hard turn breaks the rocket
+    sim.input.pitch = this.steer * (sim.q > 4000 ? 0.5 : 1);
     const burn = this.ignited && (!this.coast || this.boosting);
     sim.input.throttle = burn ? (this.coast ? 1 : this.throttle) : 0;
     this.boostWas = this.boosting;
     this.boosting = false;
 
+    this.nextSwitch = sim.phase === 'prelaunch' ? this.sw.indexOf(false) : -1;
     this.animate(dt, flying);
   }
 
+  /** Fuel left per stage, 0..1 (first = the stage that burns now). */
+  setFuel(fracs: number[]): void {
+    this.fuel = fracs;
+  }
+
+  /** Corridor: pitch error (deg, + = tilt more) at six points ahead; null hides the rings. */
+  setCorridor(errs: number[] | null): void {
+    this.corridor = errs;
+  }
+
+  /** Short learning note with the real science and a NASA example. */
+  note(card: Card): void {
+    this.noteT = 16;
+    this.notes.mesh.visible = true;
+    this.notes.redraw((c) => {
+      c.fillStyle = '#f7f2e4';
+      c.fillRect(0, 0, 640, 416);
+      c.fillStyle = '#1f3a5f';
+      c.textAlign = 'left';
+      c.textBaseline = 'alphabetic';
+      c.font = "700 40px 'Segoe UI', sans-serif";
+      c.fillText(card.title, 24, 56);
+      c.fillStyle = '#2b2b33';
+      c.font = "500 26px 'Segoe UI', sans-serif";
+      const y = wrapText(c, card.body, 24, 104, 592, 33, 6);
+      c.fillStyle = '#1565c0';
+      c.font = "italic 500 24px 'Segoe UI', sans-serif";
+      wrapText(c, card.nasa, 24, Math.max(y + 14, 300), 592, 30, 4);
+    });
+  }
+
+  /** External camera feed (one 256 px target, 10 fps): only while the monitor is in view. Call before the main render. */
+  renderMonitors(renderer: THREE.WebGLRenderer, dt: number): void {
+    const sim = this.sim;
+    if (!sim || !this.root.visible) return;
+    const cam = this.fs.camera;
+    this.monitor.getWorldPosition(_a).sub(cam.getWorldPosition(_b)).normalize();
+    if (cam.getWorldDirection(_c).dot(_a) < 0.35) return;
+    this.feeds.render(renderer, dt, sim);
+    const u = this.screen.u;
+    u.uMap.value = this.feeds.texture(0);
+    u.uTime.value = this.time;
+    u.uGain.value = 1.4 + 2.6 * (1 - this.fs.sunLevel);
+  }
+
   private boostWas = false;
+  /** Seconds the separation camera stays on the monitor. */
+  sepT = 0;
+  get boostHeld(): boolean {
+    return this.boostWas;
+  }
   private buzzT = 0;
 
   private pressCtl(id: CtlId, hand: Hand | undefined | null): void {
@@ -600,6 +712,13 @@ export class Deck {
     if (!sim) return;
     if (id.startsWith('sw')) {
       const i = Number(id.slice(2));
+      const next = this.sw.indexOf(false);
+      if (!this.sw[i] && i !== next) {
+        audio.error();
+        hand?.tick();
+        this.say(`In order: ${SWITCHES[next]} first.`);
+        return;
+      }
       this.sw[i] = !this.sw[i];
       audio.tick(1.4);
       audio.click();
@@ -616,6 +735,9 @@ export class Deck {
       } else if (!this.countdownGo) {
         this.say('Not yet: all five switches must be on.');
         audio.error();
+      } else if (this.countdownLeft > 10.5) {
+        this.say('Not yet: ignition is armed at T-10.');
+        audio.error();
       } else if (!this.ignited && sim.phase === 'prelaunch') {
         this.ignited = true;
         this.buttonK[0] = 1;
@@ -630,6 +752,7 @@ export class Deck {
       if (sim.phase === 'prelaunch') audio.error();
       else if (sim.stage()) {
         this.coast = false;
+        this.stageGlow = false;
         audio.clunk(0.8);
       } else audio.error();
     }
@@ -699,6 +822,38 @@ export class Deck {
         this.subText = '';
         this.drawSubs();
       }
+    }
+    if (this.noteT > 0 && (this.noteT -= dt) <= 0) this.notes.mesh.visible = false;
+    // camera: tower -> engine close-up -> tail camera down the body -> separation camera at staging
+    this.sepT = Math.max(0, this.sepT - dt);
+    const feed = this.sepT > 0 ? 2 : !sim.liftedOff || sim.alt < 150 ? 3 : sim.alt < 6000 ? 1 : 0;
+    if (feed !== this.feeds.selected) this.feeds.select(feed);
+    // fuel tubes
+    const col = new THREE.Color();
+    for (let i = 0; i < 4; i++) {
+      const f = this.fuel[i];
+      const k = f === undefined ? 0.0001 : Math.max(0.0001, f) * 0.27;
+      this.tubes.setMatrixAt(i, _m.copy(this.tubeFrames[i]).multiply(new THREE.Matrix4().makeScale(1, k, 1)));
+      this.tubes.setColorAt(i, f !== undefined && f < 0.15 ? col.setRGB(1, 0.3, 0.15) : col.setRGB(1, 0.72, 0.2));
+    }
+    this.tubes.instanceMatrix.needsUpdate = true;
+    this.tubes.instanceColor!.needsUpdate = true;
+    // corridor rings: gold when the nose is on the ideal path
+    const errs = this.corridor;
+    this.rings.count = errs ? errs.length : 0;
+    this.nose.visible = !!errs;
+    if (errs) {
+      const on = Math.abs(errs[0]) < 4;
+      errs.forEach((e, i) => {
+        const d = 14 + i * 13;
+        const y = EYE.y - Math.tan(THREE.MathUtils.degToRad(THREE.MathUtils.clamp(e, -40, 40))) * d;
+        const s = 2.3 - i * 0.1;
+        this.rings.setMatrixAt(i, _m.makeScale(s, s, s).setPosition(0, y, EYE.z - d));
+        const fade = 1 - i * 0.12;
+        this.rings.setColorAt(i, on ? col.setRGB(1 * fade, 0.82 * fade, 0.2 * fade) : col.setRGB(0.3 * fade, 0.85 * fade, 1 * fade));
+      });
+      this.rings.instanceMatrix.needsUpdate = true;
+      this.rings.instanceColor!.needsUpdate = true;
     }
     this.globeT -= dt;
     if (this.globeT <= 0) {
