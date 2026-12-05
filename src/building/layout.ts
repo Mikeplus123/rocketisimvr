@@ -47,7 +47,7 @@ export function placeChild(
     const pn = findNode(parentDef, attach.parentNode);
     const cn = findNode(childDef, attach.childNode);
     const y = parentPl.y + nodeY(pn, parentPl.flipped) - nodeY(cn, childFlipped);
-    return { x: parentPl.x, y, z: parentPl.z, rotY: parentPl.rotY, flipped: childFlipped };
+    return { x: parentPl.x, y, z: parentPl.z, rotY: parentPl.rotY + (attach.yaw ?? 0), flipped: childFlipped };
   }
   const hostR = parentDef.radialHost?.radius ?? parentDef.radius;
   const off = childDef.radialAttach?.offset ?? 0;

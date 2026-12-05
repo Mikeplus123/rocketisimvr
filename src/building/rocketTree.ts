@@ -9,6 +9,8 @@ export interface StackAttach {
   parentNode: string;
   /** Node id on this part. */
   childNode: string;
+  /** Extra turn about the stack axis relative to the parent (radians, multiples of 45 deg). Missing = 0. */
+  yaw?: number;
 }
 
 export interface RadialAttach {

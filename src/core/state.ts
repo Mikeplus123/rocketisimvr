@@ -29,6 +29,10 @@ export interface LooseState {
   rotY: number;
   /** Delivery pad index, or -1 when dropped on the open floor. */
   pad: number;
+  /** Lab: full orientation (x y z w) of the loose group. Missing = upright, turned by rotY. */
+  q?: [number, number, number, number];
+  /** Lab: parts joined into this loose group (root = this uid). Missing = a single part. */
+  parts?: RocketTree;
 }
 
 /** Where the story is (Act 0 = the field and the facility, before launch). */

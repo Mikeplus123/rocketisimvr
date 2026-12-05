@@ -18,8 +18,7 @@ import type { Surface } from '../core/storyAudio';
 import { scanRing } from '../building/effects';
 import { computeLayout, layoutBounds, type Layout } from '../building/layout';
 import { RocketView } from '../building/rocketView';
-import { attachPart, cloneTree, isEmpty, removeSubtree, setRoot, type RocketTree } from '../building/rocketTree';
-import { findSnap, type SnapMemory, type Vec3 } from '../building/snapping';
+import { cloneTree, createTree, isEmpty, removeSubtree, type RocketTree } from '../building/rocketTree';
 import { deadEngine, getDef, PART_LIST } from '../parts/catalog';
 import { createGhost, createPartModel, setGhostOk } from '../parts/partFactory';
 import { makeHoloMaterial } from '../parts/hologram';
@@ -35,7 +34,8 @@ import { PhysWorld, RAPIER, FIXED_DT, type Body } from '../phys/physics';
 import { ThrowTracker, driveAngular, driveLinear } from '../interact/motion';
 import { AIM_CONE, AIM_KEEP, NEAR_GRAB } from '../interact/aim';
 import { PokeLatch } from '../interact/controls';
-import { canSnap, magnetBlend, shouldDetach, snapStrength, tiltAngle } from '../building/snapRules';
+import { shouldDetach } from '../building/snapRules';
+import { findSnap, graft, partPose, qY, renameTree, validNodes, type Pose, type SnapGroup, type SnapResult } from '../interact/snap';
 import { inputLock } from '../core/inputLock';
 import { LIFT_LEVER, STAND } from './labLayout';
 import { Exhibits, EXHIBITS } from './exhibits';
@@ -67,6 +67,10 @@ const PREVIEW_SIZE = 0.3;
 const LEVER = LIFT_LEVER;
 const LIFT_MAX = 0.45;
 const UP = new THREE.Vector3(0, 1, 0);
+/** Snap-group id of the rocket on the stand (or of the empty assembly mount). */
+const ROCKET = '@rocket';
+/** Most free nodes pulsing at once while a part is held. */
+const MAX_DOTS = 64;
 
 const boxCache = new Map<string, THREE.Box3>();
 /** Real bounding box of a part model (unscaled, part-local). */
@@ -98,9 +102,16 @@ export interface LabHooks {
   moveTo(x: number, z: number, yaw: number): void;
 }
 
+/** A loose group of joined parts (often just one): one Rapier body with a collider per part. */
 interface Loose {
+  /** Group id = uid of its root part. */
   uid: string;
+  /** The parts of the group; the root part's centre is the group origin. */
+  tree: RocketTree;
+  layout: Layout;
+  /** Root part (labels, refund pad). */
   def: PartDef;
+  /** World pose of the group origin, scale S; the part models are its children. */
   obj: THREE.Group;
   vy: number;
   rest: boolean;
@@ -114,8 +125,8 @@ interface Held {
   offP: THREE.Vector3;
   offQ: THREE.Quaternion;
   ghosts: THREE.Group[];
-  mem: SnapMemory | null;
-  scroll: number;
+  /** Where it would go if let go now (null = it just drops). */
+  res: SnapResult | null;
   key: string;
   place: (() => void) | null;
   /** Seconds to the next proximity haptic pulse. */
@@ -124,8 +135,6 @@ interface Held {
   target: THREE.Vector3;
   targetQ: THREE.Quaternion;
   track: ThrowTracker;
-  /** Seconds inside the snap zone (magnetic align). */
-  zone: number;
   /** Extra yaw from wheel / Q / E. */
   turn: number;
   /** Second hand on a large part. */
@@ -177,6 +186,11 @@ export class MissionLab implements WalkWorld {
   private turning = new Map<Hand, { a: number; acc: number; touch: boolean }>();
   private lifting = new Map<Hand, { touch: boolean; last: number }>();
   private burst: THREE.Points;
+  /** Free nodes the held part fits: they pulse while it is carried. */
+  private dots = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x6dffa0, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }), MAX_DOTS);
+  private dotN = 0;
+  /** Desktop X pressed since the last frame (cycles the symmetry). */
+  private symKey = false;
   private burstVel = new Float32Array(64 * 3);
   private burstT = 9;
   private pulseT = 0;
@@ -357,6 +371,16 @@ export class MissionLab implements WalkWorld {
     this.burst.frustumCulled = false;
     this.burst.visible = false;
     this.scene.add(this.burst);
+    this.dots.count = 0;
+    this.dots.frustumCulled = false;
+    this.dots.renderOrder = 7;
+    this.scene.add(this.dots);
+    // desktop: X cycles the symmetry 1x..4x
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'KeyX' && !e.repeat) this.symKey = true;
+      });
+    }
 
     // wrist menu
     this.wrist = new Panel(0.3, 0.24, 600, 480);
@@ -462,14 +486,46 @@ export class MissionLab implements WalkWorld {
     return store.state.difficulty === 'hard';
   }
 
+  /** A single loose part (a group of one). */
   private addLoose(uid: string, def: PartDef): Loose {
-    const obj = createPartModel(def.id);
+    const tree = createTree();
+    tree.rootUid = uid;
+    tree.nodes[uid] = { uid, defId: def.id, parent: null, attach: null, flipped: false, children: [] };
+    return this.addGroup(tree);
+  }
+
+  /** A loose group of joined parts (root part centre = group origin). */
+  private addGroup(tree: RocketTree): Loose {
+    const obj = new THREE.Group();
     obj.scale.setScalar(S);
-    obj.traverse((o) => (o.castShadow = false));
     this.scene.add(obj);
-    const l: Loose = { uid, def, obj, vy: 0, rest: true, body: null, speed: 0 };
+    const uid = tree.rootUid!;
+    const l: Loose = { uid, tree, layout: {}, def: getDef(tree.nodes[uid].defId), obj, vy: 0, rest: true, body: null, speed: 0 };
+    this.fillGroup(l);
     this.loose.set(uid, l);
     return l;
+  }
+
+  /** (Re)build the part models of a loose group from its tree. */
+  private fillGroup(l: Loose): void {
+    l.obj.clear();
+    l.layout = computeLayout(l.tree, getDef);
+    for (const uid of Object.keys(l.tree.nodes)) {
+      const m = createPartModel(l.tree.nodes[uid].defId);
+      m.traverse((o) => (o.castShadow = false));
+      RocketView.applyPlacement(m, l.layout[uid]);
+      l.obj.add(m);
+    }
+  }
+
+  private partCount(l: Loose): number {
+    return Object.keys(l.tree.nodes).length;
+  }
+
+  /** World centre of one part of a loose group. */
+  private partCentre(l: Loose, uid: string, out: THREE.Vector3): THREE.Vector3 {
+    const pl = l.layout[uid];
+    return out.set(pl.x * S, pl.y * S, pl.z * S).applyQuaternion(l.obj.quaternion).add(l.obj.position);
   }
 
   private removeLoose(l: Loose): void {
@@ -481,7 +537,10 @@ export class MissionLab implements WalkWorld {
 
   private persist(l: Loose): void {
     const p = l.obj.position;
-    store.state.loose[l.uid] = { x: p.x, z: p.z, y: p.y, rotY: 0, pad: -1 };
+    const q = l.obj.quaternion;
+    const ls: (typeof store.state.loose)[string] = { x: p.x, z: p.z, y: p.y, rotY: 0, pad: -1, q: [q.x, q.y, q.z, q.w] };
+    if (this.partCount(l) > 1) ls.parts = cloneTree(l.tree);
+    store.state.loose[l.uid] = ls;
   }
 
   /** Undo point: the whole build state (small JSON). */
@@ -528,8 +587,10 @@ export class MissionLab implements WalkWorld {
     for (const [uid, ls] of Object.entries(s.loose)) {
       const item = s.items[uid];
       if (!item) continue;
-      const l = this.addLoose(uid, getDef(item.defId));
+      const parts = ls.parts && ls.parts.rootUid === uid && Object.keys(ls.parts.nodes).every((u) => s.items[u]) ? cloneTree(ls.parts) : null;
+      const l = parts ? this.addGroup(parts) : this.addLoose(uid, getDef(item.defId));
       l.obj.position.set(ls.x, ls.y ?? 1, ls.z);
+      if (ls.q) l.obj.quaternion.set(ls.q[0], ls.q[1], ls.q[2], ls.q[3]);
       l.rest = false;
     }
     this.setSuggestion();
@@ -884,10 +945,15 @@ export class MissionLab implements WalkWorld {
       const t = this.raySphere(hand, p.pos, p.r, reach, hand.xr ? undefined : 'p' + i);
       if (t < Infinity) take({ kind: 'press', t, p });
     }
+    // any part of a loose group grabs the whole group
+    const c = new THREE.Vector3();
     for (const l of this.loose.values()) {
-      const r = Math.max(0.05, Math.max(l.def.height, l.def.radius * 2) * S * 0.55);
-      const t = this.raySphere(hand, l.obj.position, r, reach, l.uid);
-      if (t < Infinity) take({ kind: 'loose', t, l });
+      for (const uid of Object.keys(l.tree.nodes)) {
+        const def = getDef(l.tree.nodes[uid].defId);
+        const r = Math.max(0.05, Math.max(def.height, def.radius * 2) * S * 0.55);
+        const t = this.raySphere(hand, this.partCentre(l, uid, c), r, reach, l.uid);
+        if (t < Infinity) take({ kind: 'loose', t, l });
+      }
     }
     for (const p of this.portList) {
       const t = this.raySphere(hand, this.toWorld(_b.copy(p.pos)), 0.03, reach);
@@ -943,7 +1009,10 @@ export class MissionLab implements WalkWorld {
       this.guide.setMatrixAt(1, new THREE.Matrix4().makeTranslation(this.guideNode.x, this.guideNode.y + this.lift + bob, this.guideNode.z));
       this.guide.instanceMatrix.needsUpdate = true;
     }
+    this.dotN = 0;
     if (!active || inputLock.locked) {
+      this.symKey = false;
+      this.dots.count = 0;
       for (const held of this.held.values()) held.ghosts.forEach((g) => (g.visible = false));
       if (inputLock.locked) {
         for (const hand of hands) {
@@ -960,6 +1029,13 @@ export class MissionLab implements WalkWorld {
       hand.captureStick = false;
       let label = '';
       if (hand.menuDown && (!hand.xr || hand.id === 'left')) this.toggleWrist(hand);
+      if (this.symKey && !hand.xr) {
+        this.symmetry = (this.symmetry % 4) + 1;
+        audio.click();
+        hand.tick();
+        this.flash.set(hand, { text: `Symmetry ${this.symmetry}x (copies around the rocket)`, t: 1.2 });
+        if (this.wristOpen) this.drawWrist();
+      }
       const held = this.held.get(hand);
       // controller tip pokes buttons (buy, launch, undo...)
       if (hand.xr && !hand.holding) {
@@ -991,6 +1067,9 @@ export class MissionLab implements WalkWorld {
       const pq = this.prevQ.get(hand) ?? new THREE.Quaternion();
       this.prevQ.set(hand, pq.copy(hand.quat));
     }
+    this.symKey = false;
+    this.dots.count = this.dotN;
+    this.dots.instanceMatrix.needsUpdate = true;
     if (this.hose.size) this.drawHoses();
     this.placeWrist(hands);
   }
@@ -1196,7 +1275,7 @@ export class MissionLab implements WalkWorld {
     for (const [other, h] of this.held) {
       if (h.loose !== l) continue;
       // second hand on a large part: two-hand carry
-      if (hand.xr && other.xr && other !== hand && !h.second && maxSide(l.def.id) * S > 0.2) {
+      if (hand.xr && other.xr && other !== hand && !h.second && this.groupSize(l) > 0.2) {
         h.second = { hand, a0: other.pos.clone(), b0: hand.pos.clone(), p0: l.obj.position.clone(), q0: l.obj.quaternion.clone() };
         hand.holding = true;
         hand.tick();
@@ -1209,13 +1288,20 @@ export class MissionLab implements WalkWorld {
     const offP = hand.xr && !far ? l.obj.position.clone().sub(hand.pos).applyQuaternion(inv) : new THREE.Vector3(0, hand.xr ? 0.02 : 0, hand.xr ? -0.11 : 0);
     const offQ = inv.multiply(l.obj.quaternion);
     this.held.set(hand, {
-      loose: l, offP, offQ, ghosts: [], mem: null, scroll: 0, key: '', place: null, hap: 0,
-      target: l.obj.position.clone(), targetQ: l.obj.quaternion.clone(), track: new ThrowTracker(), zone: 0, turn: 0, second: null,
+      loose: l, offP, offQ, ghosts: [], res: null, key: '', place: null, hap: 0,
+      target: l.obj.position.clone(), targetQ: l.obj.quaternion.clone(), track: new ThrowTracker(), turn: 0, second: null,
     });
     hand.holding = true;
     l.rest = false;
     audio.play('part_grab', { at: l.obj.position });
     hand.tick();
+  }
+
+  /** Largest extent of a loose group in the world (m). */
+  private groupSize(l: Loose): number {
+    if (this.partCount(l) === 1) return maxSide(l.def.id) * S;
+    const b = layoutBounds(l.tree, l.layout, getDef);
+    return Math.max(b.maxY - b.minY, b.maxR * 2) * S;
   }
 
   /** An attached part is gripped: it comes off once the hand has pulled 8 cm. */
@@ -1241,34 +1327,73 @@ export class MissionLab implements WalkWorld {
     return `${getDef(node.defId).name}: pull to take it off`;
   }
 
-  /** Grab an attached part: it comes off; whatever hung on it drops onto the table. */
+  /** Pull an attached part off: it comes away with everything attached to it, as one group in the hand. */
   private detach(hand: Hand, uid: string): void {
-    this.snapshot();
     const s = store.state;
+    const pl = this.layout[uid];
+    if (!pl || !s.rocket.nodes[uid]) return;
+    this.snapshot();
     const removed = removeSubtree(s.rocket, uid);
-    let mine: Loose | null = null;
+    const tree: RocketTree = { rootUid: uid, nodes: {} };
     for (const n of removed) {
-      const pl = this.layout[n.uid];
-      const l = this.addLoose(n.uid, getDef(n.defId));
-      this.toWorld(l.obj.position.set(pl.x, pl.y, pl.z));
-      l.rest = false;
-      delete s.items[n.uid].locked;
-      this.persist(l);
-      if (n.uid === uid) mine = l;
+      tree.nodes[n.uid] = n;
+      if (s.items[n.uid]) delete s.items[n.uid].locked;
       for (const [eng, tank] of Object.entries(s.hoses ?? {})) if (eng === n.uid || tank === n.uid) delete s.hoses![eng];
     }
+    const root = tree.nodes[uid];
+    root.parent = null;
+    root.attach = null;
+    delete root.symGroup;
+    const l = this.addGroup(tree);
+    // same place and turn it had on the rocket
+    this.toWorld(l.obj.position.set(pl.x, pl.y, pl.z));
+    l.obj.quaternion.setFromAxisAngle(UP, this.spin + pl.rotY);
+    l.rest = false;
+    this.persist(l);
     audio.release(0.4);
+    hand.pulse(0.6, 40);
     this.rebuild();
-    if (mine) this.grab(hand, mine, hand.xr && hand.pos.distanceTo(mine.obj.position) > 0.15);
+    bus.emit('rocket-changed');
+    this.grab(hand, l, hand.xr && hand.pos.distanceTo(l.obj.position) > 0.15);
   }
 
-  private ghost(held: Held, i: number): THREE.Group {
-    while (held.ghosts.length <= i) {
-      const g = createGhost(held.loose.def.id);
-      this.model.add(g);
-      held.ghosts.push(g);
+  /** Ghost i of the held group (world space), rebuilt when the part it shows changes. */
+  private ghost(held: Held, i: number, defId: string): THREE.Group {
+    let g: THREE.Group | undefined = held.ghosts[i];
+    if (g && g.name !== `ghost:${defId}`) {
+      g.removeFromParent();
+      g = undefined;
     }
-    return held.ghosts[i];
+    if (!g) {
+      g = createGhost(defId);
+      g.scale.setScalar(S);
+      setGhostOk(g, true);
+      this.scene.add(g);
+      held.ghosts[i] = g;
+    }
+    return g;
+  }
+
+  // ---------------------------------------------------------------- snap groups (input of findSnap)
+  private poseOf(obj: THREE.Object3D): Pose {
+    const p = obj.position;
+    const q = obj.quaternion;
+    return { pos: [p.x, p.y, p.z], quat: [q.x, q.y, q.z, q.w] };
+  }
+
+  private snapGroupOf(l: Loose): SnapGroup {
+    return { id: l.uid, tree: l.tree, pose: this.poseOf(l.obj), scale: S };
+  }
+
+  /** Every group a held part could join: the rocket on the stand (or the empty mount) and every loose group. */
+  private snapGroups(): SnapGroup[] {
+    const tree = store.state.rocket;
+    const p = this.model.position;
+    const pose: Pose = { pos: [p.x, p.y, p.z], quat: qY(this.spin) };
+    // empty: the model origin is the top centre of the mount
+    const out: SnapGroup[] = [isEmpty(tree) ? { id: ROCKET, tree: createTree(), pose, scale: S, mount: true } : { id: ROCKET, tree, pose, scale: S }];
+    for (const l of this.loose.values()) out.push(this.snapGroupOf(l));
+    return out;
   }
 
   private updateHeld(dt: number, hand: Hand, held: Held): string {
@@ -1298,129 +1423,127 @@ export class MissionLab implements WalkWorld {
       target.copy(held.offP).applyQuaternion(gq).add(hand.pos);
       targetQ.copy(gq).multiply(held.offQ);
     }
-    if (def.radialAttach) {
-      hand.captureStick = true;
-      held.scroll += hand.twist;
-    } else held.turn += hand.twist;
+    held.turn += hand.twist;
     if (held.turn) targetQ.premultiply(_q.setFromAxisAngle(UP, held.turn));
     held.track.push([hand.pos.x, hand.pos.y, hand.pos.z], [hand.quat.x, hand.quat.y, hand.quat.z, hand.quat.w], dt);
-    let pullTo: { x: number; y: number; z: number; rotY: number; flipped?: boolean } | null = null;
-    let nodeDist = Infinity;
-    // ---- where would it go? Judged from where the part really is (it collides), never from afar
-    const tree = store.state.rocket;
-    let ok = false;
-    let count = 0;
-    let reason = '';
-    let key = '';
-    held.place = null;
-    const P = this.toModel(obj.position.clone());
-    const tilt = tiltAngle(obj.quaternion);
-    let hit: { uid: string; point: THREE.Vector3 } | null = null;
-    const near = isEmpty(tree) ? null : this.nearPart(P);
-    if (near && near.dist < 3) hit = near;
-    const rad = Math.hypot(P.x, P.z);
-    const d = rad > 0.05 ? new THREE.Vector3(-P.x / rad, 0, -P.z / rad) : new THREE.Vector3(1, 0, 0);
-    const o = P.clone().addScaledVector(d, -8);
-    const onTable = Math.hypot(obj.position.x - STAND.x, obj.position.z - STAND.z) < STAND.r && obj.position.y < STAND.top + 0.5 && obj.position.y > STAND.top - 0.15;
-    if (isEmpty(tree)) {
-      if (onTable) {
-        RocketView.applyPlacement(this.ghost(held, 0), { x: 0, y: def.height / 2, z: 0, rotY: 0, flipped: false });
-        nodeDist = P.distanceTo(_a.set(0, def.height / 2, 0));
-        ok = canSnap(nodeDist * S, tilt);
-        count = ok ? 1 : 0;
-        key = ok ? 'root' : '';
-        pullTo = { x: 0, y: def.height / 2, z: 0, rotY: 0 };
-        nodeDist = P.distanceTo(_a.set(0, def.height / 2, 0));
-        held.place = () => {
-          setRoot(tree, l.uid, def.id);
-          this.finishAttach(hand, held, [l.uid]);
-        };
-      }
-    } else {
-      const res = findSnap({
-        tree, layout: this.layout, getDef, held: def,
-        origin: o.toArray() as Vec3, dir: d.toArray() as Vec3,
-        hit: hit ? { uid: hit.uid, point: hit.point.toArray() as Vec3 } : null,
-        symmetry: this.symmetry, scrollAngle: held.scroll, prev: held.mem,
-      });
-      // VR: the ghost appears within SNAP_R of the node (or of where the part will sit)
-      if (res) {
-        nodeDist = P.distanceTo(_a.fromArray(res.marker));
-        const pl0 = res.ok ? res.targets[0].placement : res.preview;
-        if (pl0) nodeDist = Math.min(nodeDist, P.distanceTo(_a.set(pl0.x, pl0.y, pl0.z)));
-      }
-      const close = !!res && canSnap(nodeDist * S, tiltAngle(obj.quaternion, !!(res.ok && res.targets[0].flipped)));
-      if (res && close) {
-        held.mem = { key: res.key, baseAngle: res.baseAngle, height: res.height };
-        ok = res.ok;
-        reason = res.reason ?? '';
-        key = res.key + (res.ok ? '' : '!');
-        if (res.ok) {
-          pullTo = res.targets[0].placement;
-          res.targets.forEach((t, i) => RocketView.applyPlacement(this.ghost(held, i), t.placement));
-          count = res.targets.length;
-          held.place = () => {
-            const uids = [l.uid];
-            for (let i = 1; i < res.targets.length; i++) {
-              const paid = this.pay(def);
-              if (paid === null) {
-                this.say(hand, `Not enough money for ${res.targets.length} copies`);
-                audio.error();
-                return;
-              }
-              uids.push(this.newItem(def, paid, true));
-            }
-            const sym = uids.length > 1 ? `s${store.state.nextUid}` : undefined;
-            res.targets.forEach((t, i) => attachPart(tree, t.parentUid, uids[i], def.id, t.attach, t.flipped, sym));
-            this.finishAttach(hand, held, uids);
-          };
-        } else if (res.preview) {
-          RocketView.applyPlacement(this.ghost(held, 0), res.preview);
-          count = 1;
-        }
-      }
+
+    // ---- where would it go? Judged from where the group really is (it collides), never from afar
+    const me = this.snapGroupOf(l);
+    const groups = this.snapGroups();
+    const res = findSnap(me, me.pose, groups, { symmetry: this.symmetry });
+    held.res = res;
+    // every free node it fits pulses
+    const m = new THREE.Matrix4();
+    const pulse = 0.011 * (1 + 0.35 * Math.sin(this.clock * 9));
+    for (const p of validNodes(me, me.pose, groups)) {
+      if (this.dotN >= MAX_DOTS) break;
+      this.dots.setMatrixAt(this.dotN++, m.compose(_a.fromArray(p), _q.identity(), _b.setScalar(pulse)));
     }
-    held.ghosts.forEach((g, i) => {
-      g.visible = i < count;
-      setGhostOk(g, ok);
+    // the best match shows as a green ghost (the whole group, and every symmetric copy)
+    const ghosts = res?.ghosts ?? [];
+    ghosts.forEach((gh, i) => {
+      const g = this.ghost(held, i, gh.defId);
+      g.position.fromArray(gh.pose.pos);
+      g.quaternion.fromArray(gh.pose.quat);
     });
+    held.ghosts.forEach((g, i) => (g.visible = i < ghosts.length));
+    const key = res ? `${res.target}|${res.kind}|${res.host}|${JSON.stringify(res.attach)}|${res.copies.length}` : '';
     if (key !== held.key) {
       held.key = key;
       if (key) hand.tick();
     }
-    // magnet: a short (0.15 s) align onto the ghost, with haptic pulses that ramp up toward the node
-    if (ok && pullTo) {
-      held.zone += dt;
-      const k = magnetBlend(held.zone);
-      target.lerp(this.toWorld(_a.set(pullTo.x, pullTo.y, pullTo.z)), k);
-      _q.setFromAxisAngle(UP, this.spin + pullTo.rotY);
-      if (pullTo.flipped) _q.multiply(new THREE.Quaternion().setFromAxisAngle(_b.set(1, 0, 0), Math.PI));
-      targetQ.slerp(_q, k);
+    // haptics ramp up as the part closes in
+    if (res) {
       held.hap -= dt;
       if (held.hap <= 0) {
-        const st = snapStrength(nodeDist * S);
-        held.hap = 0.11 - 0.07 * st;
+        const st = res.strength;
+        held.hap = 0.12 - 0.08 * st;
         this.hapPulses++;
-        this.hapLast = 0.1 + 0.55 * st;
+        this.hapLast = 0.1 + 0.6 * st;
         hand.pulse(this.hapLast, 25);
       }
-    } else held.zone = 0;
+    } else held.hap = 0;
+    held.place = res ? () => this.join(hand, held, res) : null;
     // ---- desktop: right click throws
     if (hand.throwDown) {
       this.release(hand, held, true, true);
       return '';
     }
-    // ---- release = snap (or drop / throw)
+    // ---- release = attach (or drop / throw with normal physics)
     if (hand.grabUp) {
-      if (ok && held.place) {
+      if (held.place) {
         this.snapshot();
         held.place();
       } else this.release(hand, held, true);
       return '';
     }
-    const how = hand.xr ? 'let go' : 'release';
-    const sym = def.radialAttach ? `   x${this.symmetry} (${hand.xr ? 'stick' : 'wheel'}: turn)` : '';
-    return ok ? `${def.name}: ${how} to attach${sym}` : reason ? `${def.name}: ${reason}` : hand.xr ? `${def.name}: bring it to a node on the stand` : `${def.name}: carry it to the stand   wheel / Q / E: turn   right click: throw`;
+    const n = this.partCount(l);
+    const name = n > 1 ? `${def.name} + ${n - 1}` : def.name;
+    if (res) {
+      const sym = res.kind === 'surface' && this.symmetry > 1 && res.copies.length + 1 === this.symmetry ? `   x${this.symmetry}` : '';
+      return hand.xr ? `${name}: let go to attach${sym}` : `Release to attach${sym}`;
+    }
+    const surf = Object.values(l.tree.nodes).some((x) => getDef(x.defId).radialAttach) ? ' or a tank side' : '';
+    return hand.xr
+      ? `${name}: bring it to a green node${surf}`
+      : `${name}: bring it to a green node${surf}   wheel / Q / E: turn   X: symmetry ${this.symmetry}x   right click: throw`;
+  }
+
+  /** Let go on a match: the held group joins the target (rocket or loose group); symmetric copies are bought. */
+  private join(hand: Hand, held: Held, res: SnapResult): void {
+    const s = store.state;
+    const copies: RocketTree[] = [];
+    for (let i = 0; i < res.copies.length; i++) {
+      const map = new Map<string, string>();
+      for (const n of Object.values(res.piece.nodes)) {
+        const def = getDef(n.defId);
+        const paid = this.pay(def);
+        if (paid === null) {
+          // back to the state before the release (the undo point was taken just before)
+          this.undo();
+          this.say(hand, `Not enough money for ${res.copies.length + 1} copies`);
+          audio.error();
+          return;
+        }
+        map.set(n.uid, this.newItem(def, paid, false));
+      }
+      copies.push(renameTree(res.piece, (u) => map.get(u)!, String(i + 1)));
+    }
+    const sym = copies.length ? `s${s.nextUid}` : undefined;
+    const added = [...Object.keys(res.piece.nodes), ...copies.flatMap((c) => Object.keys(c.nodes))];
+    if (res.target === ROCKET) {
+      if (res.kind === 'mount') {
+        s.rocket.rootUid = res.piece.rootUid;
+        s.rocket.nodes = res.piece.nodes;
+      } else {
+        graft(s.rocket, res.piece, res.host!, res.attach!, sym);
+        copies.forEach((c, i) => graft(s.rocket, c, res.host!, res.copies[i], sym));
+      }
+      this.finishAttach(hand, held, added);
+      return;
+    }
+    // loose + loose: one bigger loose group (one body); it keeps its pose
+    const t = this.loose.get(res.target);
+    if (!t) return;
+    graft(t.tree, res.piece, res.host!, res.attach!, sym);
+    copies.forEach((c, i) => graft(t.tree, c, res.host!, res.copies[i], sym));
+    held.ghosts.forEach((g) => g.removeFromParent());
+    if (held.second) held.second.hand.holding = false;
+    this.removeLoose(held.loose);
+    this.held.delete(hand);
+    hand.holding = false;
+    this.fillGroup(t);
+    this.dropBody(t); // rebuilt next step with a collider per part
+    t.rest = false;
+    this.persist(t);
+    audio.play('snap_click', { at: hand.pos });
+    hand.pulse(1, 140);
+    this.snapFx(added.map((uid) => {
+      const def = getDef(t.tree.nodes[uid].defId);
+      return { c: this.partCentre(t, uid, new THREE.Vector3()), r: Math.max(0.6, def.radius) * S, h: def.height * S };
+    }));
+    this.refreshGuide();
+    bus.emit('credits-changed');
   }
 
   private finishAttach(hand: Hand, held: Held, uids: string[]): void {
@@ -1439,29 +1562,29 @@ export class MissionLab implements WalkWorld {
     audio.play('snap_click', { at: hand.pos });
     hand.pulse(1, 140);
     this.rebuild();
-    this.snapFx(uids);
+    this.snapFx(uids.filter((uid) => this.layout[uid]).map((uid) => {
+      const pl = this.layout[uid];
+      const def = getDef(s.rocket.nodes[uid].defId);
+      return { c: this.toWorld(new THREE.Vector3(pl.x, pl.y, pl.z)), r: Math.max(0.6, def.radius) * S, h: def.height * S };
+    }));
     bus.emit('credits-changed');
     bus.emit('rocket-changed');
   }
 
-  /** Snap feedback: hologram particle burst round every new part and a quick pulse of the whole model. */
-  private snapFx(uids: string[]): void {
+  /** Snap feedback: hologram particle burst round every new part (world centre, radius, height) and a quick pulse of the model. */
+  private snapFx(parts: Array<{ c: THREE.Vector3; r: number; h: number }>): void {
     this.snaps++;
     this.pulseT = 0.25;
+    if (!parts.length) return;
     this.burstT = 0;
     const pos = this.burst.geometry.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < 64; i++) {
-      const uid = uids[i % uids.length];
-      const pl = this.layout[uid];
-      if (!pl) continue;
-      const def = getDef(store.state.rocket.nodes[uid].defId);
-      const a = (i / 64) * Math.PI * 2 * uids.length + Math.random() * 0.3;
-      const r = Math.max(0.6, def.radius);
-      const h = (Math.random() - 0.5) * def.height;
-      this.toWorld(_a.set(pl.x + Math.cos(a) * r, pl.y + h, pl.z + Math.sin(a) * r));
+      const p = parts[i % parts.length];
+      const a = (i / 64) * Math.PI * 2 * parts.length + Math.random() * 0.3;
+      const h = (Math.random() - 0.5) * p.h;
+      _a.set(p.c.x + Math.cos(a) * p.r, p.c.y + h, p.c.z + Math.sin(a) * p.r);
       pos.setXYZ(i, _a.x, _a.y, _a.z);
-      const c = this.toWorld(_b.set(pl.x, pl.y + h, pl.z));
-      _a.sub(c).normalize().multiplyScalar(0.25 + Math.random() * 0.35);
+      _a.sub(_b.set(p.c.x, p.c.y + h, p.c.z)).normalize().multiplyScalar(0.25 + Math.random() * 0.35);
       this.burstVel[i * 3] = _a.x;
       this.burstVel[i * 3 + 1] = _a.y + 0.12;
       this.burstVel[i * 3 + 2] = _a.z;
@@ -1652,11 +1775,7 @@ export class MissionLab implements WalkWorld {
 
   /** Rapier step (fixed 60 Hz): held parts are driven by velocity toward the hand, so they still collide. */
   private physics(dt: number): void {
-    for (const l of this.loose.values()) {
-      if (l.body) continue;
-      const r = Math.max(0.008, l.def.radius * S);
-      l.body = this.phys.dynamicCylinder(l.obj.position, l.obj.quaternion, Math.max(0.008, (l.def.height * S) / 2), r);
-    }
+    for (const l of this.loose.values()) if (!l.body) l.body = this.groupBody(l);
     for (const held of this.held.values()) {
       const b = held.loose.body!;
       if (b.gravityScale() !== 0) b.setGravityScale(0, true);
@@ -1668,6 +1787,7 @@ export class MissionLab implements WalkWorld {
       b.setAngvel({ x: av[0], y: av[1], z: av[2] }, true);
     }
     if (this.phys.step(dt) === 0) return;
+    const split: Loose[] = [];
     for (const l of this.loose.values()) {
       const b = l.body!;
       PhysWorld.sync(b, l.obj);
@@ -1682,14 +1802,50 @@ export class MissionLab implements WalkWorld {
       l.speed = sp;
       const asleep = b.isSleeping();
       if (asleep && !l.rest) this.persist(l);
+      if (asleep && !l.rest && this.partCount(l) > 1 && this.onPad(l)) split.push(l);
       l.rest = asleep;
     }
+    split.forEach((l) => this.split(l));
+  }
+
+  /** One dynamic body per loose group: a cylinder collider per part (root part at the body origin). */
+  private groupBody(l: Loose): Body {
+    const b = this.phys.dynamicCylinder(l.obj.position, l.obj.quaternion, Math.max(0.008, (l.def.height * S) / 2), Math.max(0.008, l.def.radius * S));
+    for (const uid of Object.keys(l.tree.nodes)) {
+      if (uid === l.uid) continue;
+      const def = getDef(l.tree.nodes[uid].defId);
+      const pl = l.layout[uid];
+      const desc = RAPIER.ColliderDesc.cylinder(Math.max(0.008, (def.height * S) / 2), Math.max(0.008, def.radius * S));
+      this.phys.world.createCollider(desc.setTranslation(pl.x * S, pl.y * S, pl.z * S).setDensity(400).setFriction(0.7).setRestitution(0.15), b);
+    }
+    return b;
+  }
+
+  private onPad(l: Loose): boolean {
+    const r = this.room.refund;
+    return Math.hypot(l.obj.position.x - r.x, l.obj.position.z - r.z) < 0.8 && l.obj.position.y < 0.6;
+  }
+
+  /** A joined group left on the refund pad falls apart into single parts (each is refunded on its own). */
+  private split(l: Loose): void {
+    const parts = Object.values(l.tree.nodes).map((n) => {
+      const pose = partPose(this.snapGroupOf(l), l.layout[n.uid]);
+      return { uid: n.uid, def: getDef(n.defId), pose };
+    });
+    this.removeLoose(l);
+    for (const p of parts) {
+      const one = this.addLoose(p.uid, p.def);
+      one.obj.position.fromArray(p.pose.pos);
+      one.obj.quaternion.fromArray(p.pose.quat);
+      one.rest = false;
+      this.persist(one);
+    }
+    audio.release(0.3);
   }
 
   /** Loose parts standing on the refund pad. */
   onRefundPad(): Loose[] {
-    const r = this.room.refund;
-    return [...this.loose.values()].filter((l) => l.rest && Math.hypot(l.obj.position.x - r.x, l.obj.position.z - r.z) < 0.8 && l.obj.position.y < 0.6 && ![...this.held.values()].some((h) => h.loose === l));
+    return [...this.loose.values()].filter((l) => l.rest && this.partCount(l) === 1 && this.onPad(l) && ![...this.held.values()].some((h) => h.loose === l));
   }
 
   /** Remove a loose part for good (refund); returns its model for the dissolve effect. */
